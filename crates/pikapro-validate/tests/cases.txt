@@ -1417,7 +1417,8 @@ end
 
 # Recorded on Showdown fa76963 (seeds 75,000,000-75,002,999):
 #   validate_fuzz --format F --teams 3000 --seed 75000000 --record crates/pikapro-validate/tests/cases.txt --record-max 12
-# for championsvgc (Reg M-D) and gen9championsvgc2026regmc (Reg M-C).
+# for championsvgc (Reg M-D) and gen9championsvgc2026regmc (Reg M-C); the
+# expectations re-checked on 7aa073f (`validate_fuzz --check`).
 case championsvgc-75000000
 format gen9championsvgc2026regmd
 set Malamar|Baxcalibrite|Contrary|Naive|50|24,22,9,3,6,2|31,31,31,31,31,31|Skill Swap,Switcheroo||A Very Long Nickname Indeed||0|sp
@@ -1785,9 +1786,7 @@ set Rhyperior|Greninjite|Solid Rock|Careful|50|14,18,5,22,6,1|31,31,31,31,31,31|
 set Gourgeist-Large||Pickup|Brave|50|31,24,1,7,3,0|31,31,31,31,31,31|Explosion,Snore||||0|sp
 set Scolipede||Speed Boost|Lax|50|25,9,31,0,1,0|31,31,31,31,31,31|Swords Dance,Bulldoze,Double Hit,Steel Roller||||0|sp
 set Sneasler|Manectite|Poison Touch|Rash|50|28,12,0,20,2,2|31,31,31,31,31,31|Focus Blast,Sunny Day,Trailblaze||||0|sp
-expect Greninja-Bond's move Bounce can't be transferred from Gen 7 to 9.
-expect Greninja-Bond is only obtainable from an event - it needs to match its event:
-expect Greninja-Bond must not be shiny to be from its event.
+expect Greninja-Bond is banned.
 played Gyarados||Intimidate|Brutal Swing,Scald,Dragon Tail,Water Pulse||50|
 played Greninja-Bond||Battle Bond|Bounce,Double Team,Night Slash|M|93|
 played Rhyperior|Greninjite|Solid Rock|Drill Run,Swords Dance||50|
@@ -1803,10 +1802,11 @@ set Alcremie-Rainbow-Swirl|Kasib Berry|Sweet Veil|Lonely|50|1,4,19,24,18,0|31,31
 set Houndoom-Mega|Houndoominite|Solar Power|Impish|50|15,11,26,8,2,4|31,31,31,31,31,31|Payback,Round,Scorching Sands,Heat Wave||||0|sp
 set Polteageist||Cursed Body|Sassy|50|9,19,7,27,1,0|31,31,31,31,31,31|Disable||||0|sp
 set Palpitoad|Pecha Berry|Hydration|Bashful|50|25,4,20,13,0,4|31,31,31,31,31,31|||||0|sp
+expect Cryogonal is banned.
 expect Polteageist can't learn Disable.
 expect Palpitoad does not exist in Gen 9.
 expect Palpitoad has no moves (it must have at least one to be usable).
-played Cryogonal||Levitate|Round,Triple Axel,Facade,Ice Shard|N|50|
+played Cryogonal||Levitate|Round,Triple Axel,Facade,Ice Shard|N|100|
 played Mr. Rime||Tangled Feet|Power Swap,Skill Swap,Triple Axel,Block||50|
 played Alcremie-Rainbow-Swirl|Kasib Berry|Sweet Veil|Endure|F|50|
 played Houndoom|Houndoominite|Early Bird|Payback,Round,Scorching Sands,Heat Wave||50|

@@ -2203,6 +2203,36 @@ pub fn random_legal_scenario(generator: &pikapro_teams::TeamGenerator, seed: u64
     play_random(generator.format(), seed, rng, teams)
 }
 
+/// The teams of a teams file: export texts separated by lines starting
+/// with `===` (a backup's `=== [format] name ===` headers, or bare
+/// `===`), as `(name, text)`. The name is the header's text inside the
+/// `=`s (empty for a bare `===`), `#0` for a team before the first `===`;
+/// blank teams are left out. Lines may end in `\r\n`.
+pub fn team_texts(file: &str) -> Vec<(String, String)> {
+    let mut teams = vec![(String::from("#0"), String::new())];
+    for line in file.lines() {
+        if line.starts_with("===") {
+            teams.push((line.trim_matches(|c| c == '=' || c == ' ').to_owned(), String::new()));
+        } else if let Some((_, text)) = teams.last_mut() {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    teams.retain(|(_, text)| !text.trim().is_empty());
+    teams
+}
+
+/// A battle between two different teams of `pool`, with random choices
+/// (`cargo conformance --teams FILE`): `seed` picks the teams, then draws
+/// the battle as [`random_legal_scenario`] does.
+pub fn pool_scenario(format: &Format, pool: &[Team], seed: u64) -> Scenario {
+    assert!(pool.len() >= 2, "a pool of two teams or more");
+    let mut rng = BattleRng::new(Seed::fast(seed));
+    let a = rng.random(pool.len() as u32) as usize;
+    let b = (a + 1 + rng.random(pool.len() as u32 - 1) as usize) % pool.len();
+    play_random(format, seed, rng, [pool[a].clone(), pool[b].clone()])
+}
+
 /// A random battle between the teams Showdown's generator draws for two
 /// players' seeds (p1's a `gen5` seed, p2's a `sodium` one, both drawn from
 /// `seed`), with random choices: pikapro plays pikapro-teams' teams for the
@@ -2348,6 +2378,21 @@ mod legal_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_texts_split_at_backup_headers() {
+        let file = concat!(
+            "Pikachu @ Light Ball\r\n\r\n",
+            "=== [gen9championsvgc2026regmd] Box/Rain ===\r\nPelipper\r\n- Hurricane\r\n\n",
+            "===\n\n",
+            "=== Sun ===\nTorkoal\n",
+        );
+        let teams = team_texts(file);
+        let names: Vec<&str> = teams.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["#0", "[gen9championsvgc2026regmd] Box/Rain", "Sun"]);
+        assert_eq!(teams[1].1, "Pelipper\n- Hurricane\n\n");
+        assert!(team_texts("\n=== empty ===\n\n").is_empty());
+    }
 
     #[test]
     fn normalizes_showdown_noise() {
@@ -2574,7 +2619,8 @@ mod tests {
         assert_eq!(random_legal_scenario(&g, 2_400_197).teams, s.teams);
         assert!(scenario_json(&s, "x").contains("\"validate\":\"gen9championsvgc2026regmd\""));
         let text = fixture::write(&s, &["|start".into()]);
-        assert!(text.contains("-Mega @ "), "{text}");
+        // A set listed as its Mega (`Victreebel-Mega (F) @ Victreebelite`).
+        assert!(text.lines().any(|l| l.contains("-Mega") && l.contains(" @ ")), "{text}");
         let (parsed, _) = fixture::parse(&text).unwrap();
         assert_eq!(parsed.teams, s.teams);
         assert_eq!(parsed.listed, s.listed);

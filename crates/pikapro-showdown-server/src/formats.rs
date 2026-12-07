@@ -14,8 +14,8 @@
 //! |---|---|---|---|
 //! | `gen9championsvgc2026regmd` | the same (`championsvgc`) | `gen9championsvgc2026regmd` | Adjust Level = 50 |
 //! | `gen9championsbssregmd` | the same (`championsbss`) | `gen9championsbssregmd` | Adjust Level = 50 |
-//! | `gen9championsvgc2026regmc` | the same (`championsvgc`) | `gen9championsvgc2026regmc` (twelve items banned) | Adjust Level = 50 |
-//! | `gen9championsbssregmc` | the same (`championsbss`) | `gen9championsbssregmc` (twelve items banned) | Adjust Level = 50 |
+//! | `gen9championsvgc2026regmc` | the same (`championsvgc`) | `gen9championsvgc2026regmc` (24 Pokémon and twelve items banned) | Adjust Level = 50 |
+//! | `gen9championsbssregmc` | the same (`championsbss`) | `gen9championsbssregmc` (24 Pokémon and twelve items banned) | Adjust Level = 50 |
 //! | `gen9vgc2025regi` | the same (`gen9vgc`) | `gen9vgc2025regi` | Adjust Level = 50 |
 //! | `gen9ou` | the same (`gen9ou`, whose id is Showdown's) | `gen9ou` | as set |
 //! | `gen9randombattle` | the same | none (teams generated) | as set |
@@ -26,10 +26,11 @@
 //! `championsvgc` and `championsbss` are the current Champions regulation
 //! (`pikapro::Regulation::CURRENT`). Each regulation is offered under its
 //! Showdown ids, played as its preset (`Format::for_regulation`) and
-//! validated as itself (Reg M-C bans twelve items). Reg M-B (VGC or BSS)
-//! isn't offered: on Showdown master it runs on a frozen mod of its own
-//! (`championsregmb`), whose move and ability data pikapro doesn't model.
-//! Nor are the best-of-3 formats (`…bo3`): this server runs no series.
+//! validated as itself (Reg M-C bans 24 Pokémon and twelve items). Reg
+//! M-B (VGC or BSS) isn't offered: on Showdown master it runs on a frozen
+//! mod of its own (`championsregmb`), whose move and ability data pikapro
+//! doesn't model. Nor are the best-of-3 formats (`…bo3`): this server runs
+//! no series.
 //!
 //! The custom games are played as the presets, without team preview. The
 //! other preset ids (`championsvgc`, `championsbss`, `gen9vgc`, `gen9singles`, `gen9doubles`)

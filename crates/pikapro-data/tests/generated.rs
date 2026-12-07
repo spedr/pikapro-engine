@@ -101,7 +101,8 @@ fn names_resolve_to_constants() {
 }
 
 /// The regulations as Showdown's `config/formats.ts` has them at the pin:
-/// Reg M-C bans twelve items in each of its formats, Reg M-D nothing.
+/// Reg M-C bans 24 Pokémon (four by base species, with their Megas) and
+/// twelve items in each of its formats, Reg M-D nothing.
 #[test]
 fn regulations() {
     use pikapro_data::{Ban, Regulation, RegulationFormatKind};
@@ -109,8 +110,35 @@ fn regulations() {
     assert_eq!(Regulation::CURRENT, Regulation::MD);
     let mc = Regulation::MC.info();
     assert_eq!(mc.name, "M-C");
+    let pokemon = [
+        Ban::Pokemon(s::COBALION),
+        Ban::Pokemon(s::CRYOGONAL),
+        Ban::Pokemon(s::DONDOZO),
+        Ban::Pokemon(s::FLAMIGO),
+        Ban::Pokemon(s::FLYGON),
+        Ban::Pokemon(s::GRAFAIAI),
+        Ban::Pokemon(s::GRENINJA_BOND),
+        Ban::Pokemon(s::GRUMPIG),
+        Ban::BasePokemon(s::HEATRAN),
+        Ban::Pokemon(s::KECLEON),
+        Ban::BasePokemon(s::LATIAS),
+        Ban::BasePokemon(s::LATIOS),
+        Ban::Pokemon(s::PORYGON_Z),
+        Ban::Pokemon(s::REGICE),
+        Ban::Pokemon(s::REGIDRAGO),
+        Ban::Pokemon(s::REGIELEKI),
+        Ban::Pokemon(s::REGIGIGAS),
+        Ban::Pokemon(s::REGIROCK),
+        Ban::Pokemon(s::REGISTEEL),
+        Ban::Pokemon(s::SEVIPER),
+        Ban::BasePokemon(s::TATSUGIRI),
+        Ban::Pokemon(s::TERRAKION),
+        Ban::Pokemon(s::VIRIZION),
+        Ban::Pokemon(s::ZANGOOSE),
+    ];
+    assert_eq!(&mc.bans[..24], &pokemon);
     assert_eq!(
-        mc.bans,
+        &mc.bans[24..],
         &[
             i::ADRENALINE_ORB,
             i::ASSAULT_VEST,

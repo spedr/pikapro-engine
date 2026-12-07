@@ -205,9 +205,9 @@ fn each_reg_mc_banned_item_is_rejected_in_mc_and_allowed_in_md() {
         .info()
         .bans
         .iter()
-        .map(|b| match b {
-            pikapro_data::Ban::Item(i) => *i,
-            other => panic!("{other:?}"),
+        .filter_map(|b| match b {
+            pikapro_data::Ban::Item(i) => Some(*i),
+            _ => None,
         })
         .collect();
     assert_eq!(banned.len(), 12);
@@ -239,6 +239,43 @@ fn each_reg_mc_banned_item_is_rejected_in_mc_and_allowed_in_md() {
                 messages.iter().any(|m| m.ends_with(&format!("'s item {name} is banned."))),
                 "{name}: {messages:?}"
             );
+            assert_eq!(md.validate(&team).map(|_| ()), Ok(()), "{name} in Reg M-D");
+        }
+    }
+}
+
+/// Each of Reg M-C's 24 banned Pokémon (`pokemon:` and `basepokemon:`
+/// bans), and Tatsugiri-Droopy, banned through its base species: a team
+/// leading with it is rejected in Reg M-C (`<species> is banned.`), in
+/// VGC and BSS, and accepted in Reg M-D.
+#[test]
+fn each_reg_mc_banned_pokemon_is_rejected_in_mc_and_allowed_in_md() {
+    use pikapro::{Regulation, RegulationFormatKind};
+    let base = pikapro::testing::sample_team(&Format::champions_vgc());
+    let banned: Vec<pikapro_data::SpeciesId> = Regulation::MC
+        .info()
+        .bans
+        .iter()
+        .filter_map(|b| match b {
+            pikapro_data::Ban::Pokemon(s) | pikapro_data::Ban::BasePokemon(s) => Some(*s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(banned.len(), 24);
+    let dex = &pikapro_data::champions::DEX;
+    for species in banned.into_iter().chain([species::TATSUGIRI_DROOPY]) {
+        let mut team = base.clone();
+        team.sets[0] = PokemonSet::new(species)
+            .with_level(50)
+            .with_ability(dex.species(species).abilities.primary)
+            .with_nature(Nature::Hardy)
+            .with_moves(&[moves::PROTECT]);
+        let name = dex.species(species).name;
+        for kind in [RegulationFormatKind::Vgc, RegulationFormatKind::Bss] {
+            let mc = Validator::new(ValidationFormat::for_regulation(Regulation::MC, kind));
+            let md = Validator::new(ValidationFormat::for_regulation(Regulation::MD, kind));
+            let messages = mc.messages(&mc.validate(&team).unwrap_err());
+            assert!(messages.contains(&format!("{name} is banned.")), "{name}: {messages:?}");
             assert_eq!(md.validate(&team).map(|_| ()), Ok(()), "{name} in Reg M-D");
         }
     }

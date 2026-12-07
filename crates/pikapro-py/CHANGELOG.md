@@ -5,6 +5,35 @@ break the API, and breaking changes are listed under "Changed (breaking)",
 with what to do. The Rust
 crates have their own [changelog](../../CHANGELOG.md).
 
+## Unreleased
+
+### Changed (breaking)
+
+- `validate` rejects 24 Pokémon in Reg M-C (`gen9championsvgc2026regmc`
+  and the other Reg M-C ids) besides its twelve items, as Showdown now
+  does, and `regulations()` lists them in Reg M-C's `banned`: Cobalion,
+  Cryogonal, Dondozo, Flamigo, Flygon, Grafaiai, Greninja-Bond,
+  Grumpig, Heatran, Kecleon, Latias, Latios, Porygon-Z, Regice,
+  Regidrago, Regieleki, Regigigas, Regirock, Registeel, Seviper,
+  Tatsugiri, Terrakion, Virizion and Zangoose.
+
+### Changed
+
+- Checked against Pokémon Showdown's master at commit `7aa073f`
+  (2026-12-05), up from `fa76963`. Champions battles follow Showdown's
+  changes: Flash Fire's boost lasts until its holder leaves the field
+  (with a `-start` line, and Baton Pass no longer passes it), a
+  commanding Tatsugiri is no move's target (spread moves and Pressure
+  included), and Order Up no longer boosts once its Tatsugiri has
+  fainted.
+- `RandomTeams(mode="sets")`'s teams for a seed differ from 0.3.0's
+  outside the random battles: the sets follow Showdown's (Champions' for
+  Reg M-D). In `gen9randombattle`, seeds that draw a Tatsugiri give
+  other teams: the generator now draws its forme.
+- `validate` in Champions: Greninja-Bond and Tatsugiri-Stretchy use
+  their base species' learnsets, and Greninja-Bond is no longer
+  event-only, so a team with either may validate differently.
+
 ## 0.3.0 (2026-12-02)
 
 ### Changed (breaking)

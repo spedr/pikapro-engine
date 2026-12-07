@@ -4,6 +4,41 @@ Changes to the Rust crates. Before 1.0, a minor version may break the
 API, and breaking changes are listed under "Changed (breaking)". The Python
 package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
 
+## Unreleased
+
+### Changed (breaking)
+
+- `ValidationFormat::champions_vgc_2026_reg_mc` and `champions_bss_reg_mc`
+  ban 24 Pokémon besides the twelve items, as Showdown now does:
+  Cobalion, Cryogonal, Dondozo, Flamigo, Flygon, Grafaiai,
+  Greninja-Bond, Grumpig, Heatran, Kecleon, Latias, Latios, Porygon-Z,
+  Regice, Regidrago, Regieleki, Regigigas, Regirock, Registeel,
+  Seviper, Tatsugiri, Terrakion, Virizion and Zangoose (Heatran, Latias,
+  Latios and Tatsugiri with every forme). A team with one fails there.
+  `Regulation::MC.info().bans` lists them before the items.
+
+### Changed
+
+- Checked against Pokémon Showdown's master at commit `7aa073f`
+  (2026-12-05), up from `fa76963`. Battles follow Showdown's changes
+  since then:
+  - Champions: Flash Fire's boost lasts until its holder leaves the
+    field, even once it loses the ability (Mega Evolution, Skill Swap).
+    `-start` is back, with no `-end`, and Baton Pass no longer passes it.
+  - Champions: a Tatsugiri commanding from inside its Dondozo is no
+    move's target. Spread moves, Dragon Darts' second hit, a random ally
+    target and Pressure pass over it, and a move left with only it as
+    its target has none. Order Up no longer boosts once that Tatsugiri
+    has fainted.
+- Data follows Showdown. The Champions sets change for Reg M-D and the
+  Gen 9 sets are updated, so pikapro-teams' `Mode::Sets` teams for a
+  seed differ from 0.3.0's outside the random battles. The random-battle
+  generator now draws Tatsugiri's forme (`getForme`), which changes the
+  `gen9randombattle` teams of seeds that draw a Tatsugiri.
+- Champions validation: Greninja-Bond and Tatsugiri-Stretchy use their
+  base species' learnsets, and Greninja-Bond is no longer event-only, so
+  a team with either may validate differently.
+
 ## 0.3.0 (2026-12-02)
 
 ### Changed (breaking)

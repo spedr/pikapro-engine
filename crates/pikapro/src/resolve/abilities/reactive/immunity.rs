@@ -63,13 +63,10 @@ pub(super) fn try_hit(
             // `move.accuracy = true`.
             battle.move_state.accuracy_true = true;
             // `addVolatile('flashfire')`: `-start|<holder>|ability: Flash
-            // Fire` (the Champions mod's condition has no `onStart`: no
-            // line); already up, `-immune`.
+            // Fire` (the Champions mod's condition inherits the `onStart`);
+            // already up, `-immune`.
             let effect = Effect::Ability(ability);
             if events::add_volatile_flag(battle, holder, Volatiles::FLASH_FIRE, "flashfire", Some(source), effect) {
-                if battle.format.mechanics == Mechanics::Champions {
-                    return Some(Relay::Null);
-                }
                 let actor = actor(battle, holder);
                 battle.emit(BattleEvent::EffectStartEnd {
                     actor,
@@ -368,20 +365,15 @@ pub(super) fn redirect_target(
 }
 
 /// Flash Fire's `onEnd`: `removeVolatile('flashfire')` (`-end|<holder>|ability:
-/// Flash Fire|[silent]`). The Champions mod's keeps it on a Mega (`if
-/// (!pokemon.species.isMega)`): Mega Evolution, which changes the species
-/// before the ability, doesn't end the boost.
+/// Flash Fire|[silent]`). The Champions mod has none (`onEnd: undefined`):
+/// the boost outlasts the ability (Mega Evolution, Skill Swap) until the
+/// holder leaves the field.
 pub(super) fn flash_fire_end(battle: &mut Battle, holder: Position) -> Option<Relay> {
-    if battle.format.mechanics == Mechanics::Champions
-        && battle.state.at(holder).is_some_and(|m| crate::resolve::mega::is_mega(battle, m))
-    {
+    if battle.format.mechanics == Mechanics::Champions {
         return None;
     }
-    // `removeVolatile` does nothing without HP. The Champions mod's
-    // condition has no `onEnd`: no line.
-    if events::remove_volatile_flag(battle, holder, Volatiles::FLASH_FIRE)
-        && battle.format.mechanics != Mechanics::Champions
-    {
+    // `removeVolatile` does nothing without HP.
+    if events::remove_volatile_flag(battle, holder, Volatiles::FLASH_FIRE) {
         let actor = actor(battle, holder);
         battle.emit(BattleEvent::EffectStartEnd {
             actor,

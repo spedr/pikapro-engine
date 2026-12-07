@@ -180,7 +180,7 @@ fn basic_encodings_match_their_digests() {
         assert!(points > 200 && rows == points * 6, "{}: {points} decision points", format.id);
         digest
     });
-    let want = [0xbb48_2f59_c75b_5ef7, 0xe9e8_ebbb_8b49_8557, 0x65b5_16e7_0ce2_340a];
+    let want = [0xaabe_d599_d0a7_c4e3, 0x9fa3_112d_081a_2ed5, 0xfccb_359a_9b5a_46f8];
     assert_eq!(digests, want, "championsvgc, gen9vgc, gen9singles: {digests:#018x?}");
 }
 

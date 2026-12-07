@@ -405,10 +405,15 @@ pub(crate) fn order_up(battle: &mut Battle, user: Position) {
         return;
     }
     let side = battle.state.side(user.side);
-    let Some(tatsugiri) = m.volatile_counters.commanded_by.and_then(|id| side.team.iter().find(|t| t.id == id)) else {
+    let Some(index) = m.volatile_counters.commanded_by.and_then(|id| side.position_of(id)) else {
         return;
     };
-    let base = tatsugiri.base_species;
+    // The Champions mod's boosts only while its Tatsugiri is still active
+    // (`if (!tatsugiri.isActive ...) return`): not after it faints.
+    if battle.format.mechanics == Mechanics::Champions && !side.is_active(index as u8) {
+        return;
+    }
+    let base = side.team[index].base_species;
     if battle.format.dex.species(base).base_species != species::TATSUGIRI {
         return;
     }

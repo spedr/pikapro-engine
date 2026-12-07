@@ -59,7 +59,6 @@ use super::handlers::{Handler, HandlerFn, Holder, sub_order, vol};
 use super::queue::speed_sort;
 use super::{abilities, conditions, field, items, manipulation, multiturn, order, status};
 use crate::battle::Battle;
-use crate::format::Mechanics;
 use crate::state::{
     PokemonState, Position, PseudoWeather, SideCondition, SideId, SlotCondition, Status, Terrain, Volatiles, Weather,
 };
@@ -711,7 +710,7 @@ pub(crate) fn pokemon_handlers(
     }
     if mon.volatiles.bits() != 0 {
         for flag in mon.volatiles.in_order() {
-            if let Some(spec) = volatile_spec(mon, flag, event, prefix, battle.format.mechanics) {
+            if let Some(spec) = volatile_spec(mon, flag, event, prefix) {
                 let h = spec_handler(spec, holder, speed, sub_order::CONDITION, Effect::volatile(flag));
                 sink.add(Handler { volatile_bit: vol(flag), index, ..h });
             }
@@ -3350,8 +3349,7 @@ fn module_volatile_events_prefixed(mon: &PokemonState, flag: u128) -> u128 {
     while bits != 0 {
         let event = Event::ALL[bits.trailing_zeros() as usize];
         let prefixes = [EventPrefix::Source, EventPrefix::Ally, EventPrefix::Foe, EventPrefix::Any];
-        // Which handlers exist doesn't depend on the mechanics.
-        if prefixes.into_iter().any(|p| volatile_spec(mon, flag, event, p, Mechanics::ScarletViolet).is_some()) {
+        if prefixes.into_iter().any(|p| volatile_spec(mon, flag, event, p).is_some()) {
             m |= event.bit();
         }
         bits &= bits - 1;
@@ -3549,19 +3547,13 @@ pub(crate) fn status_spec(s: Status, event: Event, prefix: EventPrefix) -> Optio
 
 /// A volatile's handler for `event` with `prefix`. The volatiles of bits 64
 /// and up are looked up in the ability and item modules.
-pub(crate) fn volatile_spec(
-    mon: &PokemonState,
-    flag: u128,
-    event: Event,
-    prefix: EventPrefix,
-    mechanics: Mechanics,
-) -> Option<Spec> {
+pub(crate) fn volatile_spec(mon: &PokemonState, flag: u128, event: Event, prefix: EventPrefix) -> Option<Spec> {
     match volatile_owner(flag) {
         VolatileOwner::Here => {}
         VolatileOwner::Held => return items::held::volatile_spec(flag, event, prefix),
         VolatileOwner::Consumed => return items::consumed::volatile_spec(flag, event, prefix),
         VolatileOwner::Switchin => return abilities::switchin::volatile_spec(flag, event, prefix),
-        VolatileOwner::Reactive => return abilities::reactive::volatile_spec(flag, event, prefix, mechanics),
+        VolatileOwner::Reactive => return abilities::reactive::volatile_spec(flag, event, prefix),
         VolatileOwner::Elsewhere => return None,
     }
     use EventPrefix::{Any, Foe, On, Source};
@@ -3714,7 +3706,7 @@ mod tests {
                 for bit in 0..128 {
                     let flag = 1u128 << bit;
                     for mon in &mons {
-                        if volatile_spec(mon, flag, event, prefix, Mechanics::ScarletViolet).is_some() {
+                        if volatile_spec(mon, flag, event, prefix).is_some() {
                             assert!(volatile_events(flag) & event.bit() != 0, "volatile bit {bit} {event:?}");
                             if prefix != EventPrefix::On {
                                 let prefixed = if bit >= 64 {

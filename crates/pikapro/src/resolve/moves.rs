@@ -1119,9 +1119,10 @@ fn deduct_pressure_pp(
         return;
     }
     if data.flags.contains(pikapro_data::MoveFlags::MUST_PRESSURE) {
+        // `foes()`; the Champions mod's leaves out a commanding Tatsugiri.
         for slot in 0..battle.format.active_per_side() {
             let foe = Position::new(user.side.foe(), slot as u8);
-            if battle.state.at(foe).is_some_and(|m| !m.is_fainted()) {
+            if battle.state.at(foe).is_some_and(|m| !m.is_fainted()) && !targeting::commanding_skipped(battle, foe) {
                 pressure.push(foe);
             }
         }

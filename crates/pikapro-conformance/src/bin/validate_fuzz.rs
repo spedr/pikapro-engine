@@ -457,31 +457,16 @@ fn pool(o: &Opts, path: &str) -> Result<bool, String> {
     let dex = vformat.dex;
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let mut teams: Vec<(String, pikapro::Team, Vec<SetInfo>)> = Vec::new();
-    let (mut label, mut body) = (String::from("#0"), String::new());
-    let flush = |label: &str, body: &mut String, teams: &mut Vec<_>| {
-        if body.trim().is_empty() {
-            return;
-        }
-        match pikapro_protocol::import_sheet(body, &format) {
+    for (label, body) in pikapro_conformance::team_texts(&text) {
+        match pikapro_protocol::import_sheet(&body, &format) {
             Ok(sheet) => {
                 let info = sheet.team.sets.iter().zip(&sheet.extras).map(|(s, e)| SetInfo::new(s, &e.name, e.shiny));
                 let info = info.collect();
-                teams.push((label.to_owned(), sheet.team, info));
+                teams.push((label, sheet.team, info));
             }
             Err(e) => println!("{label}: not imported: {e}"),
         }
-        body.clear();
-    };
-    for line in text.lines() {
-        if line.starts_with("===") {
-            flush(&label, &mut body, &mut teams);
-            label = line.trim_matches(|c| c == '=' || c == ' ').to_owned();
-        } else {
-            body.push_str(line);
-            body.push('\n');
-        }
     }
-    flush(&label, &mut body, &mut teams);
     let (mut exact, mut messages, mut played_ok, mut changed_teams, mut changed_sets, mut sets) = (0, 0, 0, 0, 0, 0);
     let mut recorded = String::new();
     let mut covered = std::collections::BTreeSet::new();

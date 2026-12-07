@@ -83,18 +83,25 @@ fn fixed_findings_stay_fixed() {
     let vgc = Format::gen9_vgc();
     let singles = Format::gen9_singles();
     let one = |format: &Format, source: Source, seed: u64| audit(format, source, seed..seed + 1);
+    // The four `Source::Sets` Champions repros (`confusion_checks`,
+    // `status_turns freeze`, the first `pp_spent (foe has Pressure)` and
+    // `durations after the residuals`) were re-picked when the set tables
+    // were regenerated at Showdown pin 7aa073f: their old seeds draw other
+    // teams now. Each new seed is the smallest from 9_100_000 up whose
+    // battle plays the scenario its comment describes.
     let fixed: [(&str, FeatureAudit); 20] = [
-        // Confused after it moved: 1 turn and 0 checks, then 2 turns and 1
-        // check.
-        ("confusion_checks", one(&champions, Source::Sets, 9_100_057)),
-        // Frozen, attempts counted (Champions thaws at the third).
-        ("status_turns freeze", one(&champions, Source::Sets, 9_100_018)),
+        // Turn 4: Flygon confused after it moved (Outrage's fatigue): 1
+        // turn and 0 checks, then 2 turns and 1 check.
+        ("confusion_checks", one(&champions, Source::Sets, 9_100_019)),
+        // Turns 5 to 8: Grumpig frozen, attempts counted; it thaws at the
+        // third, as Champions has it.
+        ("status_turns freeze", one(&champions, Source::Sets, 9_100_903)),
         // Turn 13: a Sleep Talk turn (`cant|slp`, then the move) counted
         // two attempts.
         ("status_turns sleep", one(&champions, Source::Target(Target::SleepTalk), 9_100_000)),
-        // A spread move (Expanding Force in Psychic Terrain, `[spread]`)
-        // hitting a Pressure foe it didn't name.
-        ("pp_spent (foe has Pressure)", one(&champions, Source::Sets, 9_100_313)),
+        // Turn 6: a spread move (Boomburst at Altaria, `[spread]`) hitting
+        // a Pressure foe it didn't name (Weavile).
+        ("pp_spent (foe has Pressure)", one(&champions, Source::Sets, 9_100_101)),
         // Dragon Darts at a foe hits its ally too (`smartTarget`).
         ("pp_spent (foe has Pressure)", one(&doubles, cycled(&Target::ALL, &doubles, 9_101_187), 9_101_187)),
         // Turn 4: Kommo-o's Electro Shot charged at a Pressure Spiritomb,
@@ -109,7 +116,7 @@ fn fixed_findings_stay_fixed() {
         ("last_move", one(&doubles, cycled(&Target::COMBOS, &doubles, 9_100_124), 9_100_124)),
         // A replacement after the residuals: the volatiles' durations had
         // counted `|turn|` lines, a turn behind the field's.
-        ("durations after the residuals", one(&champions, Source::Sets, 9_100_076)),
+        ("durations after the residuals", one(&champions, Source::Sets, 9_100_049)),
         // Turns 3 and 6: Rest's sleep (3 turns; 2 or 3 otherwise in
         // Champions) wasn't encoded.
         ("sleep_from_rest", one(&champions, Source::Target(Target::SleepTalk), 75_080_000)),

@@ -68,7 +68,7 @@ validator ports):
 
 | regulation | VGC | VGC best of 3 | BSS | banlist |
 |---|---|---|---|---|
-| M-C | `gen9championsvgc2026regmc` | `gen9championsvgc2026regmcbo3` | `gen9championsbssregmc` | Adrenaline Orb, Assault Vest, Choice Band, Choice Specs, Flame Orb, Heatranite, Latiasite, Latiosite, Mirror Herb, Tatsugirinite, Toxic Orb, Weakness Policy |
+| M-C | `gen9championsvgc2026regmc` | `gen9championsvgc2026regmcbo3` | `gen9championsbssregmc` | Cobalion, Cryogonal, Dondozo, Flamigo, Flygon, Grafaiai, Greninja-Bond, Grumpig, Heatran, Kecleon, Latias, Latios, Porygon-Z, Regice, Regidrago, Regieleki, Regigigas, Regirock, Registeel, Seviper, Tatsugiri, Terrakion, Virizion, Zangoose; Adrenaline Orb, Assault Vest, Choice Band, Choice Specs, Flame Orb, Heatranite, Latiasite, Latiosite, Mirror Herb, Tatsugirinite, Toxic Orb, Weakness Policy |
 | M-D (current) | `gen9championsvgc2026regmd` | `gen9championsvgc2026regmdbo3` | `gen9championsbssregmd` | none |
 
 A Champions format's id is its family's, `championsvgc` or
@@ -256,7 +256,7 @@ Pokémon Champions is the official VGC game from the 2026 season on. It
 runs a Gen 9 battle engine with its own rules. pikapro models it as
 `Mechanics::Champions` plus `StatSystem::StatPoints`, with its own `Dex`
 (`pikapro_data::champions`). Showdown's `champions` mod at the pinned
-commit `fa76963` (Reg M-D) is the reference.
+commit `7aa073f` (Reg M-D) is the reference.
 
 | area | Scarlet/Violet | Champions |
 |---|---|---|
@@ -270,11 +270,11 @@ commit `fa76963` (Reg M-D) is the reference.
 | Encore | the target's queued move this turn is kept | a different queued move is replaced by the encored one at once |
 | Mega Evolution | not available | once per battle; Megas don't revert on faint |
 | Terastallization | once per battle | not in the current regulations |
-| Moves / items / abilities | – | 253 / 247 / 19 overrides in the mod |
-| Flash Fire | 1.5× Fire moves while it has Flash Fire, `-start` and `-end` lines | also while a Mega, which keeps the boost when it Mega Evolves; no lines; Baton Pass passes it |
+| Moves / items / abilities | – | 254 / 247 / 19 overrides in the mod |
+| Flash Fire | 1.5× Fire moves while it has Flash Fire, `-start` and `-end` lines | 1.5× Fire moves until it leaves the field, even once it loses the ability (Mega Evolution, Skill Swap); a `-start` line, no `-end` |
 | Stalwart | follows its target | also hits through a substitute (not through screens) |
 | Toxic Boost | 1.5× physical moves while poisoned | 2× |
-| Commander | a move at the commanding Tatsugiri misses it | a move at it is redirected, as at a fainted foe (`getTarget`, `getRandomTarget`) |
+| Commander | a move at the commanding Tatsugiri misses it | it is no target, as if fainted: a move at it is redirected, spread moves, Dragon Darts and Pressure pass over it, and a move with no other target has none (`getTarget`, `getRandomTarget`, `getSmartTargets`, `getMoveTargets`); Order Up boosts only while its Tatsugiri is active |
 | Level | Adjust Level Down = 50 | Adjust Level = 50 (every Pokémon at 50) |
 | Team structure | bring 4–6 | doubles, bring exactly 6 pick 4, open team sheets; singles (BSS), bring exactly 6 pick 3 |
 | Foe HP display | `ceil(100·hp/max)`, 99 while hurt | `floor(100·hp/max)`, at least 1, colour hint at 20% / 50% |

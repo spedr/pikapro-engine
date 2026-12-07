@@ -1602,6 +1602,10 @@ impl<'a> Generator<'a> {
 
     /// `getForme`: the forme a set plays as.
     fn forme(&mut self, species: &SpeciesFacts) -> Result<SpeciesId, GenerateError> {
+        if species.base_species == sp::TATSUGIRI {
+            let formes = [sp::TATSUGIRI, sp::TATSUGIRI_DROOPY, sp::TATSUGIRI_STRETCHY];
+            return self.sample(&formes, "getForme Tatsugiri");
+        }
         if let Some(f) = species.battle_only {
             return Ok(f);
         }
@@ -1628,7 +1632,7 @@ impl<'a> Generator<'a> {
         if base == sp::MAGEARNA {
             return self.sample(&[sp::MAGEARNA, sp::MAGEARNA_ORIGINAL], "getForme Magearna");
         }
-        // Not in singles (the Champions mod's formats aside).
+        // Not in singles.
         if base == sp::SQUAWKABILLY && self.doubles {
             let formes = [sp::SQUAWKABILLY, sp::SQUAWKABILLY_BLUE, sp::SQUAWKABILLY_WHITE, sp::SQUAWKABILLY_YELLOW];
             return self.sample(&formes, "getForme Squawkabilly");

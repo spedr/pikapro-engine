@@ -45,7 +45,7 @@ Laddering, challenges and `SinglesEnv` / `DoublesEnv` work too.
 |---|---|---|---|
 | `gen9championsvgc2026regmd` | `championsvgc` (the current regulation) | `[Gen 9 Champions] VGC 2026 Reg M-D` | Open Team Sheets, VGC timer |
 | `gen9championsbssregmd` | `championsbss` (the current regulation) | `[Gen 9 Champions] BSS Reg M-D` | singles, VGC timer |
-| `gen9championsvgc2026regmc` | `championsvgc` in Reg M-C (`Format::champions_vgc_reg`) | `[Gen 9 Champions] VGC 2026 Reg M-C` (Flat Rules, twelve items banned) | Open Team Sheets, VGC timer |
+| `gen9championsvgc2026regmc` | `championsvgc` in Reg M-C (`Format::champions_vgc_reg`) | `[Gen 9 Champions] VGC 2026 Reg M-C` (Flat Rules, 24 Pokémon and twelve items banned) | Open Team Sheets, VGC timer |
 | `gen9championsbssregmc` | `championsbss` in Reg M-C (`Format::champions_bss_reg`) | `[Gen 9 Champions] BSS Reg M-C` (the same) | singles, VGC timer |
 | `gen9vgc2025regi` | `gen9vgc`, every Pokémon at level 50 | `[Gen 9] VGC 2025 Reg I` | Open Team Sheets, VGC timer |
 | `gen9ou` | `gen9ou` | `[Gen 9] OU` | singles, the whole team brought at team preview |

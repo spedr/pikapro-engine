@@ -58,10 +58,11 @@ fn alive(battle: &Battle, pos: Position) -> bool {
     held(battle, pos) && !is_fainted(battle, pos)
 }
 
-/// The Champions mod's `getTarget` and `getRandomTarget`
-/// (`data/mods/champions/scripts.ts`) pass over a Tatsugiri inside its
-/// Dondozo (`volatiles['commanding']`) as if it had fainted: a move aimed at
-/// it is redirected.
+/// The Champions mod's `getTarget`, `getRandomTarget`, `getSmartTargets`
+/// and `getMoveTargets` (`data/mods/champions/scripts.ts`) pass over a
+/// Tatsugiri inside its Dondozo (`volatiles['commanding']`) as if it had
+/// fainted: a move aimed at it is redirected, and a spread move leaves it
+/// out.
 pub(crate) fn commanding_skipped(battle: &Battle, pos: Position) -> bool {
     battle.format.mechanics == Mechanics::Champions
         && battle.state.at(pos).is_some_and(|m| m.volatiles.has(Volatiles::COMMANDING))
@@ -137,7 +138,9 @@ pub(crate) fn get_random_target(battle: &mut Battle, user: Position, target_type
             if battle.format.active_per_side() == 1 {
                 return None;
             }
-            let allies = adjacent_allies(battle, user);
+            // The Champions mod's leaves a commanding ally out.
+            let mut allies = adjacent_allies(battle, user);
+            allies.retain(|&p| !commanding_skipped(battle, p));
             return if allies.is_empty() { None } else { Some(*battle.rng.sample(&allies)) };
         }
         _ => {}
@@ -148,7 +151,7 @@ pub(crate) fn get_random_target(battle: &mut Battle, user: Position, target_type
     }
     // `randomFoe() || foe.active[0]`: sampling draws even from one foe.
     // The Champions mod's samples the live foes that aren't commanding
-    // (`sample(foes.filter(foe => !foe.volatiles['commanding']))`).
+    // (`foes.filter(foe => !foe.volatiles['commanding'])`).
     if let Some(foe) = sample_live(battle, user.side.foe()) {
         return Some(foe);
     }
@@ -158,8 +161,7 @@ pub(crate) fn get_random_target(battle: &mut Battle, user: Position, target_type
 /// `sample(live_on(side))` (`randomFoe()`) without building the list: the
 /// same draw (`random(n)`, even for one), and none without a live Pokémon.
 /// A commanding Tatsugiri isn't sampled in Champions
-/// ([`commanding_skipped`]); its Dondozo is always live beside it, so the
-/// list it leaves is never empty.
+/// ([`commanding_skipped`]).
 fn sample_live(battle: &mut Battle, side: crate::state::SideId) -> Option<Position> {
     let mut live = [Position::new(side, 0); crate::state::MAX_ACTIVE];
     let mut n = 0;
@@ -215,11 +217,18 @@ pub(crate) fn get_move_targets(
 ) -> (Targets, Option<Position>) {
     let mut targets = Targets::new();
     let foe = user.side.foe();
+    // The Champions mod's leaves a commanding Tatsugiri out of its side's
+    // `alliesAndSelf()`, `adjacentAllies()` and `adjacentFoes()` (not out of
+    // `foes(true)`).
+    let not_commanding = |battle: &Battle, mut list: Targets| {
+        list.retain(|&p| !commanding_skipped(battle, p));
+        list
+    };
     match data.target {
         MoveTarget::All | MoveTarget::FoeSide | MoveTarget::AllySide | MoveTarget::AllyTeam => {
             // Field and side moves: `alliesAndSelf()` and/or `foes(true)`.
             if !matches!(data.target, MoveTarget::FoeSide) {
-                live_on(battle, user.side).iter().for_each(|&p| targets.push(p));
+                not_commanding(battle, live_on(battle, user.side)).iter().for_each(|&p| targets.push(p));
             }
             if !matches!(data.target, MoveTarget::AllySide | MoveTarget::AllyTeam) {
                 (0..battle.format.active_per_side() as u8)
@@ -232,17 +241,18 @@ pub(crate) fn get_move_targets(
         }
         MoveTarget::AllAdjacent | MoveTarget::AllAdjacentFoes => {
             if data.target == MoveTarget::AllAdjacent {
-                adjacent_allies(battle, user).iter().for_each(|&p| targets.push(p));
+                not_commanding(battle, adjacent_allies(battle, user)).iter().for_each(|&p| targets.push(p));
             }
-            live_on(battle, foe).iter().for_each(|&p| targets.push(p));
+            not_commanding(battle, live_on(battle, foe)).iter().for_each(|&p| targets.push(p));
             let retarget = targets.last().copied().filter(|_| !targets.contains(&target));
             (targets, retarget)
         }
-        MoveTarget::Allies => (live_on(battle, user.side), None),
+        MoveTarget::Allies => (not_commanding(battle, live_on(battle, user.side)), None),
         _ => {
             let selected = target;
             let mut target = target;
-            if is_fainted(battle, target) && target.side != user.side {
+            // The Champions mod's also retargets a move at a commanding foe.
+            if (is_fainted(battle, target) || commanding_skipped(battle, target)) && target.side != user.side {
                 match get_random_target(battle, user, data.target) {
                     Some(t) => target = t,
                     None => return (targets, None),
@@ -253,7 +263,11 @@ pub(crate) fn get_move_targets(
             // doubles, then `getSmartTargets` (Dragon Darts).
             let (target, second) = super::order::redirect_and_smart_targets(battle, user, data, target);
             // A future attack (Future Sight) may aim at a fainted ally's slot.
-            if is_fainted(battle, target) && !data.flags.contains(MoveFlags::FUTURE_MOVE) {
+            // The Champions mod's has no target in a commanding Tatsugiri
+            // (Dondozo aiming at its own).
+            if (is_fainted(battle, target) || commanding_skipped(battle, target))
+                && !data.flags.contains(MoveFlags::FUTURE_MOVE)
+            {
                 return (targets, None);
             }
             targets.push(target);

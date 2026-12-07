@@ -1,0 +1,221 @@
+# Recorded from Pokémon Showdown by pikapro-conformance. Do not edit by hand.
+format championsvgc
+team-size 1 6
+seed 9120 0000 9120 0001
+genders drawn
+team p1
+Dondozo
+Ability: Oblivious
+Level: 50
+Hardy Nature
+- Order Up
+- Splash
+
+Tatsugiri @ Toxic Orb
+Ability: Commander
+Level: 50
+Hardy Nature
+- Splash
+end
+team p2
+Snorlax
+Ability: Immunity
+Level: 50
+Hardy Nature
+- Splash
+
+Chansey
+Ability: Natural Cure
+Level: 50
+Hardy Nature
+- Splash
+end
+choice p1 team 12
+choice p2 team 12
+choice p1 move 1 2, pass
+choice p2 move 1, move 1
+choice p1 move 2, pass
+choice p2 move 1, move 1
+choice p1 move 2, pass
+choice p2 move 1, move 1
+choice p1 move 2, pass
+choice p2 move 1, move 1
+choice p1 move 2, pass
+choice p2 move 1, move 1
+choice p1 move 2, pass
+choice p2 move 1, move 1
+choice p1 move 2, pass
+choice p2 move 1, move 1
+choice p1 move 1 2
+choice p2 move 1, move 1
+expect |t:|
+expect |gametype|doubles
+expect |rng|2|1
+expect |rng|2|1
+expect |player|p1|p1||
+expect |rng|2|1
+expect |player|p2|p2||
+expect |gen|9
+expect |tier|[Gen 9 Champions] VGC 2026 Reg M-D
+expect |rule|Species Clause: Limit one of each Pokemon
+expect |rule|Item Clause: Limit 1 of each item
+expect |clearpoke
+expect |poke|p1|Dondozo, L50, F|
+expect |poke|p1|Tatsugiri, L50, F|
+expect |poke|p2|Snorlax, L50, F|
+expect |poke|p2|Chansey, L50, F|
+expect |teampreview|4
+expect |split|p1
+expect |uhtml|otsrequest|<button name="send" value="/acceptopenteamsheets" class="button" style="margin-right: 10px;"><strong>Accept Open Team Sheets</strong></button><button name="send" value="/rejectopenteamsheets" class="button" style="margin-top: 10px"><strong>Deny Open Team Sheets</strong></button>
+expect
+expect |split|p2
+expect |uhtml|otsrequest|<button name="send" value="/acceptopenteamsheets" class="button" style="margin-right: 10px;"><strong>Accept Open Team Sheets</strong></button><button name="send" value="/rejectopenteamsheets" class="button" style="margin-top: 10px"><strong>Deny Open Team Sheets</strong></button>
+expect
+expect |
+expect |t:|
+expect |teamsize|p1|2
+expect |teamsize|p2|2
+expect |start
+expect |split|p1
+expect |uhtmlchange|otsrequest|
+expect
+expect |split|p2
+expect |uhtmlchange|otsrequest|
+expect
+expect |split|p1
+expect |switch|p1a: Dondozo|Dondozo, L50, F|225/225
+expect |switch|p1a: Dondozo|Dondozo, L50, F|100/100
+expect |split|p1
+expect |switch|p1b: Tatsugiri|Tatsugiri, L50, F|143/143
+expect |switch|p1b: Tatsugiri|Tatsugiri, L50, F|100/100
+expect |split|p2
+expect |switch|p2a: Snorlax|Snorlax, L50, F|235/235
+expect |switch|p2a: Snorlax|Snorlax, L50, F|100/100
+expect |split|p2
+expect |switch|p2b: Chansey|Chansey, L50, F|325/325
+expect |switch|p2b: Chansey|Chansey, L50, F|100/100
+expect |-activate|p1b: Tatsugiri|ability: Commander|[of] p1a: Dondozo
+expect |-boost|p1a: Dondozo|atk|2
+expect |-boost|p1a: Dondozo|spa|2
+expect |-boost|p1a: Dondozo|spe|2
+expect |-boost|p1a: Dondozo|def|2
+expect |-boost|p1a: Dondozo|spd|2
+expect |turn|1
+expect |
+expect |t:|
+expect |move|p1a: Dondozo|Order Up|p2b: Chansey
+expect |rng|100|11
+expect |rng|24|14
+expect |rng|16|15
+expect |split|p2
+expect |-damage|p2b: Chansey|37/325
+expect |-damage|p2b: Chansey|11/100
+expect |-boost|p1a: Dondozo|atk|1
+expect |move|p2b: Chansey|Splash|p2b: Chansey
+expect |-nothing
+expect |move|p2a: Snorlax|Splash|p2a: Snorlax
+expect |-nothing
+expect |
+expect |-status|p1b: Tatsugiri|tox|[from] item: Toxic Orb
+expect |upkeep
+expect |turn|2
+expect |
+expect |t:|
+expect |move|p1a: Dondozo|Splash|p1a: Dondozo
+expect |-nothing
+expect |move|p2b: Chansey|Splash|p2b: Chansey
+expect |-nothing
+expect |move|p2a: Snorlax|Splash|p2a: Snorlax
+expect |-nothing
+expect |
+expect |split|p1
+expect |-damage|p1b: Tatsugiri|135/143 tox|[from] psn
+expect |-damage|p1b: Tatsugiri|94/100 tox|[from] psn
+expect |upkeep
+expect |turn|3
+expect |
+expect |t:|
+expect |move|p1a: Dondozo|Splash|p1a: Dondozo
+expect |-nothing
+expect |move|p2b: Chansey|Splash|p2b: Chansey
+expect |-nothing
+expect |move|p2a: Snorlax|Splash|p2a: Snorlax
+expect |-nothing
+expect |
+expect |split|p1
+expect |-damage|p1b: Tatsugiri|119/143 tox|[from] psn
+expect |-damage|p1b: Tatsugiri|83/100 tox|[from] psn
+expect |upkeep
+expect |turn|4
+expect |
+expect |t:|
+expect |move|p1a: Dondozo|Splash|p1a: Dondozo
+expect |-nothing
+expect |move|p2b: Chansey|Splash|p2b: Chansey
+expect |-nothing
+expect |move|p2a: Snorlax|Splash|p2a: Snorlax
+expect |-nothing
+expect |
+expect |split|p1
+expect |-damage|p1b: Tatsugiri|95/143 tox|[from] psn
+expect |-damage|p1b: Tatsugiri|66/100 tox|[from] psn
+expect |upkeep
+expect |turn|5
+expect |
+expect |t:|
+expect |move|p1a: Dondozo|Splash|p1a: Dondozo
+expect |-nothing
+expect |move|p2b: Chansey|Splash|p2b: Chansey
+expect |-nothing
+expect |move|p2a: Snorlax|Splash|p2a: Snorlax
+expect |-nothing
+expect |
+expect |split|p1
+expect |-damage|p1b: Tatsugiri|63/143 tox|[from] psn
+expect |-damage|p1b: Tatsugiri|44/100 tox|[from] psn
+expect |upkeep
+expect |turn|6
+expect |
+expect |t:|
+expect |move|p1a: Dondozo|Splash|p1a: Dondozo
+expect |-nothing
+expect |move|p2b: Chansey|Splash|p2b: Chansey
+expect |-nothing
+expect |move|p2a: Snorlax|Splash|p2a: Snorlax
+expect |-nothing
+expect |
+expect |split|p1
+expect |-damage|p1b: Tatsugiri|23/143 tox|[from] psn
+expect |-damage|p1b: Tatsugiri|16/100 tox|[from] psn
+expect |upkeep
+expect |turn|7
+expect |
+expect |t:|
+expect |move|p1a: Dondozo|Splash|p1a: Dondozo
+expect |-nothing
+expect |move|p2b: Chansey|Splash|p2b: Chansey
+expect |-nothing
+expect |move|p2a: Snorlax|Splash|p2a: Snorlax
+expect |-nothing
+expect |
+expect |split|p1
+expect |-damage|p1b: Tatsugiri|0 fnt|[from] psn
+expect |-damage|p1b: Tatsugiri|0 fnt|[from] psn
+expect |faint|p1b: Tatsugiri
+expect |upkeep
+expect |turn|8
+expect |
+expect |t:|
+expect |move|p1a: Dondozo|Order Up|p2b: Chansey
+expect |rng|100|72
+expect |rng|24|9
+expect |rng|16|2
+expect |split|p2
+expect |-damage|p2b: Chansey|0 fnt
+expect |-damage|p2b: Chansey|0 fnt
+expect |faint|p2b: Chansey
+expect |move|p2a: Snorlax|Splash|p2a: Snorlax
+expect |-nothing
+expect |
+expect |upkeep
+expect |turn|9

@@ -94,7 +94,7 @@ random battles on both simulators and compares their logs line by line,
 along with every random draw, and over 1,300 matching battles replay as
 fixtures in `cargo test`. No divergence is known in these formats, against
 Showdown's commit
-[`fa76963`](https://github.com/smogon/pokemon-showdown/commit/fa76963dc18f29769c412915476caec2864aff5a)
+[`7aa073f`](https://github.com/smogon/pokemon-showdown/commit/7aa073fb2e466ad984fa24619312f87e42543a46)
 ([conformance](docs/CONFORMANCE.md)). The Champions and VGC formats have
 been tested the longest. OU and the random battles are newer and less
 thoroughly tested, so rare divergences are more likely there, though they

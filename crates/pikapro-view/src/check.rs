@@ -293,10 +293,8 @@ pub fn check_sound(tracker: &PublicTracker, battle: &Battle) -> Result<(), Viola
             for &(bit, engine, exact) in VOLATILES {
                 // Champions' No Retreat on a Pokémon already trapped stays
                 // without a `-start`.
-                // Nor does Champions' Flash Fire write a line (its
-                // condition has no `onStart`), so its boost is unseen.
                 let champions = format.mechanics == pikapro::Mechanics::Champions;
-                let exact = exact && !(champions && (bit == V::NO_RETREAT || bit == V::FLASH_FIRE));
+                let exact = exact && !(champions && bit == V::NO_RETREAT);
                 let (shown, has) = (av.volatiles.has(bit), mon.volatiles.has(engine));
                 if shown && !has || exact && has && !shown {
                     return fail(

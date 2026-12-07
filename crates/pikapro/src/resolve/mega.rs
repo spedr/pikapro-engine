@@ -45,12 +45,6 @@ pub(crate) fn can_mega_evo(format: &Format, species: SpeciesId, item: Option<Ite
     stone.mega.iter().find(|&&(from, into)| from == base && into != species).map(|&(_, mega)| mega)
 }
 
-/// Showdown's `pokemon.species.isMega`: the current forme's name has
-/// `Mega` in it (`Mega-X`, `Curly-Mega`, ...; `sim/dex-species.ts`).
-pub(crate) fn is_mega(battle: &Battle, mon: &crate::state::PokemonState) -> bool {
-    battle.format.dex.species(mon.species).forme.contains("Mega")
-}
-
 /// Showdown's `actions.runMegaEvo(pokemon)` (the `megaEvo` action): the
 /// Pokémon becomes its Mega forme (`formeChange(speciesid,
 /// pokemon.getItem(), true)`), no Pokémon of its side can Mega Evolve any

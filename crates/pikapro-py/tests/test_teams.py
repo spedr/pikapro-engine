@@ -139,7 +139,8 @@ def test_regulations_validate_as_themselves():
     assert list(regs) == ["M-C", "M-D"]
     assert [r["name"] for r in regs.values() if r["current"]] == ["M-D"]
     assert regs["M-D"]["vgc"] == "gen9championsvgc2026regmd" and regs["M-D"]["banned"] == []
-    assert len(regs["M-C"]["banned"]) == 12 and "Choice Band" in regs["M-C"]["banned"]
+    assert len(regs["M-C"]["banned"]) == 36
+    assert {"Cryogonal", "Tatsugiri", "Choice Band"} <= set(regs["M-C"]["banned"])
     # A regulation's Showdown ids are format ids everywhere; a best-of-3 id
     # validates as its VGC format.
     team = _mc_banned_team()

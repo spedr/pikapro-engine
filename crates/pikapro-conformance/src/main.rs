@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! cargo conformance [--format ID] [--battles N] [--seed N] [--show N] [--jobs N] [--trace] [--record DIR] [--record-requests]
-//!                   [--legal uniform|sets] [--target NAME] [--listed] [--mirror]
+//!                   [--legal uniform|sets] [--target NAME] [--listed] [--mirror] [--teams FILE]
 //! cargo conformance --rerecord DIR [--jobs N] [--show N]
 //! cargo conformance --choices N [--format ID] [--battles N] [--seed N] [--jobs N] [--show N]
 //! ```
@@ -70,6 +70,12 @@
 //! (`pikapro_conformance::silent_replay_differs`): it must reach the same
 //! state after every choice as with them.
 //!
+//! `--teams FILE` plays teams in Showdown's export format, separated by
+//! lines starting with `===`, such as a backup's `=== [format] name ===`
+//! headers (`pikapro_conformance::team_texts`). Each battle pits two
+//! different teams of the file, picked by its seed (`pool_scenario`);
+//! `--record` names the fixtures `<format>-teams-<seed>.txt`.
+//!
 //! `--choices N` checks choice strings instead: before each choice
 //! of each scenario, N other spellings are tried on both simulators, whose
 //! verdicts must agree (`pikapro_conformance::choices`).
@@ -95,6 +101,7 @@ fn main() -> ExitCode {
     let mut mirror = false;
     let mut legal: Option<pikapro_teams::Mode> = None;
     let mut target: Option<pikapro_conformance::view::Target> = None;
+    let mut teams_file: Option<std::path::PathBuf> = None;
     let mut args = Args::from_env();
     while let Some(flag) = args.next_flag() {
         if common.take(&flag, &mut args) {
@@ -132,6 +139,7 @@ fn main() -> ExitCode {
                         .unwrap_or_else(|| panic!("--target: {value:?}")),
                 )
             }
+            "--teams" => teams_file = Some(value.into()),
             "--legal" => {
                 legal = Some(pikapro_teams::Mode::from_name(value).unwrap_or_else(|| panic!("--legal: {value:?}")))
             }
@@ -150,6 +158,17 @@ fn main() -> ExitCode {
         eprintln!("--mirror mirrors the fuzzer's own teams: not with --legal, --listed, --choices or --rerecord");
         return ExitCode::FAILURE;
     }
+    if teams_file.is_some() && (legal.is_some() || listed || mirror || target.is_some()) {
+        eprintln!("--teams plays the given teams: not with --legal, --listed, --mirror or --target");
+        return ExitCode::FAILURE;
+    }
+    let pool = match teams_file.as_deref().map(|path| read_pool(path, &format)).transpose() {
+        Ok(pool) => pool,
+        Err(e) => {
+            eprintln!("--teams: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Some(t) = target {
         if legal.is_some() {
             eprintln!("--target {} with --legal: the legal team generator's sets can't be forced", t.name());
@@ -176,7 +195,7 @@ fn main() -> ExitCode {
     // Each oracle run starts a Node process, so check scenarios in parallel
     // and report in seed order.
     let generator = legal.map(|m| pikapro_conformance::legal_generator(&format, m).expect("a legal team generator"));
-    let how = Draw { generator: generator.as_ref(), target, listed, mirror };
+    let how = Draw { generator: generator.as_ref(), target, listed, mirror, pool: pool.as_deref() };
     let outcomes: Vec<(u64, Option<String>, String, bool)> =
         par_seeds(jobs, battles, |i| check(&format, how, seed + i, trace, record.as_deref(), record_requests));
 
@@ -224,6 +243,25 @@ struct Draw<'a> {
     listed: bool,
     /// p2 plays a copy of p1's team (`--mirror`).
     mirror: bool,
+    /// The teams of `--teams FILE`.
+    pool: Option<&'a [pikapro::Team]>,
+}
+
+/// The teams of a `--teams` file ([`pikapro_conformance::team_texts`]):
+/// at least two, each one the engine plays in `format` (`Team::validate`).
+fn read_pool(path: &std::path::Path, format: &Format) -> Result<Vec<pikapro::Team>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut pool = Vec::new();
+    for (i, (name, text)) in pikapro_conformance::team_texts(&text).into_iter().enumerate() {
+        let which = if name.is_empty() { format!("team {}", i + 1) } else { format!("team {} ({name})", i + 1) };
+        let team = pikapro_protocol::import_team(&text, format).map_err(|e| format!("{which}: {e}"))?;
+        team.validate(format).map_err(|e| format!("{which}: {e}"))?;
+        pool.push(team);
+    }
+    if pool.len() < 2 {
+        return Err(format!("{}: {} team(s), need two or more", path.display(), pool.len()));
+    }
+    Ok(pool)
 }
 
 /// Runs one scenario on both engines. Returns `(seed, failure, oracle
@@ -236,15 +274,16 @@ fn check(
     record: Option<&std::path::Path>,
     record_requests: bool,
 ) -> (u64, Option<String>, String, bool) {
-    let Draw { generator, target, listed, mirror } = how;
+    let Draw { generator, target, listed, mirror, pool } = how;
     // (`main` refuses `--legal` with `--target`, and gives `--listed` a
     // generator.) A panic is this seed's failure, not the run's end (the
     // `release-tools` profile unwinds); one while drawing the battle
     // leaves no scenario to save.
-    let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (generator, target) {
-        (Some(g), _) if listed => pikapro_conformance::random_listed_scenario(g, seed),
-        (Some(g), _) => (pikapro_conformance::random_legal_scenario(g, seed), true),
-        (None, t) => pikapro_conformance::scenario_as(format, seed, t, mirror),
+    let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (generator, target, pool) {
+        (_, _, Some(p)) => (pikapro_conformance::pool_scenario(format, p, seed), true),
+        (Some(g), _, _) if listed => pikapro_conformance::random_listed_scenario(g, seed),
+        (Some(g), _, _) => (pikapro_conformance::random_legal_scenario(g, seed), true),
+        (None, t, _) => pikapro_conformance::scenario_as(format, seed, t, mirror),
     }));
     let (s, landed) = match drawn {
         Ok(drawn) => drawn,
@@ -267,6 +306,7 @@ fn check(
                     None if mirror => format!("{id}-mirror-{seed}.txt"),
                     Some(t) => format!("{id}-{}-{seed}.txt", t.name()),
                     None if listed => format!("{id}-listed-{seed}.txt"),
+                    None if pool.is_some() => format!("{id}-teams-{seed}.txt"),
                     None if generator.is_some_and(|g| g.random_battle().is_some()) => {
                         format!("{id}-generated-{seed}.txt")
                     }

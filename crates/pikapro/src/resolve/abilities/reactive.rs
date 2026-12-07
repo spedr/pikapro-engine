@@ -173,14 +173,13 @@ fn active_move_id(battle: &Battle) -> Option<MoveId> {
 // Volatiles (bits 88..=99).
 
 /// This module's volatiles' handlers (bits 88..=99).
-pub(crate) fn volatile_spec(flag: u128, event: Event, prefix: EventPrefix, mechanics: Mechanics) -> Option<Spec> {
+pub(crate) fn volatile_spec(flag: u128, event: Event, prefix: EventPrefix) -> Option<Spec> {
     match (flag, event, prefix) {
         // `flashfire`'s `onModifyAtk` / `onModifySpA`, `onModifyAtkPriority`
-        // and `onModifySpAPriority` 5; the Champions mod's condition has no
-        // priority.
+        // and `onModifySpAPriority` 5 (the Champions mod's condition
+        // inherits them).
         (Volatiles::FLASH_FIRE, Event::ModifyAtk | Event::ModifySpA, EventPrefix::On) => {
-            let priority = if mechanics == Mechanics::Champions { 0 } else { 5 };
-            Some(Spec::relay(flash_fire_modify).priority(priority))
+            Some(Spec::relay(flash_fire_modify).priority(5))
         }
         _ => None,
     }
@@ -197,15 +196,13 @@ pub(crate) const fn volatile_events(flag: u128) -> u128 {
 
 /// `flashfire`: the holder's Fire moves get 1.5x, while it still has
 /// Flash Fire (`attacker.hasAbility('flashfire')`). The Champions mod's
-/// also while it is a Mega (`|| attacker.species.isMega`), which keeps the
-/// volatile when it Mega Evolves.
+/// boosts any Fire move while the volatile is up.
 fn flash_fire_modify(battle: &mut Battle, ev: &mut EventCtx<'_>, h: &Handler) -> Option<Relay> {
     let Holder::Pokemon(pos) = h.holder else { return None };
     let fire = ev.move_data().is_some_and(|d| d.ty == pikapro_data::Type::Fire);
     if !fire {
         return None;
     }
-    let champions_mega = battle.format.mechanics == Mechanics::Champions
-        && battle.state.at(pos).is_some_and(|m| crate::resolve::mega::is_mega(battle, m));
-    if super::has_ability(battle, pos, a::FLASH_FIRE) || champions_mega { ev.chain_modify(3, 2) } else { None }
+    let champions = battle.format.mechanics == Mechanics::Champions;
+    if champions || super::has_ability(battle, pos, a::FLASH_FIRE) { ev.chain_modify(3, 2) } else { None }
 }

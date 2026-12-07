@@ -9,7 +9,7 @@
 //! |---|---|
 //! | `championsvgc` | the current regulation's VGC format (`pikapro::Regulation::CURRENT`) |
 //! | `championsbss` | the current regulation's BSS format |
-//! | a Champions regulation's format (`Format::for_regulation`) | that regulation's (`ValidationFormat::for_regulation`: Reg M-C bans twelve items; a best-of-3 validates as its VGC format) |
+//! | a Champions regulation's format (`Format::for_regulation`) | that regulation's (`ValidationFormat::for_regulation`: Reg M-C bans 24 Pokémon and twelve items; a best-of-3 validates as its VGC format) |
 //! | `gen9vgc` | `gen9vgc2025regi` ([Gen 9] VGC 2025 Reg I) |
 //! | `gen9singles`, `gen9doubles` | `gen9anythinggoes@@@Species Clause` ([Gen 9] Anything Goes with Species Clause: Smogon's legality floor, no tier bans) |
 //!

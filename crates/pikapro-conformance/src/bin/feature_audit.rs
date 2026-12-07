@@ -33,16 +33,7 @@ enum Teams {
 /// that a battle accepts.
 fn load(path: &str, format: &Format) -> Vec<TeamSheet> {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut blocks = vec![String::new()];
-    for line in text.lines() {
-        if line.starts_with("===") {
-            blocks.push(String::new());
-        } else if let Some(b) = blocks.last_mut() {
-            b.push_str(line);
-            b.push('\n');
-        }
-    }
-    blocks.retain(|b| !b.trim().is_empty());
+    let blocks: Vec<String> = pikapro_conformance::team_texts(&text).into_iter().map(|(_, team)| team).collect();
     let (pool, rejected) = pikapro_rl::teams::import_pool(&blocks, format);
     eprintln!("{} of {} teams rejected", rejected.len(), blocks.len());
     pool.into_iter()

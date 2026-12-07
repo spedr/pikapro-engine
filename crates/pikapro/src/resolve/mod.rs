@@ -773,7 +773,7 @@ pub(crate) fn switch_in(battle: &mut Battle, incoming: MonRef, slot: usize, from
         let mon = battle.state.at_mut(pos).expect("checked above");
         mon.skip_before_switch_out = false;
         mon.used_item_this_turn = false;
-        passed = order::passed_volatiles(mon, from, battle.format.mechanics);
+        passed = order::passed_volatiles(mon, from);
         copy_volatile = matches!(from, Some(move_ids::BATON_PASS | move_ids::SHED_TAIL));
         mon.clear_volatile_state();
         // Off the field, `runEvent('Type')` collects no handlers: an Arceus's

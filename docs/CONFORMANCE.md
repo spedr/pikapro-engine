@@ -6,7 +6,7 @@ through both simulators and the output has to match, down to each random
 draw.
 
 Showdown is pinned to master commit
-`fa76963dc18f29769c412915476caec2864aff5a` (2026-12-02), since Champions
+`7aa073fb2e466ad984fa24619312f87e42543a46` (2026-12-05), since Champions
 Reg M-D exists only on master. [SHOWDOWN_REPIN.md](SHOWDOWN_REPIN.md) says
 how the pin is moved.
 
@@ -27,12 +27,25 @@ how the pin is moved.
 
 No divergence from Showdown is known in the eight formats. In one case
 Showdown itself throws or corrupts a team ([below](#where-showdown-throws)).
+Showdown's tie after more than 100 forced switches in one turn
+([68493ce8](https://github.com/smogon/pokemon-showdown/commit/68493ce8))
+isn't ported: the endless switching it stops needs one Pokémon with both
+Emergency Exit (or Wimp Out) and Regenerator, which no format pikapro
+plays allows.
 
-- At the current pin, 35,760 battles across the eight formats and Reg
-  M-C's own formats (seeds 75,000,000 to 75,830,149): 3,000 per format
-  with the fuzzer's teams, 1,260 in Reg M-C (460 of them with legal
-  teams), 5,900 with targeted mechanics, 2,400 mirrors, 1,600 with legal
-  teams and 600 with choice probes, all matching Showdown draw for draw.
+- At the current pin, 3,600 battles in `championsvgc` (seeds 91,206,000
+  to 91,309,299): 1,000 each with the fuzzer's teams, with legal sets
+  (`--legal sets`) and with Commander forced (`--target commander`), and
+  600 mirrors. 200 more in each other format and in Reg M-C (seeds
+  91,500,000 to 91,515,099), half with the fuzzer's teams and half with
+  legal sets. All match Showdown draw for draw, and every fixture was
+  re-recorded at this pin.
+- At the previous pin, `fa76963`, 35,760 battles across the eight
+  formats and Reg M-C's own formats (seeds 75,000,000 to 75,830,149):
+  3,000 per format with the fuzzer's teams, 1,260 in Reg M-C (460 of
+  them with legal teams), 5,900 with targeted mechanics, 2,400 mirrors,
+  1,600 with legal teams and 600 with choice probes, all matching
+  Showdown draw for draw.
 - Broad differential coverage comprises about 128,000 battles with mirror
   teams, forced mechanics and debug assertions.
 - `gen9ou` coverage comprises about 70,000 battles: 51,500 between teams
@@ -78,6 +91,9 @@ cargo conformance --format gen9vgc --battles 200 --choices 10
 
 # legal teams (pikapro-teams' generators) instead of the fuzzer's own
 cargo conformance --format gen9ou --legal sets --battles 200 --trace
+
+# given teams: export texts separated by `===` lines (a Showdown backup works)
+cargo conformance --format championsvgc --teams teams.txt --battles 200 --trace
 
 # gen9ou's Endless Battle Clause, which other battles rarely reach
 cargo conformance --format gen9ou --target endless --battles 300 --trace

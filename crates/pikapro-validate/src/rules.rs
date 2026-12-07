@@ -444,7 +444,7 @@ impl ValidationFormat {
 
     /// `[Gen 9 Champions] VGC 2026 Reg M-C`
     /// ([`ValidationFormat::for_regulation`]: Flat Rules and Reg M-C's
-    /// banlist of twelve items).
+    /// banlist of 24 Pokémon and twelve items).
     pub fn champions_vgc_2026_reg_mc() -> ValidationFormat {
         ValidationFormat::for_regulation(Regulation::MC, RegulationFormatKind::Vgc)
     }
@@ -757,12 +757,12 @@ mod tests {
         }
     }
 
-    /// Reg M-C's banlist is twelve item bans after Flat Rules', in
-    /// Showdown's order; Reg M-D has none.
+    /// Reg M-C's banlist is 24 Pokémon and twelve item bans after Flat
+    /// Rules', in Showdown's order; Reg M-D has none.
     #[test]
     fn regulations_carry_their_banlists() {
         let mc = ValidationFormat::champions_vgc_2026_reg_mc();
-        assert_eq!(mc.rules.len(), 5 + 12);
+        assert_eq!(mc.rules.len(), 5 + 24 + 12);
         assert!(mc.is_banned(Target::Item(pikapro_data::gen9::items::CHOICE_BAND)));
         assert_eq!(mc.rules[5].source, "");
         let md = ValidationFormat::for_regulation(Regulation::MD, RegulationFormatKind::Vgc);
