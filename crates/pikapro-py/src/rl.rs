@@ -16,7 +16,7 @@ use pyo3::types::{PyDict, PyList, PyString};
 
 use pikapro::{BattleRng, Choice, Format, LegalActions, MAX_ACTIVE, Request, SideId, SlotAction};
 use pikapro_protocol::{TeamSheet, export_sheet, pack_team};
-use pikapro_rl::encode::Basic;
+use pikapro_rl::encode::{Basic, BasicIds, ids};
 use pikapro_rl::env::{EnvConfig, OpponentSpec, OtsView, Profile, VecEnv};
 use pikapro_rl::policy::Policy;
 use pikapro_rl::reward::RewardPreset;
@@ -38,29 +38,57 @@ pub(crate) fn array<'py, T: Element>(py: Python<'py>, v: Vec<T>, shape: Vec<usiz
 /// names.
 #[derive(Clone, Debug)]
 pub(crate) struct ObsInfo {
-    /// `"basic"`.
+    /// `"basic"` or `"basic_ids"`.
     pub(crate) kind: String,
     pub(crate) size: usize,
     /// Each value's name, by offset (`own0.hp`, `field.weather_rain`).
     pub(crate) columns: Vec<String>,
+    /// Where its integer identity tokens start (they run to the end), for
+    /// an observation that has them (`basic_ids`).
+    pub(crate) id_start: Option<usize>,
 }
 
-/// The observation named `name`: `"basic"`.
+/// The observations' names, for errors.
+const OBSERVATION_NAMES: &str = "basic, basic_ids";
+
+/// The observation named `name`: `"basic"` or `"basic_ids"`.
 pub(crate) fn observation_arg(name: &str) -> PyResult<(Observation, ObsInfo)> {
     match name {
         "basic" => Ok((
             Observation::new(Basic),
-            ObsInfo { kind: "basic".into(), size: Basic::SIZE, columns: Basic::columns() },
+            ObsInfo { kind: "basic".into(), size: Basic::SIZE, columns: Basic::columns(), id_start: None },
         )),
-        other => Err(err(format!("unknown observation {other:?} (names: basic)"))),
+        "basic_ids" => Ok((
+            Observation::new(BasicIds),
+            ObsInfo {
+                kind: "basic_ids".into(),
+                size: BasicIds::SIZE,
+                columns: BasicIds::columns(),
+                id_start: Some(BasicIds::ID_START),
+            },
+        )),
+        other => Err(err(format!("unknown observation {other:?} (names: {OBSERVATION_NAMES})"))),
     }
 }
 
+/// The observation's description for Python: `kind`, `size`, `columns`,
+/// and for one with identity tokens `id_start` and `id_tokens` (the
+/// reserved tokens and the offset of a dex ID); `id_start` is `None`
+/// otherwise.
 pub(crate) fn obs_info_dict<'py>(py: Python<'py>, info: &ObsInfo) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("kind", &info.kind)?;
     d.set_item("size", info.size)?;
     d.set_item("columns", info.columns.clone())?;
+    d.set_item("id_start", info.id_start)?;
+    if info.id_start.is_some() {
+        let t = PyDict::new(py);
+        t.set_item("pad", ids::PAD)?;
+        t.set_item("unknown", ids::UNKNOWN)?;
+        t.set_item("none", ids::NONE)?;
+        t.set_item("offset", ids::OFFSET)?;
+        d.set_item("id_tokens", t)?;
+    }
     Ok(d)
 }
 

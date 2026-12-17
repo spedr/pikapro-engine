@@ -3,6 +3,8 @@
 //!
 //! - [`Basic`]: one small `f32` vector for a plain network. The default
 //!   observation, and the example to copy.
+//! - [`BasicIds`]: `basic`, then each row's species, ability, item and
+//!   moves as exact integer tokens, for a network that embeds them.
 //! - The [`Encoder`] trait, for code of your own, with the resolved view
 //!   ([`ViewCtx`], [`MonRef`]) to read.
 //!
@@ -10,11 +12,13 @@
 
 pub mod basic;
 pub mod ctx;
+pub mod ids;
 
 use std::sync::Arc;
 
 pub use basic::Basic;
 pub use ctx::{MonRef, MoveInfo, MoveKnowledge, Types, ViewCtx};
+pub use ids::BasicIds;
 
 use pikapro_view::PlayerView;
 

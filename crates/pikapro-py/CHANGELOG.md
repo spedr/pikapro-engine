@@ -17,6 +17,25 @@ crates have their own [changelog](../../CHANGELOG.md).
   Regidrago, Regieleki, Regigigas, Regirock, Registeel, Seviper,
   Tatsugiri, Terrakion, Virizion and Zangoose.
 
+### Added
+
+- `VecEnv(observation="basic_ids")` (and `ChannelSession`,
+  `SessionHandler`): the `basic` vector, unchanged, followed by 88
+  integer tokens per player: each of the 12 rows' species, ability, item
+  and four moves, then which row is in each active slot. A token is 0 for
+  an empty row, 1 for not yet revealed, 2 for no item or an empty move
+  slot, and 3 + the entry's index in `pikapro.names(table, format)`
+  otherwise; the ids are stable across releases (new entries are
+  appended). Read them with `obs[..., observation["id_start"]:]` (exact
+  as integers). For a network that embeds identities instead of hashing
+  `BattleView`'s names in Python, with no Python per battle per step. See
+  `docs/python/encoders.md`.
+- `VecEnv.observation` (and `ChannelSession.observation`) has
+  `id_start`: where the identity tokens start, `None` for `basic`; and,
+  for `basic_ids`, `id_tokens` (`{"pad": 0, "unknown": 1, "none": 2,
+  "offset": 3}`).
+- `rl.OBSERVATIONS` is `["basic", "basic_ids"]`.
+
 ### Changed
 
 - Checked against Pokémon Showdown's master at commit `7aa073f`

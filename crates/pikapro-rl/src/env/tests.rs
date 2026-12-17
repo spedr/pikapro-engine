@@ -891,6 +891,40 @@ fn observations_are_each_player_s_view() {
     }
 }
 
+/// `basic_ids` in a vector environment: each player's rows are
+/// [`BasicIds`](crate::encode::BasicIds) of its own view (with its team),
+/// deterministic for any thread count.
+#[test]
+fn basic_ids_observations_are_each_player_s_view() {
+    use crate::encode::{BasicIds, Encoder};
+    use crate::vec::Observation;
+    let format = Format::champions_vgc();
+    let c = EnvConfig {
+        opponent: OpponentSpec::One(Opponent::External),
+        observation: Observation::new(BasicIds),
+        ..config(format.clone(), 4)
+    };
+    let one = env(c.clone(), 1);
+    assert_eq!(one.shape().obs, BasicIds::SIZE);
+    let history = play(&one, 60, 11);
+    assert!(history == play(&env(c, 3), 60, 11));
+    let b = history.last().unwrap();
+    let tables = crate::tables::Tables::for_format(&format);
+    for i in 0..4 {
+        one.with_env(i, |env| {
+            for p in 0..2 {
+                let k = 2 * i + p;
+                let side = env.slot.side_of(p);
+                let view = PlayerView::new(side, &env.slot.tracker, &env.slot.own[side.index()])
+                    .with_team(&env.slot.team[side.index()]);
+                let mut want = vec![0.0; BasicIds::SIZE];
+                BasicIds.encode(&view, &tables, &mut want);
+                assert!(b.obs[k * BasicIds::SIZE..][..BasicIds::SIZE] == want, "{i} {p}");
+            }
+        });
+    }
+}
+
 #[test]
 fn baseline_opponents_play_on_the_workers() {
     for format in [Format::champions_vgc(), Format::gen9_singles()] {

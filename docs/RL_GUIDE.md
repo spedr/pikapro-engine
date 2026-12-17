@@ -12,7 +12,10 @@ call overwrites them: copy what you keep.**
 
 Each player gets `"basic"`, a float32 vector `(n, 2, 1688)` for a plain
 network ([its values](python/encoders.md#the-basic-vector));
-`env.observation["columns"]` names them.
+`env.observation["columns"]` names them. `observation="basic_ids"` adds
+88 integer tokens after those values (each Pokémon's species, ability,
+item and moves, and which row is in each active slot), for a network
+with embedding tables ([its tokens](python/encoders.md#the-basic_ids-vector)).
 
 Foe HP is a percentage unless you pass `hp="exact"`. A built-in
 opponent's rows are zeros unless you pass `observe_builtin=True`.

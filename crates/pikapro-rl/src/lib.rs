@@ -15,7 +15,8 @@
 //! * [`pool`]: many battles stepped together on worker threads (the
 //!   vector environment's engine, and a raw battle pool of its own);
 //! * [`reward`]: the two reward presets; [`series`]: best-of series;
-//! * [`encode`]: the [`encode::Basic`] vector and the [`encode::Encoder`]
+//! * [`encode`]: the [`encode::Basic`] vector, [`encode::BasicIds`] (`basic`
+//!   with identity tokens) and the [`encode::Encoder`]
 //!   trait, for an observation of your own; [`tables`]: what an encoder
 //!   reads of the format's dex;
 //! * [`policy`]: native policies on the player view (the built-in

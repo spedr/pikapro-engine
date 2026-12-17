@@ -1,9 +1,9 @@
 # Observations
 
 An observation is one float vector per player, written by an encoder
-from the player's view. `"basic"` is the one that ships. For features of
-your own, write a function over `BattleView` in Python, or an encoder in
-Rust.
+from the player's view. Two ship: `"basic"`, and `"basic_ids"` (`basic`
+followed by identity tokens). For features of your own, write a function
+over `BattleView` in Python, or an encoder in Rust.
 
 ```python
 import pikapro.rl as rl
@@ -35,6 +35,68 @@ near 0 to 1, with no ids, for a plain network.
 Unknown is 0: a foe's unrevealed moves have `known` 0. A foe's `hp` is
 the shown percentage, and 1 before any HP was shown. In a best-of series
 it encodes each game alone; the score is in `Step.series`.
+
+## The `basic_ids` vector
+
+`basic` says what a Pokémon's moves *do* (types, base power, category) but
+never *which* species, ability, item or move it is: two sets with the same
+typing and similar moves look the same, and items and abilities aren't in
+it at all. `"basic_ids"` keeps every `basic` value at the same offset and
+appends 88 integer tokens per player, for a network with embedding
+tables:
+
+```python
+env = rl.VecEnv("championsvgc", n=64, observation="basic_ids")
+out = env.reset(seed=0)
+out.obs.shape                     # (64, 2, 1776) float32
+start = env.observation["id_start"]          # 1688: the tokens run to the end
+dense = out.obs[..., :start]                 # exactly the basic vector
+ids = out.obs[..., start:].astype(np.int64)  # exact: every token is < 2**24
+rows = ids[..., : 12 * 7].reshape(64, 2, 12, 7)   # own 0..5, foe 0..5
+slots = ids[..., 12 * 7 :].reshape(64, 2, 2, 2)   # (own, foe) x (slot 0, 1)
+```
+
+| block | values |
+|---|---|
+| 12 Pokémon rows (own, then foe; 7 each) | `species_id`, `ability_id`, `item_id`, `move0_id` .. `move3_id` |
+| 2 sides (own, then foe; 2 each) | `slot0_row`, `slot1_row`: 1 + the row in that active slot, 0 if empty (or the format has no such slot) |
+
+The rows and the move slots are `basic`'s: `own2.move1_id` is the move
+whose facts are `own2.move1_*`. A token is:
+
+| token | meaning |
+|---|---|
+| 0 (`pad`) | no Pokémon in this row |
+| 1 (`unknown`) | not revealed yet: a foe's ability, item or move |
+| 2 (`none`) | known to be nothing: no item (none held, or lost, consumed or knocked off), an empty move slot |
+| 3 + id (`offset` + id) | the dex entry `id` |
+
+`env.observation["id_tokens"]` holds these four numbers. The id is the
+entry's index in `pikapro.names(table, format)` (`table` is `"species"`,
+`"abilities"`, `"items"` or `"moves"`), so an embedding with
+`len(pikapro.names(table, format)) + 3` rows covers every token:
+
+```python
+import pikapro
+
+vocab = {t: len(pikapro.names(t, "championsvgc")) + 3 for t in ("species", "abilities", "items", "moves")}
+name = pikapro.names("items", "championsvgc")[rows[0, 0, 0, 2] - 3]   # own row 0's item, if >= 3
+```
+
+**Ids are stable across releases.** They come from the append-only
+ledgers in `crates/pikapro-data/src/ids/`: a Showdown re-pin appends new
+species, moves, items and abilities at the end and never renumbers or
+removes one. A model trained on one release keeps its embeddings in a
+later one; grow each table to the new vocabulary and only the new rows
+are untrained. Gen 9 and Champions share one id space.
+
+Like `basic`, it is what the player knows: its own Pokémon exactly
+(the ones left out at team preview too), a foe's species from team
+preview, and its ability, item and moves as the log reveals them (all of
+them from an Open Team Sheet). The species is the one shown now (a Mega
+Evolution's forme once it has evolved); a Transformed Pokémon's own move
+slots hold the moves it copied, as its request does. Under Illusion a foe
+row shows what the log credits to it, as Showdown's client does.
 
 ## Your own features in Python
 
@@ -83,7 +145,10 @@ effectiveness). `PlayerView::series` has the score and the earlier
 games' records in a best-of series.
 
 [`encode/basic.rs`](../../crates/pikapro-rl/src/encode/basic.rs) is a
-complete encoder to copy. Pass yours as
+complete encoder to copy;
+[`encode/ids.rs`](../../crates/pikapro-rl/src/encode/ids.rs) extends it
+(`Basic::write` writes `basic` from a `ViewCtx` already resolved, so an
+encoder that adds to it resolves the view once). Pass yours as
 `EnvConfig::observation` (`Observation::new(MyEncoder)`). To use it from
 Python, add its name to `observation_arg` in
 `crates/pikapro-py/src/rl.rs` and build the package from source
@@ -95,7 +160,8 @@ A trained model depends on which integer means which action.
 `pikapro.ACTION_SPACE_VERSION` versions the action indexing
 ([actions](concepts.md#actions-and-rows)); a bump is a breaking change.
 Store it with a checkpoint, along with the format and the observation's
-`columns`, and compare them when you load it:
+`columns` (with `basic_ids`, the vocabulary sizes too), and compare them
+when you load it:
 
 ```python
 import pikapro

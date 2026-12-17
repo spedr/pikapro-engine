@@ -17,6 +17,23 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   Latios and Tatsugiri with every forme). A team with one fails there.
   `Regulation::MC.info().bans` lists them before the items.
 
+### Added
+
+- `encode::BasicIds`, a second built-in observation: `Basic`'s values,
+  unchanged and at the same offsets, followed by each row's species,
+  ability, item and four moves as exact integer tokens (88 values per
+  player: 12 rows of 7, then each side's active slots as `1 + row`).
+  Tokens are `ids::PAD` (0, an empty row), `ids::UNKNOWN` (1, not yet
+  revealed), `ids::NONE` (2, no item or an empty move slot) and
+  `ids::OFFSET + id` for a dex id, which pikapro-data's append-only
+  ledgers keep stable across Showdown re-pins. `BasicIds::columns()` names
+  the values and `BasicIds::vocab(&tables)` gives the embedding sizes. It
+  reads `MonRef`'s facts, so a foe's identities are only what the player
+  has seen.
+- `Basic::write(&ViewCtx, &Tables, &mut [f32])`: `basic` from a view
+  already resolved, for an encoder that extends it without resolving the
+  view twice. `Basic`'s output is unchanged (its digests still hold).
+
 ### Changed
 
 - Checked against Pokémon Showdown's master at commit `7aa073f`
