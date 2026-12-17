@@ -20,8 +20,8 @@ Showdown down to every random number drawn.
 
 ## Guides
 
-- [Observations](encoders.md): the `basic` vector and your own
-  features.
+- [Observations](encoders.md): the `basic` vector, `basic_ids` (with
+  identity tokens) and your own features.
 - [The simulator API](simulator.md): `Battle` and `BattlePool`, for
   search, tooling and custom environments.
 - [poke-env compatibility](poke-env.md): poke-env players and trackers

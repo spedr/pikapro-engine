@@ -86,7 +86,8 @@ Encoding runs on the worker threads.
 - A built-in opponent isn't encoded unless `observe_builtin=True`.
 - `BattleView` and `embed_all` run Python for every battle at every
   step. An [encoder in Rust](encoders.md#your-own-encoder-in-rust) runs
-  on the worker threads, as `basic` does.
+  on the worker threads, as `basic` and `basic_ids` do (`basic_ids`
+  costs a few percent more than `basic` on one thread).
 
 ## Masks
 

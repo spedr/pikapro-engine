@@ -914,7 +914,9 @@ yours. The guide is `docs/RL_GUIDE.md`.
   on Rust threads with the GIL released, observations, masks, rewards and
   termination for both players written into numpy buffers allocated (or
   bound, `VecEnv.bind`) once.
-* Observations: `"basic"`, a small float vector for a plain network.
+* Observations: `"basic"`, a small float vector for a plain network;
+  `"basic_ids"`, the same followed by each Pokémon's species, ability,
+  item and moves as exact integer tokens, for a network that embeds them.
   For features of your own, write a function over `BattleView`
   (`embed_all`), or an encoder in Rust (`docs/python/encoders.md`).
 * `ChannelSession` - one battle read from Showdown's text (a
@@ -972,9 +974,10 @@ The built-in policies, poke-env's three baseline players, played in Rust: the on
 
 ### `pikapro.rl.OBSERVATIONS`
 
-`list`: `['basic']`
+`list`: `['basic', 'basic_ids']`
 
-The values of `VecEnv(observation=...)`: the `basic` float vector.
+The values of `VecEnv(observation=...)`: the `basic` float vector,
+and `basic_ids` (`basic` then integer identity tokens).
 
 ### `pikapro.rl.OPPONENTS`
 
@@ -1545,8 +1548,8 @@ The winner's side, `"p1"` or `"p2"`.
 
 An observation of your own in Python, poke-env's `embed_battle`:
 `fn` on each battle's `BattleView` for `player`, stacked.
-It costs Python per battle per step; `"basic"` and an encoder
-written in Rust don't.
+It costs Python per battle per step; `"basic"`, `"basic_ids"` and
+an encoder written in Rust don't.
 
 ### class `pikapro.rl.MoveView`
 
@@ -2059,7 +2062,9 @@ Options:
   `ValueError`.
 * `max_turns`: cut an episode (`truncated`, end reason 4) past it.
 * `observation`: `OBSERVATIONS`: `"basic"` (a float vector
-  for a plain network, see `docs/python/encoders.md`).
+  for a plain network) or `"basic_ids"` (`basic`, then identity
+  tokens from `observation["id_start"]` on); see
+  `docs/python/encoders.md`.
 * `masks`: `"factored"` (each slot's own actions, then the team
   preview orders; actions `(n, 2, active)`) or `"joint"` (every
   joint choice; actions `(n, 2)`).

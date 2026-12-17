@@ -531,3 +531,245 @@ fn a_sheet_shows_a_wildcards_forme() {
     assert!(!ctx.mon(1, 0).forme_hidden());
     assert_eq!(ctx.mon(1, 0).moves()[0].slot, MoveKnowledge::Known(moves::SURGING_STRIKES));
 }
+
+// ---------------------------------------------------------------------------
+// `basic_ids`.
+
+mod basic_ids {
+    use pikapro_view::{OpenSheet, Phase};
+
+    use super::super::ids::{FIELDS, NONE, OFFSET, PAD, UNKNOWN};
+    use super::*;
+
+    const ROW: usize = FIELDS.len();
+
+    fn encode(view: &PlayerView<'_>, tables: &Tables) -> Vec<f32> {
+        let mut out = vec![f32::NAN; BasicIds::SIZE];
+        BasicIds.encode(view, tables, &mut out);
+        out
+    }
+
+    /// Row `row` of side `side` (0 own, 1 foe): its tokens.
+    fn row(out: &[f32], side: usize, row: usize) -> [u16; ROW] {
+        let at = BasicIds::ID_START + (side * ROWS + row) * ROW;
+        core::array::from_fn(|k| out[at + k] as u16)
+    }
+
+    fn known(token: u16) -> Option<u16> {
+        token.checked_sub(OFFSET)
+    }
+
+    /// The set of the foe `mon` shows (its species, or its base species
+    /// when its forme differs: a Mega Evolution, a forme team preview hid).
+    fn set_of<'t>(sets: &'t [pikapro::PokemonSet], mon: &MonRef<'_>, tables: &Tables) -> &'t pikapro::PokemonSet {
+        let base = |s| tables.dex.species(s).base_species;
+        let shown = mon.details_species().expect("a shown species");
+        sets.iter()
+            .find(|s| s.species == shown)
+            .or_else(|| sets.iter().find(|s| base(s.species) == base(shown)))
+            .expect("its set")
+    }
+
+    #[test]
+    fn columns_are_basics_then_unique_ids() {
+        let names = BasicIds::columns();
+        assert_eq!(names.len(), BasicIds::SIZE);
+        assert_eq!(BasicIds.size(), BasicIds::SIZE);
+        assert_eq!(names[..Basic::SIZE], Basic::columns()[..]);
+        assert_eq!(names[BasicIds::ID_START], "own0.species_id");
+        assert_eq!(names[BasicIds::ID_START + ROW + 3], "own1.move0_id");
+        assert_eq!(names.last().unwrap(), "foe_side.slot1_row");
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), BasicIds::SIZE, "unique names");
+    }
+
+    /// Its first `Basic::SIZE` values are `basic`'s, bit for bit, and the
+    /// rest are integer tokens below each table's vocabulary, written in
+    /// full and deterministically.
+    #[test]
+    fn extends_basic_with_tokens_in_range() {
+        for (format, battles) in [(Format::champions_vgc(), 10), (Format::gen9_vgc(), 5), (Format::gen9_singles(), 5)] {
+            let tables = Tables::for_format(&format);
+            let (species, abilities, items, moves) = BasicIds::vocab(&tables);
+            let vocab = [species, abilities, items, moves, moves, moves, moves];
+            let mut basic = vec![0.0; Basic::SIZE];
+            let mut points = 0;
+            for seed in SEED..SEED + battles {
+                play(&format, seed, true, |b, t| {
+                    points += 1;
+                    for me in SideId::BOTH {
+                        let own = OwnOverlay::from_request(&b.request_data(me));
+                        let view = PlayerView::new(me, t, &own);
+                        let out = encode(&view, &tables);
+                        let mut again = vec![7.0; BasicIds::SIZE];
+                        BasicIds.encode(&view, &tables, &mut again);
+                        assert_eq!(out, again, "not deterministic");
+                        Basic.encode(&view, &tables, &mut basic);
+                        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                        assert_eq!(bits(&out[..Basic::SIZE]), bits(&basic), "the basic prefix");
+                        let ids = &out[BasicIds::ID_START..];
+                        assert!(ids.iter().all(|x| x.is_finite() && x.fract() == 0.0 && *x >= 0.0));
+                        for side in 0..2 {
+                            for r in 0..ROWS {
+                                for (k, (t, n)) in row(&out, side, r).iter().zip(vocab).enumerate() {
+                                    assert!(usize::from(*t) < n, "{}: {} = {t} (vocab {n})", format.id, FIELDS[k]);
+                                }
+                            }
+                        }
+                        let slots = &ids[2 * ROWS * ROW..];
+                        let active = usize::from(tables.active);
+                        for (i, s) in slots.iter().enumerate() {
+                            assert!(*s <= ROWS as f32);
+                            if i % pikapro::MAX_ACTIVE >= active {
+                                assert_eq!(*s, 0.0, "a slot the format doesn't have");
+                            }
+                        }
+                    }
+                });
+            }
+            assert!(points > 30, "{}: {points} decision points", format.id);
+        }
+    }
+
+    /// Own rows are the player's sets (row = registration index), and
+    /// never unknown when the view has the player's team; a foe's are only
+    /// what has been shown: each known move is its set's (the set of the
+    /// species the row shows), each known item one a team brought, and at team preview (closed sheets) its item
+    /// and moves are all unknown.
+    #[test]
+    fn own_rows_are_exact_and_foe_rows_leak_nothing() {
+        use pikapro_data::gen9::{abilities, moves as m};
+        let format = Format::champions_vgc();
+        let tables = Tables::for_format(&format);
+        let (mut previews, mut foe_known, mut battles) = (0, 0, 0);
+        for seed in SEED..SEED + 20 {
+            let g = crate::teams::generator(&format, Mode::Sets, Options::default()).unwrap();
+            let teams = crate::teams::pair(&g, seed).unwrap().map(|s| s.team);
+            // Under Illusion the log credits a move to the Pokémon shown:
+            // the public record is wrong there, by design.
+            if teams.iter().flat_map(|t| &t.sets).any(|s| s.ability == abilities::ILLUSION) {
+                continue;
+            }
+            battles += 1;
+            let mut built = [0, 1].map(|i| pikapro_view::OwnTeam::from_team(&teams[i], &format));
+            play_teams(&format, teams.clone(), seed, |b, t| {
+                for me in SideId::BOTH {
+                    let own = OwnOverlay::from_request(&b.request_data(me));
+                    built[me.index()].observe(&own);
+                    // The player's view with the team it built, as a VecEnv
+                    // encodes it: the Pokémon left out at team preview too.
+                    let view = PlayerView::new(me, t, &own).with_team(&built[me.index()]);
+                    let out = encode(&view, &tables);
+                    let ctx = ViewCtx::new(&view, &tables);
+                    for r in 0..ROWS {
+                        let ids = row(&out, 0, r);
+                        let Some(set) = teams[me.index()].sets.get(r) else {
+                            assert_eq!(ids, [PAD; ROW]);
+                            continue;
+                        };
+                        assert!(ids.iter().all(|&x| x != UNKNOWN && x != PAD), "own row {r}: {ids:?}");
+                        // Transformed, its slots hold the moves it copied
+                        // (what it can choose now), as the request shows.
+                        if set.moves.contains(&m::TRANSFORM) || set.ability == abilities::IMPOSTER {
+                            continue;
+                        }
+                        for (k, &tok) in ids[3..].iter().enumerate() {
+                            let want = set.moves.get(k).map_or(NONE, |x| x.0 + OFFSET);
+                            assert_eq!(tok, want, "own row {r} move {k}");
+                        }
+                    }
+                    let foes = &teams[me.foe().index()].sets;
+                    for r in 0..ROWS {
+                        let ids = row(&out, 1, r);
+                        let mon = ctx.mon(1, r);
+                        if !mon.present() {
+                            assert_eq!(ids, [PAD; ROW]);
+                            continue;
+                        }
+                        assert_ne!(ids[0], UNKNOWN, "a present row's species is shown");
+                        let set = set_of(foes, mon, &tables);
+                        for &tok in &ids[3..] {
+                            if let Some(id) = known(tok) {
+                                foe_known += 1;
+                                assert!(set.moves.iter().any(|x| x.0 == id), "foe row {r}: move {id} not in its set");
+                            }
+                        }
+                        // Trick and Switcheroo move items between the teams.
+                        if let Some(id) = known(ids[2]) {
+                            let brought = teams.iter().flat_map(|t| &t.sets).any(|s| s.item.map(|i| i.0) == Some(id));
+                            assert!(brought, "foe row {r}'s item {id} came from no set");
+                        }
+                        if t.phase == Phase::TeamPreview {
+                            assert_eq!(ids[2..], [UNKNOWN; ROW - 2], "foe row {r} at team preview");
+                        }
+                    }
+                    previews += usize::from(t.phase == Phase::TeamPreview);
+                }
+            });
+        }
+        assert!(
+            battles > 10 && previews > 0 && foe_known > 0,
+            "{battles} battles, {previews} previews, {foe_known} foe moves"
+        );
+    }
+
+    /// With open team sheets the foe's moves and item are known from team
+    /// preview on, and are its set's.
+    #[test]
+    fn open_sheets_show_the_foes_set() {
+        let format = Format::champions_vgc();
+        let tables = Tables::for_format(&format);
+        let g = crate::teams::generator(&format, Mode::Sets, Options::default()).unwrap();
+        let teams = crate::teams::pair(&g, SEED).unwrap().map(|s| s.team);
+        let mut tracker = PublicTracker::for_format(&format);
+        for side in SideId::BOTH {
+            tracker.set_open_sheet(side, OpenSheet::from_team(&teams[side.index()], &format));
+        }
+        let b = Battle::new(format.clone(), teams.clone(), BattleOptions::new(Seed::fast(SEED))).unwrap();
+        let mut checked = 0;
+        play_tracked(tracker, b, SEED, |b, t| {
+            if t.phase != Phase::TeamPreview {
+                return;
+            }
+            let own = OwnOverlay::from_request(&b.request_data(SideId::P1));
+            let out = encode(&PlayerView::new(SideId::P1, t, &own), &tables);
+            let view = PlayerView::new(SideId::P1, t, &own);
+            let ctx = ViewCtx::new(&view, &tables);
+            for r in 0..teams[1].sets.len() {
+                let ids = row(&out, 1, r);
+                let set = set_of(&teams[1].sets, ctx.mon(1, r), &tables);
+                let want: Vec<u16> = (0..4).map(|k| set.moves.get(k).map_or(NONE, |m| m.0 + OFFSET)).collect();
+                assert_eq!(ids[3..], want[..], "foe row {r}'s moves");
+                assert_eq!(ids[2], set.item.map_or(NONE, |i| i.0 + OFFSET), "foe row {r}'s item");
+                assert_eq!(ids[1], set.ability.0 + OFFSET, "foe row {r}'s ability");
+                checked += 1;
+            }
+        });
+        assert_eq!(checked, teams[1].sets.len());
+    }
+
+    /// `slot*_row` names the row `ViewCtx` puts in each active slot.
+    #[test]
+    fn slots_name_their_rows() {
+        let format = Format::champions_vgc();
+        let tables = Tables::for_format(&format);
+        let mut filled = 0;
+        play(&format, SEED + 1, true, |b, t| {
+            let own = OwnOverlay::from_request(&b.request_data(SideId::P2));
+            let view = PlayerView::new(SideId::P2, t, &own);
+            let out = encode(&view, &tables);
+            let ctx = ViewCtx::new(&view, &tables);
+            let slots = &out[BasicIds::ID_START + 2 * ROWS * ROW..];
+            for side in 0..2 {
+                for s in 0..pikapro::MAX_ACTIVE {
+                    let want = ctx.slot_rows[side][s].map_or(0.0, |r| f32::from(r) + 1.0);
+                    assert_eq!(slots[side * pikapro::MAX_ACTIVE + s], want);
+                    filled += usize::from(want > 0.0);
+                }
+            }
+        });
+        assert!(filled > 0);
+    }
+}

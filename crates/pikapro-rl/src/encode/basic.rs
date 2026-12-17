@@ -252,16 +252,24 @@ impl Encoder for Basic {
     }
 
     fn encode(&self, view: &PlayerView<'_>, tables: &Tables, out: &mut [f32]) {
+        Basic::write(&ViewCtx::new(view, tables), tables, out);
+    }
+}
+
+impl Basic {
+    /// [`Encoder::encode`] from a view already resolved: for an encoder
+    /// that extends `basic` ([`BasicIds`](super::BasicIds)) and reads the
+    /// same [`ViewCtx`].
+    pub fn write(ctx: &ViewCtx<'_>, tables: &Tables, out: &mut [f32]) {
         out.fill(0.0);
-        let ctx = ViewCtx::new(view, tables);
         for (side, rows) in ctx.mons.iter().enumerate() {
             for (row, m) in rows.iter().enumerate() {
                 mon_row(m, tables, &mut out[(side * ROWS + row) * MON..][..MON]);
             }
         }
         let rest = &mut out[2 * ROWS * MON..];
-        side_row(&ctx, 0, &mut rest[..SIDE]);
-        side_row(&ctx, 1, &mut rest[SIDE..2 * SIDE]);
-        field_row(&ctx, &mut rest[2 * SIDE..]);
+        side_row(ctx, 0, &mut rest[..SIDE]);
+        side_row(ctx, 1, &mut rest[SIDE..2 * SIDE]);
+        field_row(ctx, &mut rest[2 * SIDE..]);
     }
 }

@@ -47,7 +47,8 @@ def test_shapes_and_dtypes():
     space = env.space
     assert env.actions_per_player == 2 and env.mask_width == 2 * space.slot_size + space.preview_size
     assert out.obs.shape == (5, 2, env.observation["size"]) and out.obs.dtype == np.float32
-    assert env.observation["kind"] == "basic" and rl.OBSERVATIONS == ["basic"]
+    assert env.observation["kind"] == "basic" and rl.OBSERVATIONS == ["basic", "basic_ids"]
+    assert env.observation["id_start"] is None and "id_tokens" not in env.observation
     assert out.masks.shape == (5, 2, env.mask_width) and out.masks.dtype == np.bool_
     assert out.reward.dtype == np.float32 and out.winner.dtype == np.int8 and out.episode.dtype == np.uint64
     assert (out.status == 0).all() and out.needs_action[:, 0].all() and not out.needs_action[:, 1].any()
@@ -678,7 +679,7 @@ def test_observations():
     columns = env.observation["columns"]
     assert len(columns) == size and "own0.hp" in columns and "field.weather_rain" in columns
     assert out.obs[0, 0, columns.index("own0.hp")] == 1.0
-    assert rl.OBSERVATIONS == ["basic"]
+    assert rl.OBSERVATIONS == ["basic", "basic_ids"]
     with pytest.raises(ValueError, match="unknown observation"):
         rl.VecEnv("championsvgc", observation="hp_frac")
     with pytest.raises(ValueError, match="unknown observation"):

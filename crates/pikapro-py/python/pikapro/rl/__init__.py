@@ -8,7 +8,9 @@ yours. The guide is ``docs/RL_GUIDE.md``.
   on Rust threads with the GIL released, observations, masks, rewards and
   termination for both players written into numpy buffers allocated (or
   bound, :meth:`VecEnv.bind`) once.
-* Observations: ``"basic"``, a small float vector for a plain network.
+* Observations: ``"basic"``, a small float vector for a plain network;
+  ``"basic_ids"``, the same followed by each Pokémon's species, ability,
+  item and moves as exact integer tokens, for a network that embeds them.
   For features of your own, write a function over :class:`BattleView`
   (:func:`embed_all`), or an encoder in Rust (``docs/python/encoders.md``).
 * :class:`ChannelSession` - one battle read from Showdown's text (a
@@ -96,8 +98,9 @@ BUILTIN_POLICIES = ("random", "max_base_power", "simple_heuristics")
 #: (the caller plays player 1).
 OPPONENTS = [*BUILTIN_POLICIES, "external"]
 
-#: The values of ``VecEnv(observation=...)``: the ``basic`` float vector.
-OBSERVATIONS = ["basic"]
+#: The values of ``VecEnv(observation=...)``: the ``basic`` float vector,
+#: and ``basic_ids`` (``basic`` then integer identity tokens).
+OBSERVATIONS = ["basic", "basic_ids"]
 
 
 #: The columns of :func:`action_table`, by offset.
@@ -339,7 +342,9 @@ class VecEnv:
       ``ValueError``.
     * ``max_turns``: cut an episode (``truncated``, end reason 4) past it.
     * ``observation``: :data:`OBSERVATIONS`: ``"basic"`` (a float vector
-      for a plain network, see ``docs/python/encoders.md``).
+      for a plain network) or ``"basic_ids"`` (``basic``, then identity
+      tokens from ``observation["id_start"]`` on); see
+      ``docs/python/encoders.md``.
     * ``masks``: ``"factored"`` (each slot's own actions, then the team
       preview orders; actions ``(n, 2, active)``) or ``"joint"`` (every
       joint choice; actions ``(n, 2)``).
@@ -446,7 +451,9 @@ class VecEnv:
         self._factored = self._env.config["masks"] == "factored"
         info = self._env.observation
         #: The observation: its ``kind``, ``size`` and ``columns`` (each
-        #: value's name, by offset).
+        #: value's name, by offset); ``id_start`` (where integer identity
+        #: tokens start, ``None`` without them) and, with them,
+        #: ``id_tokens`` (``pad``, ``unknown``, ``none``, ``offset``).
         self.observation = info
         specs = {name: (tuple(shape), dtype) for name, shape, dtype in self._env.buffer_specs()}
         self.buffer_specs = specs
@@ -724,8 +731,8 @@ def replay(format: str, record: Dict[str, Any], *, log: bool = True) -> "_pikapr
 def embed_all(env: VecEnv, fn: Callable[[BattleView], Any], player: int = 0) -> np.ndarray:
     """An observation of your own in Python, poke-env's ``embed_battle``:
     ``fn`` on each battle's :class:`BattleView` for ``player``, stacked.
-    It costs Python per battle per step; ``"basic"`` and an encoder
-    written in Rust don't."""
+    It costs Python per battle per step; ``"basic"``, ``"basic_ids"`` and
+    an encoder written in Rust don't."""
     return np.stack([np.asarray(fn(env.view(i, player))) for i in range(env.n)])
 
 
