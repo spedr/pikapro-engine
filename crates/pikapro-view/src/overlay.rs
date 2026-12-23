@@ -1,12 +1,12 @@
 //! [`OwnOverlay`]: what a player's request tells it about its own side.
 
 use pikapro::legal::Revealed;
-use pikapro::request::{ActiveRequest, MoveChoices, RequestData, RequestKind};
+use pikapro::request::{ActiveRequest, MoveChoices, MoveRequest, RequestData, RequestKind};
 use pikapro::state::{SlotCondition, Volatiles};
 use pikapro::stats::calc_stat;
 use pikapro::util::StackVec;
 use pikapro::{Battle, Gender, MAX_ACTIVE, MAX_MOVES, MAX_TEAM, Request, SideId, SlotAction};
-use pikapro_data::{AbilityId, ItemId, MoveId, MoveTarget, SpeciesId, Stat, Type};
+use pikapro_data::{AbilityId, ItemId, MoveId, SpeciesId, Stat, Type};
 
 use crate::mon::StatusKind;
 
@@ -89,59 +89,15 @@ impl Default for OwnMon {
 }
 
 /// One move slot of an active Pokémon's request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct OwnMove {
-    pub id: MoveId,
-    pub pp: u8,
-    pub max_pp: u8,
-    /// Its target type now (Curse from a non-Ghost targets the user).
-    pub target: MoveTarget,
-    pub disabled: bool,
-}
-
-impl Default for OwnMove {
-    fn default() -> OwnMove {
-        OwnMove { id: MoveId::default(), pp: 0, max_pp: 0, target: MoveTarget::Normal, disabled: false }
-    }
-}
+pub type OwnMove = MoveRequest;
 
 /// What an active Pokémon can choose, as its request says.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum OwnMoves {
-    /// Nothing but Struggle.
-    #[default]
-    Struggle,
-    /// Must recharge.
-    Recharge,
-    /// Locked into this move.
-    Locked(MoveId),
-    /// Each move slot.
-    Moves(StackVec<OwnMove, MAX_MOVES>),
-}
+pub type OwnMoves = MoveChoices;
 
-/// An active slot's part of a move request.
-///
-/// The request is honest about what the player can't see: under
-/// `maybe_trapped` it offers switches, under `maybe_disabled` moves, that
-/// the battle may refuse. Showdown then answers `[Unavailable choice]` with
-/// the request updated; [`OwnOverlay::reject`] makes the same update.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct OwnActive {
-    pub moves: OwnMoves,
-    /// It can't switch out.
-    pub trapped: bool,
-    /// It may be trapped by a foe's ability it can't see (Shadow Tag, Arena
-    /// Trap, Magnet Pull): the request allows a switch the battle may
-    /// reject.
-    pub maybe_trapped: bool,
-    /// It may have a move a foe's Imprison disables (the request shows the
-    /// move usable).
-    pub maybe_disabled: bool,
-    pub maybe_locked: bool,
-    pub can_mega_evo: bool,
-    /// The type it can Terastallize into.
-    pub can_terastallize: Option<Type>,
-}
+/// An active slot's part of a move request, as the engine gives it: when
+/// the battle refuses what it offered, [`OwnOverlay::reject`] makes
+/// Showdown's update.
+pub type OwnActive = ActiveRequest;
 
 /// A player's own side as its request describes it: everything Showdown's
 /// `|request|` JSON shows, nothing else. Engine counters the client never
@@ -203,7 +159,7 @@ impl OwnOverlay {
             }
             RequestKind::Move { active } => {
                 for (slot, a) in active.iter().enumerate().take(MAX_ACTIVE) {
-                    out.active[slot] = a.as_ref().map(own_active);
+                    out.active[slot] = *a;
                 }
                 OwnRequest::Move
             }
@@ -282,7 +238,7 @@ impl OwnOverlay {
             }
             Request::Move => {
                 for slot in 0..n_active {
-                    out.active[slot] = battle.active_request(side, slot).as_ref().map(own_active);
+                    out.active[slot] = battle.active_request(side, slot);
                 }
                 OwnRequest::Move
             }
@@ -343,7 +299,7 @@ impl OwnOverlay {
                         .map(|st| calc_stat(st, base[st], mon.ivs[st], mon.evs[st], mon.level, mon.nature))
                 }
             };
-            *moves = mon.moves.map(|m| m.id);
+            *moves = mon.moves.map_capacity(|m| m.id);
             *item = mon.item;
             *ability = mon.ability;
             *base_ability = mon.base_ability;
@@ -477,29 +433,5 @@ impl OwnOverlay {
     /// The Pokémon with identity `id`, with its current team position.
     pub fn by_id(&self, id: u8) -> Option<(usize, &OwnMon)> {
         self.mons.iter().enumerate().find(|(_, m)| m.id == id)
-    }
-}
-
-/// A slot's move-request data as the overlay keeps it.
-fn own_active(a: &ActiveRequest) -> OwnActive {
-    OwnActive {
-        moves: match a.moves {
-            MoveChoices::Struggle => OwnMoves::Struggle,
-            MoveChoices::Recharge => OwnMoves::Recharge,
-            MoveChoices::Locked(m) => OwnMoves::Locked(m),
-            MoveChoices::Moves(ms) => OwnMoves::Moves(ms.map(|m| OwnMove {
-                id: m.id,
-                pp: m.pp,
-                max_pp: m.max_pp,
-                target: m.target,
-                disabled: m.disabled,
-            })),
-        },
-        trapped: a.trapped,
-        maybe_trapped: a.maybe_trapped,
-        maybe_disabled: a.maybe_disabled,
-        maybe_locked: a.maybe_locked,
-        can_mega_evo: a.can_mega_evo,
-        can_terastallize: a.can_terastallize,
     }
 }

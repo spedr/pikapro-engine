@@ -97,20 +97,28 @@ pub enum RequestKind {
 }
 
 /// `pokemon.getMoveRequestData()` for one active slot.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+///
+/// The request is honest about what the player can't see: under
+/// `maybe_trapped` it offers switches, under `maybe_disabled` moves, that
+/// the battle may refuse. Showdown then answers `[Unavailable choice]` with
+/// the request updated.
+///
+/// (The recorded channel fixtures' digests hash the fields in this order.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ActiveRequest {
     /// The moves it can choose (`moves`).
     pub moves: MoveChoices,
+    /// `trapped`: it can't switch out.
+    pub trapped: bool,
+    /// `maybeTrapped`: the last active Pokémon may be trapped by a foe's
+    /// ability it can't see (Shadow Tag, Arena Trap, Magnet Pull): the
+    /// request allows a switch the battle may refuse.
+    pub maybe_trapped: bool,
     /// `maybeDisabled`: the last active Pokémon may have a move a foe's
     /// Imprison disables (its request still shows it usable).
     pub maybe_disabled: bool,
     /// `maybeLocked` (Showdown sets it with `maybeDisabled`).
     pub maybe_locked: bool,
-    /// `trapped`: it can't switch out.
-    pub trapped: bool,
-    /// `maybeTrapped`: the last active Pokémon may be trapped by a foe's
-    /// ability it can't see.
-    pub maybe_trapped: bool,
     /// `canMegaEvo`.
     pub can_mega_evo: bool,
     /// `canTerastallize`: the Tera type it can Terastallize into.
@@ -118,7 +126,7 @@ pub struct ActiveRequest {
 }
 
 /// The `moves` of an [`ActiveRequest`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MoveChoices {
     /// No move can be chosen: `[{move: "Struggle", id: "struggle", target:
     /// "randomNormal", disabled: false}]`.
@@ -134,7 +142,7 @@ pub enum MoveChoices {
 }
 
 /// One move slot of a move request (`getMoves`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MoveRequest {
     /// The move.
     pub id: MoveId,
@@ -386,19 +394,21 @@ impl Battle {
     /// disable) shows as usable to the last active Pokémon.
     fn move_choices(&self, pos: Position, mon: &PokemonState, alive: bool, last_active: bool) -> MoveChoices {
         let dex = self.format.dex;
-        let mut moves = StackVec::<MoveRequest, MAX_MOVES>::new();
         // `request_shows_usable` of each move, at once.
         let usable = if alive { resolve::request_shows_usable_moves(self, pos) } else { 0 };
-        for (i, m) in mon.moves.iter().enumerate() {
+        let (mut bit, mut any) = (1u8, false);
+        let moves = mon.moves.map(|m| {
             let disabled = if alive {
-                usable & (1 << i) == 0 || !last_active && m.disabled
+                usable & bit == 0 || !last_active && m.disabled
             } else {
                 self.fainted_move_disabled(mon, m.id) || m.pp == 0
             };
-            let target = resolve::request_target(mon, m.id, m.target.unwrap_or(dex.move_(m.id).target));
-            moves.push(MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled });
-        }
-        if moves.iter().all(|m| m.disabled) { MoveChoices::Struggle } else { MoveChoices::Moves(moves) }
+            let target = resolve::request_target(mon, m.id, m.target.unwrap_or_else(|| dex.move_(m.id).target));
+            bit <<= 1;
+            any |= !disabled;
+            MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled }
+        });
+        if any { MoveChoices::Moves(moves) } else { MoveChoices::Struggle }
     }
 
     /// `moveSlot.disabled` of a fainted Pokémon still in its slot: the end

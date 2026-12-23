@@ -518,33 +518,38 @@ pub(crate) fn request_shows_usable(battle: &Battle, pos: Position, index: usize)
 }
 
 /// [`request_shows_usable`] of every move of the Pokémon at `pos`, bit `i`
-/// for move `i` (each move request: one per active slot): the Pokémon, its
-/// volatiles and Gravity are looked at once, not per move.
+/// for move `i` (each move request: one per active slot).
+#[inline]
 pub(crate) fn request_shows_usable_moves(battle: &Battle, pos: Position) -> u8 {
     let mon = battle.state.at(pos).expect("a request for an active Pokémon");
-    let disabled = visibly_disabled_moves(battle, pos);
-    let mut usable = 0;
-    for (i, m) in mon.moves.iter().enumerate() {
-        if m.pp > 0 && disabled & (1 << i) == 0 && mon.effect_disabled & (1 << i) == 0 {
-            usable |= 1 << i;
-        }
-        debug_assert_eq!(usable & (1 << i) != 0, request_shows_usable(battle, pos, i), "request_shows_usable_moves");
-    }
+    let usable = moves_where(battle, pos, |m, disabled| m.pp > 0 && !disabled) & !mon.effect_disabled;
+    debug_assert!(
+        (0..mon.moves.len()).all(|i| (usable & (1 << i) != 0) == request_shows_usable(battle, pos, i)),
+        "request_shows_usable_moves"
+    );
     usable
 }
 
 /// [`visibly_disabled`] of every move of the Pokémon at `pos`, bit `i` for
-/// move `i`: the Pokémon, its volatiles and Gravity are looked at once.
+/// move `i`.
 fn visibly_disabled_moves(battle: &Battle, pos: Position) -> u8 {
+    moves_where(battle, pos, |_, disabled| disabled)
+}
+
+/// The moves of the Pokémon at `pos` that `test` accepts, given each with
+/// whether it is [`visibly_disabled`], bit `i` for move `i`: the Pokémon,
+/// its volatiles and Gravity are looked at once, not per move.
+#[inline(always)]
+fn moves_where(battle: &Battle, pos: Position, test: impl Fn(&crate::state::MoveSlot, bool) -> bool) -> u8 {
     let mon = battle.state.at(pos).expect("disabling moves of an active Pokémon");
     let short = !mon.volatiles.has(VISIBLE_DISABLES) && !field::gravity(battle);
-    let mut disabled = 0;
+    let mut moves = 0;
     for (i, m) in mon.moves.iter().enumerate() {
         let d = if short { own_or_twice_disabled(battle, mon, m.id) } else { visibly_disabled_full(battle, pos, i) };
-        disabled |= u8::from(d) << i;
-        debug_assert_eq!(d, visibly_disabled(battle, pos, i), "visibly_disabled_moves");
+        debug_assert_eq!(d, visibly_disabled(battle, pos, i), "moves_where");
+        moves |= u8::from(test(m, d)) << i;
     }
-    disabled
+    moves
 }
 
 /// `onBeforeMove` handlers of the user's volatiles.

@@ -239,6 +239,29 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 13. The overlay keeps the engine's request as it is: KEPT
+
+`Battle::active_request` built an `ActiveRequest` that the view converted,
+field by field, to an `OwnActive` with the same fields. The view's types are
+now aliases of the engine's, the usable moves are found in one pass over the
+moves instead of three, and a Pokemon's move list is copied without a loop.
+
+Instructions, against main before and after: overlay/championsvgc 0 to
+-15.87%, vec-env-actions/championsvgc -10.64% to -11.56%, vec-env/gen9singles
+to -8.77%, vec-env/championsvgc to -6.60%. Wall clock against 12, best /
+median [quartiles]: 1 thread gen9singles n = 16 +2.1% / +2.1% [-2.7, +8.8]
+(550 wins of 846), championsvgc n = 16 +0.5% / +0.8% [-9.2, +11.0], n = 1024
++1.3% / +0.5% [-5.9, +3.4]; 4 threads n = 1024 -6.8% / +0.4% [-5.3, +6.6]. Only
+singles is told from the noise.
+
+A first version failed 32 of 47 recorded channel fixtures: their digests hash
+the overlay's fields in declaration order, and `ActiveRequest` declared the
+same fields in another. Its order is now the overlay's old one, with a note.
+No fixture changed.
+
+Tried with it and dropped: leaving `OwnTeam::observe` early for a Pokemon
+already known (-0.01%).
+
 ### 12. Queued moves work out their target only when it is read: KEPT
 
 Before each move the queue's speeds and priorities are computed again. For

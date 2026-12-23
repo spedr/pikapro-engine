@@ -25,6 +25,11 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   `list.get(k)`; for a slice, take `list.to_vec()`; `list.push(a)` is
   `list.insert(a)`; `SlotActions::new()` is `SlotActions::new(slot)`.
   `contains`, `len`, `is_empty` and `==` with an array work as before.
+- `pikapro_view::OwnActive`, `OwnMoves` and `OwnMove` are now other names
+  for `pikapro::request::ActiveRequest`, `MoveChoices` and `MoveRequest`,
+  which had the same fields and variants. Code that uses them compiles as
+  before, except a trait implemented for both of a pair (drop one). Their
+  `Debug` output shows the engine's names.
 - `pikapro_rl::env::EnvConfig` has a new public field, `step_threads`: what
   runs a `VecEnv` call that writes straight into the caller's buffers. To
   migrate a struct literal that lists every field, add

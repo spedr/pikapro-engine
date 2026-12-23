@@ -163,6 +163,14 @@ impl<T: Copy + Default, const N: usize> StackVec<T, N> {
         StackVec { items, len: self.len }
     }
 
+    /// [`StackVec::map`] with a cheap `f` that accepts any element: it runs
+    /// on the whole capacity, which needs no loop over the length (what it
+    /// gives past the length is not part of the vector).
+    #[inline(always)]
+    pub fn map_capacity<U: Copy + Default>(&self, f: impl FnMut(T) -> U) -> StackVec<U, N> {
+        StackVec { items: self.items.map(f), len: self.len }
+    }
+
     /// Keeps the elements `keep` accepts, in order.
     #[inline]
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
