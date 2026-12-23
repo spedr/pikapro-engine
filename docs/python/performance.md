@@ -39,6 +39,9 @@ about 22 of them here. For the engine alone, see
   `shards_per_thread` (8) shards per thread. A thread runs its own shards
   first, the same ones in every call, then takes over the others' last
   ones; raise it if your battles are uneven.
+- From about 32 battles per thread (the default observation, both players)
+  the threads write straight into your buffers. Smaller steps are written
+  by the workers into their own and copied by the calling thread.
 - Idle workers spin for `spin_us` (50 µs) before they sleep. Raise it if
   your policy's inference between steps is short, lower it to leave the
   cores to other work.

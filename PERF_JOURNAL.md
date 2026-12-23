@@ -183,7 +183,61 @@ buffers starts 3 threads, 85 us each time here whatever their stack size or
 who starts them (a call at n = 1024 takes 3.3 ms, at n = 512 1.6 ms), and a
 smaller call copies the workers' outputs on the calling thread. Persistent
 threads hand over in 0.6 us, but can only borrow the caller's buffers with
-`unsafe`: see the prototype in 11b.
+`unsafe`: see 11b.
+
+### 11b. Steps run on threads that last: KEPT (rayon-core, in pikapro-py only)
+
+Two prototypes, both writing straight into the caller's buffers from
+persistent threads, against 11, 4 threads, championsvgc, median of pairs
+(best in brackets):
+
+| n | own workers, `unsafe` lifetime erasure, back to back | rayon-core, back to back | `unsafe`, 1 ms of policy between steps | rayon-core, 1 ms between |
+|---|--:|--:|--:|--:|
+| 16 | +6.5% (+15.8%) | | | |
+| 64 | +12.6% (+14.1%) | -11.8% (-4.6%) | +7.7% (+13.6%) | +7.3% (+13.7%) |
+| 256 | +14.7% (+20.8%) | +5.2% (+9.1%) | +13.1% (+25.6%) | +10.4% (+21.2%) |
+| 1024 | +10.4% (+21.7%) | +7.0% (+4.0%) | +8.0% (+4.8%) | +7.5% (+9.8%) |
+| 4096 | +1.7% (+1.3%) | +1.8% (-1.5%) | +3.3% (+3.2%) | +2.0% (+0.6%) |
+
+The `unsafe` one stays out: `unsafe_code = forbid` is a project rule. It is
+one `transmute` of the job's lifetime in `run_parts`, and a real version
+must also wait for every worker to drop the job. It would add about 24% at
+n = 64 and 9% at n = 256 over rayon-core back to back, 0 to 3% with a policy
+between steps. (Local branch only, not pushed.)
+
+What is kept breaks no rule: pikapro-rl has a trait, `StepThreads`, with the
+threads started per call as its only implementation (`StartThreads`, the
+default for Rust callers), and pikapro-py, which may have dependencies,
+implements it over a rayon-core pool (`threads.rs`). **New dependency of the
+wheel:** rayon-core and three crossbeam crates, all MIT OR Apache-2.0, in
+THIRD_PARTY_NOTICES. After a fork the pool's threads are gone in the child,
+so it goes back to starting threads there, as before.
+
+rayon's threads sleep and wake more slowly than the pool's own, so the
+workers with a copy still win for small calls. The crossing point back to
+back is n = 128 at 4 threads (32: -23%, 64: -11%, 128: +0.3%, 192: +7.5%,
+256: +16.4%), so the Python package goes direct from 384 KB per thread
+(1 MB before, still the default in Rust). As kept, against 11, 4 threads,
+workers' spin 50 us (the package's default):
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| championsvgc, n = 64 (still the workers) | -2.0% | -0.4% [-2.5, +2.1] | 92/209 |
+| championsvgc, n = 128 | +2.2% | -0.5% [-3.2, +2.7] | 46/105 |
+| championsvgc, n = 256 | +12.2% | +10.2% [+7.8, +13.9] | 105/106 |
+| championsvgc, n = 512 | +10.2% | +11.6% [+8.9, +15.0] | 105/108 |
+| championsvgc, n = 1024 | +13.8% | +8.0% [+3.6, +12.1] | 91/102 |
+| championsvgc, n = 4096 | +1.1% | +0.9% [-3.2, +4.8] | 39/72 |
+| gen9singles, n = 256 | +11.5% | +11.9% [+9.3, +15.3] | 126/130 |
+| gen9singles, n = 1024 | +12.4% | +7.7% [+4.3, +11.9] | 124/131 |
+| championsvgc, 1 ms between steps, n = 128 | +21.0% | +14.7% [+8.5, +25.5] | 27/32 |
+| championsvgc, 1 ms between steps, n = 256 | +19.0% | +14.7% [+8.2, +20.1] | 46/48 |
+| championsvgc, 1 ms between steps, n = 1024 | +11.7% | +9.7% [+4.6, +17.4] | 69/81 |
+
+These time the Rust `VecEnv` with the package's threads and threshold, not
+calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
+and in a forked child (new tests in `test_rl.py`). Full gate and the release
+wheel: only the known redirect test fails.
 
 ### 10. Legal actions as a bit set: KEPT
 

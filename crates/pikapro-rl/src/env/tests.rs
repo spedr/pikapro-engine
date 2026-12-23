@@ -110,6 +110,34 @@ fn steps_are_deterministic_for_any_thread_count() {
     }
 }
 
+/// Threads that don't come, late ones, and one after the other: the shards
+/// are all run, with the same outputs. A [`StepThreads`] that runs nothing
+/// fails the call.
+#[test]
+fn any_step_threads_give_the_same_outputs() {
+    #[derive(Debug)]
+    struct Order(&'static [usize]);
+    impl StepThreads for Order {
+        fn run(&self, _: usize, job: &(dyn Fn(usize) + Sync)) {
+            self.0.iter().for_each(|&t| job(t));
+        }
+    }
+    let config = |on: Arc<dyn StepThreads>| EnvConfig {
+        direct_bytes_per_thread: Some(0),
+        shards_per_thread: 2,
+        step_threads: on,
+        ..config(Format::champions_vgc(), 7)
+    };
+    let one = play(&env(config(Arc::new(StartThreads)), 1), 60, 1);
+    assert!(one == play(&env(config(Arc::new(StartThreads)), 3), 60, 1));
+    for order in [&[0][..], &[2, 1, 0], &[0, 1, 2], &[1]] {
+        assert!(one == play(&env(config(Arc::new(Order(order))), 3), 60, 1), "{order:?}");
+    }
+    let e = env(config(Arc::new(Order(&[]))), 3);
+    let error = e.reset(Some(1), &mut e.buffers().as_out()).unwrap_err();
+    assert!(error.contains("without running every shard"), "{error}");
+}
+
 #[test]
 fn built_in_opponents_are_never_asked() {
     let e = env(config(Format::champions_vgc(), 4), 2);

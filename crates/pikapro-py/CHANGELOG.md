@@ -19,6 +19,11 @@ crates have their own [changelog](../../CHANGELOG.md).
 
 ### Changed
 
+- `VecEnv` steps faster on several threads: a step that writes straight
+  into your buffers runs on threads that last instead of threads started
+  for it, and does so from 384 KB of outputs per thread, down from 1 MB.
+  The extension module now contains rayon-core (and crossbeam), whose
+  licenses are in THIRD_PARTY_NOTICES.
 - Checked against Pokémon Showdown's master at commit `7aa073f`
   (2026-12-05), up from `fa76963`. Champions battles follow Showdown's
   changes: Flash Fire's boost lasts until its holder leaves the field

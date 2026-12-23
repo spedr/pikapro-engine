@@ -3,7 +3,11 @@
 Seeds are from 4,600,000 to 4,699,999.
 """
 
+import hashlib
+import os
 import re
+import signal
+import sys
 
 import numpy as np
 import pytest
@@ -39,6 +43,42 @@ def test_steps_are_deterministic_for_any_thread_count():
     one = play(rl.VecEnv("championsvgc", threads=1, **kw), 40)
     four = play(rl.VecEnv("championsvgc", threads=4, **kw), 40)
     same(one, four)
+
+
+def digest_of_random_play(env, steps):
+    actions = np.full((env.n, 2, env.actions_per_player), rl.RANDOM_ACTION, dtype=np.int64)
+    digest = hashlib.sha256()
+    env.reset(seed=SEED)
+    for _ in range(steps):
+        out = env.step(actions)
+        digest.update(out.obs.tobytes() + out.masks.tobytes() + out.reward.tobytes())
+    return digest.hexdigest()
+
+
+def test_large_steps_are_deterministic_for_any_thread_count():
+    """Enough battles per thread that the threads write straight into the
+    arrays (`LastingThreads` in src/threads.rs)."""
+    one = digest_of_random_play(rl.VecEnv("championsvgc", n=256, threads=1), 10)
+    for threads in (2, 3, 4):
+        assert digest_of_random_play(rl.VecEnv("championsvgc", n=256, threads=threads), 10) == one, threads
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="forks a process with threads")
+def test_large_steps_after_a_fork():
+    """A child process has none of its parent's threads: a step there still
+    ends, with the same results."""
+    env = rl.VecEnv("championsvgc", n=256, threads=3)
+    expected = digest_of_random_play(env, 3)
+    child = os.fork()
+    if child == 0:
+        signal.alarm(60)
+        code = 1
+        try:
+            code = 0 if digest_of_random_play(env, 3) == expected else 2
+        finally:
+            os._exit(code)
+    assert os.waitpid(child, 0)[1] == 0
+    assert digest_of_random_play(env, 3) == expected
 
 
 def test_shapes_and_dtypes():

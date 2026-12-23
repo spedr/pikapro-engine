@@ -26,6 +26,7 @@ use pikapro_view::{HpReport, PlayerView};
 
 use crate::game::{Game, describe};
 use crate::python::{PyActionSpace, PyBattle, PyChoice, PyRandomTeams, arg, err, format_arg, py_choice, teams_arg};
+use crate::threads::LastingThreads;
 
 pub(crate) fn array<'py, T: Element>(py: Python<'py>, v: Vec<T>, shape: Vec<usize>) -> PyResult<Bound<'py, PyAny>> {
     Ok(PyArray1::from_vec(py, v).reshape(shape)?.into_any())
@@ -594,6 +595,8 @@ impl PyVecEnv {
         config.record = record;
         config.shards_per_thread = shards_per_thread.max(1);
         config.spin = spin_us;
+        config.step_threads = Arc::new(LastingThreads::default());
+        config.direct_bytes_per_thread = Some(LastingThreads::BYTES_PER_THREAD);
         let threads = threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
         let env = py.detach(|| VecEnv::new(config, threads)).map_err(err)?;
         let bufs = new_bufs(py, &env);

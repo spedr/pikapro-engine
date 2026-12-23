@@ -49,9 +49,9 @@
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -540,6 +540,40 @@ fn guard<S: Slot>(
 }
 
 type Job<S> = Arc<dyn Fn(&mut Shard<S>, &PoolConfig) + Send + Sync>;
+
+/// Runs a job that borrows from its caller on several threads at once: what
+/// a [`VecEnv`](crate::env::VecEnv) call that writes straight into the
+/// caller's buffers needs
+/// ([`EnvConfig::step_threads`](crate::env::EnvConfig::step_threads)).
+///
+/// [`StartThreads`], the default, starts threads for every call. Threads
+/// that last take the job over faster, but lending them the caller's buffers
+/// takes `unsafe` code, which this crate has none of: implement this over a
+/// thread pool crate for that (the Python package does, over rayon-core).
+pub trait StepThreads: fmt::Debug + Send + Sync {
+    /// Calls `job(0)` on the calling thread and `job(t)` for `1 <= t <
+    /// threads` on other threads, all at the same time, and returns once
+    /// they have all returned. A thread that can't run may be left out: the
+    /// others take over its work.
+    fn run(&self, threads: usize, job: &(dyn Fn(usize) + Sync));
+}
+
+/// Threads started for each call ([`StepThreads`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StartThreads;
+
+impl StepThreads for StartThreads {
+    fn run(&self, threads: usize, job: &(dyn Fn(usize) + Sync)) {
+        std::thread::scope(|scope| {
+            for t in 1..threads {
+                // A thread the system won't start is left out.
+                let name = "pikapro-step".into();
+                let _ = std::thread::Builder::new().name(name).spawn_scoped(scope, move || job(t));
+            }
+            job(0);
+        });
+    }
+}
 
 /// Hands out a call's shards, each once. Every thread has its own run of
 /// them, the same in every call, so that a battle's memory stays in the
@@ -1262,14 +1296,19 @@ impl<S: Slot> Pool<S> {
 
     /// Runs `job` on every shard with its part of `parts` (one per shard, in
     /// order), which the job may borrow from the caller: on the calling
-    /// thread with one thread, else on the calling thread and threads
-    /// started for the call (the workers wait), which claim shards as the
-    /// workers do. Then, still within the call (a concurrent call can't
-    /// change them in between), `collect` reads each shard's buffers, in
-    /// order. Errors and panics as in [`Pool::run_shards`];
-    /// [`Pool::last_wait`] is the calling thread's wait for the others once
-    /// it ran out of shards.
-    pub(crate) fn run_parts<P, J>(&self, parts: Vec<P>, job: J, mut collect: impl FnMut(&S::Out)) -> Result<(), String>
+    /// thread with one thread, else on it and the other threads of `on`
+    /// (the workers wait), which claim shards as the workers do. Then, still
+    /// within the call (a concurrent call can't change them in between),
+    /// `collect` reads each shard's buffers, in order. Errors and panics as
+    /// in [`Pool::run_shards`]; [`Pool::last_wait`] is the calling thread's
+    /// wait for the others once it ran out of shards.
+    pub(crate) fn run_parts<P, J>(
+        &self,
+        on: &dyn StepThreads,
+        parts: Vec<P>,
+        job: J,
+        mut collect: impl FnMut(&S::Out),
+    ) -> Result<(), String>
     where
         P: Send,
         J: Fn(usize, &mut [Env<S>], &mut S::Out, &PoolConfig, &mut P) -> Result<(), String> + Sync,
@@ -1280,11 +1319,13 @@ impl<S: Slot> Pool<S> {
         let _running = lock(&self.running);
         let parts: Vec<Mutex<P>> = parts.into_iter().map(Mutex::new).collect();
         let claims = Claims::new(self.shards.len(), self.threads);
+        let ran = AtomicUsize::new(0);
         let config = self.config();
         let config = &*config;
         let work = |thread: usize| {
             let mut ok = true;
             while let Some(i) = claims.claim(thread) {
+                ran.fetch_add(1, Ordering::Relaxed);
                 let mut shard = lock(&self.shards[i]);
                 let mut part = lock(&parts[i]);
                 shard.errors.clear();
@@ -1302,24 +1343,32 @@ impl<S: Slot> Pool<S> {
         let ok = if self.threads == 1 {
             work(0)
         } else {
-            let work = &work;
-            std::thread::scope(|scope| {
-                // A thread the system won't start leaves its share to the
-                // others.
-                let others: Vec<_> = (1..self.threads)
-                    .filter_map(|t| {
-                        let name = "pikapro-step".into();
-                        std::thread::Builder::new().name(name).spawn_scoped(scope, move || work(t)).ok()
-                    })
-                    .collect();
-                let mine = work(0);
-                let t = Instant::now();
-                let ok = others.into_iter().fold(mine, |ok, h| ok & h.join().unwrap_or(false));
-                waited = t.elapsed();
-                ok
-            })
+            let ok = AtomicBool::new(true);
+            let others = AtomicUsize::new(0);
+            let through = OnceLock::new();
+            on.run(self.threads, &|thread| {
+                if thread > 0 {
+                    others.fetch_add(1, Ordering::Relaxed);
+                }
+                ok.fetch_and(work(thread), Ordering::Relaxed);
+                if thread > 0 {
+                    others.fetch_sub(1, Ordering::Relaxed);
+                    return;
+                }
+                // The calling thread polls for the others for a while, as
+                // `run_collect` does, before `run` may put it to sleep.
+                let since = *through.get_or_init(Instant::now);
+                while others.load(Ordering::Relaxed) > 0 && since.elapsed() < WAIT_SPIN {
+                    std::hint::spin_loop();
+                }
+            });
+            waited = through.get().map_or(Duration::ZERO, Instant::elapsed);
+            ok.into_inner()
         };
         self.last_wait.store(waited.as_nanos() as u64, Ordering::Relaxed);
+        if ran.into_inner() != self.shards.len() {
+            return Err(format!("{on:?} returned without running every shard"));
+        }
         let mut errors = Vec::new();
         for shard in self.shards.iter() {
             let mut shard = lock(shard);

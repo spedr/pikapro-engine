@@ -26,7 +26,8 @@
 //! - With one thread, the calling thread runs every battle and writes
 //!   straight into them.
 //! - With several, and many bytes per call
-//!   (1 MB per thread), threads started for the call
+//!   (1 MB per thread), threads that may borrow them
+//!   ([`EnvConfig::step_threads`]; by default, started for the call)
 //!   write straight into their shards' parts of them: starting threads
 //!   costs less than one thread copying that much.
 //! - Otherwise the pool's workers write into their shards' own buffers,
@@ -52,7 +53,7 @@ use pikapro::{Choice, Format, SideId};
 use pikapro_protocol::TeamSheet;
 use pikapro_view::{HpReport, ViewConfig};
 
-pub use crate::pool::{BattleError, MAX_KEPT_ERRORS, episode_seed};
+pub use crate::pool::{BattleError, MAX_KEPT_ERRORS, StartThreads, StepThreads, episode_seed};
 use battle::ShardOut;
 pub use battle::{EnvSlot, hides, shown};
 
@@ -226,6 +227,10 @@ pub struct EnvConfig {
     /// (2^20 bytes) by default. For the benchmarks.
     #[doc(hidden)]
     pub direct_bytes_per_thread: Option<usize>,
+    /// With more than one thread: what runs a call that writes straight
+    /// into the caller's buffers. [`StartThreads`] by default, which starts
+    /// threads for each such call.
+    pub step_threads: Arc<dyn StepThreads>,
 }
 
 impl EnvConfig {
@@ -256,6 +261,7 @@ impl EnvConfig {
             spin: Duration::from_micros(50),
             shards_per_thread: crate::pool::SHARDS_PER_THREAD,
             direct_bytes_per_thread: Some(DIRECT_BYTES_PER_THREAD),
+            step_threads: Arc::new(StartThreads),
         }
     }
 }
@@ -699,7 +705,7 @@ impl VecEnv {
             };
             // Collected within the call: a concurrent call can't clear the
             // shards' errors first.
-            let result = self.pool.run_parts(parts, job, |ext| {
+            let result = self.pool.run_parts(&*self.config.step_threads, parts, job, |ext| {
                 total.add(&ext.profile);
                 errors.extend_from_slice(&ext.errors);
             });

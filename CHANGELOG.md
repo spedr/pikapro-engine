@@ -25,6 +25,12 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   `list.get(k)`; for a slice, take `list.to_vec()`; `list.push(a)` is
   `list.insert(a)`; `SlotActions::new()` is `SlotActions::new(slot)`.
   `contains`, `len`, `is_empty` and `==` with an array work as before.
+- `pikapro_rl::env::EnvConfig` has a new public field, `step_threads`: what
+  runs a `VecEnv` call that writes straight into the caller's buffers. To
+  migrate a struct literal that lists every field, add
+  `step_threads: Arc::new(StartThreads)`, which starts threads for each
+  such call as before; `EnvConfig::new` sets it. Implement `StepThreads`
+  over a thread pool crate to save those starts.
 
 ### Changed
 
