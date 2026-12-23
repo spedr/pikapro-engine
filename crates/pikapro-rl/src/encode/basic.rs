@@ -143,49 +143,41 @@ impl Basic {
     }
 }
 
-/// Writes `value` to `out[*at]` and moves on.
-#[inline(always)]
-fn push(out: &mut [f32], at: &mut usize, value: f32) {
-    out[*at] = value;
-    *at += 1;
-}
-
 /// The row of a Pokémon (`o`: zero). Inlined into each of [`each_row`]'s
 /// kinds of row, where the sources a kind doesn't have fold away.
+///
+/// A status and a second type, which differ between battles, are written
+/// without branching on them.
 #[inline(always)]
 fn mon_row(m: &MonRef<'_>, tables: &Tables, o: &mut [f32; MON]) {
-    let mut at = 0;
-    for v in [flag(true), flag(m.is_active()), flag(m.is_fainted()), m.hp_frac()] {
-        push(o, &mut at, v);
-    }
-    let status = m.status() as usize;
-    if status > 0 {
-        one_hot(&mut o[at..at + STATUSES.len()], status - 1);
-    }
-    at += STATUSES.len();
+    // No status is `hp`'s place, which `hp` then takes.
+    const HP: usize = 3;
+    one_hot(&mut o[HP..=HP + STATUSES.len()], m.status() as usize);
+    o[0] = 1.0;
+    o[1] = flag(m.is_active());
+    o[2] = flag(m.is_fainted());
+    o[HP] = m.hp_frac();
+    let at = HP + 1 + STATUSES.len();
     // Off the field its stages are 0, as the row is.
     if m.is_active() {
-        for b in m.boosts() {
-            push(o, &mut at, f32::from(b) / 6.0);
+        for (o, b) in o[at..at + BOOSTS.len()].iter_mut().zip(m.boosts()) {
+            *o = f32::from(b) / 6.0;
         }
-    } else {
-        at += BOOSTS.len();
     }
+    let at = at + BOOSTS.len();
     if let Some(t) = m.types_inline(tables) {
         // The row is zero: only its types are written (Stellar and `???`
-        // are past the one-hot, and write nothing).
+        // are past the one-hot, and write nothing). With one type, twice.
         let types = &mut o[at..at + TYPES];
         one_hot(types, t.set.primary as usize);
-        if let Some(s) = t.set.secondary {
-            one_hot(types, s as usize);
-        }
+        one_hot(types, t.set.secondary.unwrap_or(t.set.primary) as usize);
         if let Some(a) = t.added {
             one_hot(types, a as usize);
         }
     }
-    at += TYPES;
-    push(o, &mut at, flag(m.terastallized() || m.is_mega()));
-    let (moves, _) = o[at..].as_chunks_mut::<MOVE>();
+    let at = at + TYPES;
+    o[at] = flag(m.terastallized() | m.is_mega());
+    let (moves, _) = o[at + 1..].as_chunks_mut::<MOVE>();
     m.each_known_move(tables, |i, id, pp, disabled| {
         let Some(o) = moves.get_mut(i) else { return };
         let facts = tables.move_facts(id);
@@ -211,6 +203,13 @@ impl<'a> Rows<'a> for MonRows<'_> {
         let side = usize::from(!m.own);
         mon_row(&m, self.tables, &mut self.out[side * ROWS + m.row as usize]);
     }
+}
+
+/// Writes `value` to `out[*at]` and moves on.
+#[inline(always)]
+fn push(out: &mut [f32], at: &mut usize, value: f32) {
+    out[*at] = value;
+    *at += 1;
 }
 
 fn side_row(s: &PublicSide, o: &mut [f32]) {

@@ -626,8 +626,11 @@ pub(crate) trait Rows<'a> {
 /// a side.
 ///
 /// Inlined, with one call of [`Rows::row`] for each kind of row (an own
-/// Pokémon the request lists, one it doesn't, a foe): inlined too, that
-/// reads each kind's facts without asking which source has them.
+/// Pokémon in a slot, benched, or not listed by the request; a foe in a slot
+/// or not): inlined too, that reads each kind's facts without asking which
+/// source has them. And each kind has its own loop, which takes the same path
+/// for every row: battles are too different for the processor to predict
+/// which rows are on the field.
 #[inline(always)]
 pub(crate) fn each_row<'a>(view: &PlayerView<'a>, tables: &Tables, out: &mut impl Rows<'a>) {
     let active = (tables.active as usize).min(MAX_ACTIVE);
@@ -637,37 +640,43 @@ pub(crate) fn each_row<'a>(view: &PlayerView<'a>, tables: &Tables, out: &mut imp
     // Own rows, by identity. The request lists the Pokémon in the
     // battle once it has started (all of them at team preview, where
     // it marks the first ones `active` though nothing is on the field
-    // yet: no slot then).
+    // yet: no slot then). From the last position, so that of two with one
+    // identity (no battle has them) the last stands.
     let started = !matches!(view.public.phase, Phase::Setup | Phase::TeamPreview);
-    // The rows the request lists, a bit each.
-    let mut listed = 0u32;
-    for (pos, m) in view.own.mons.iter().enumerate() {
-        let row = m.id as usize;
-        if row >= ROWS {
-            continue;
+    // The rows left, a bit each.
+    let mut left = (1u32 << ROWS) - 1;
+    let (in_slots, benched) = view.own.mons.split_at(active.min(view.own.mons.len()));
+    let own = |pos: usize, m: &'a OwnMon| MonRef {
+        own: true,
+        row: m.id,
+        public: view.own_row(m.id).and_then(|r| own_side.mon(r)),
+        own_mon: Some(m),
+        team_pos: Some(pos as u8),
+        team: team.get(m.id as usize),
+        brought: started,
+        ..MonRef::default()
+    };
+    for (i, m) in benched.iter().enumerate().rev() {
+        if take_row(&mut left, m.id as usize) {
+            out.row(own(active + i, m));
         }
-        listed |= 1 << row;
-        let slot = (started && pos < active && m.active).then_some(pos as u8);
-        out.row(MonRef {
-            own: true,
-            row: row as u8,
-            public: view.own_row(m.id).and_then(|r| own_side.mon(r)),
-            own_mon: Some(m),
-            team_pos: Some(pos as u8),
-            slot,
-            active: slot.and_then(|s| own_side.slots.get(s as usize)).filter(|a| a.row.is_some()),
-            request: slot.and_then(|s| view.own.active[s as usize].as_ref()),
-            sheet: None,
-            team: team.get(row),
-            brought: started,
-        });
+    }
+    for (pos, m) in in_slots.iter().enumerate().rev() {
+        if take_row(&mut left, m.id as usize) {
+            let on_field = started && m.active;
+            out.row(MonRef {
+                slot: on_field.then_some(pos as u8),
+                active: if on_field { Some(&own_side.slots[pos]).filter(|a| a.row.is_some()) } else { None },
+                request: if on_field { view.own.active[pos].as_ref() } else { None },
+                ..own(pos, m)
+            });
+        }
     }
     // Own Pokémon left out of the battle: their sets (the team), and
     // with team preview their previewed record (public row = identity).
-    for row in 0..ROWS {
-        if listed & 1 << row != 0 {
-            continue;
-        }
+    while left != 0 {
+        let row = left.trailing_zeros() as usize;
+        left &= left - 1;
         let public = if view.public.config.team_preview { own_side.mon(row as u8) } else { None };
         let team = team.get(row);
         if public.is_some() || team.is_some() {
@@ -677,22 +686,38 @@ pub(crate) fn each_row<'a>(view: &PlayerView<'a>, tables: &Tables, out: &mut imp
 
     // Foe rows, by public row.
     let sheet = view.public.ots[view.me.foe().index()].as_ref();
-    for (row, p) in foe_side.mons.iter().enumerate().take(ROWS) {
-        let slot = if p.is_active() { (0..active).find(|&s| foe_side.slots[s].row == Some(row as u8)) } else { None };
-        out.row(MonRef {
-            own: false,
-            row: row as u8,
-            public: Some(p),
-            own_mon: None,
-            team_pos: None,
-            slot: slot.map(|s| s as u8),
-            active: slot.map(|s| &foe_side.slots[s]),
-            request: None,
-            sheet: sheet.and_then(|s| s.mons.get(row)),
-            team: None,
-            brought: false,
-        });
+    let mons = &foe_side.mons[..foe_side.mons.len().min(ROWS)];
+    let foe = |row: usize, p: &'a MonView| MonRef {
+        own: false,
+        row: row as u8,
+        public: Some(p),
+        sheet: sheet.and_then(|s| s.mons.get(row)),
+        ..MonRef::default()
+    };
+    let mut left = (1u32 << mons.len()) - 1;
+    for (slot, a) in foe_side.slots.iter().enumerate().take(active) {
+        let Some(row) = a.row.map(usize::from) else { continue };
+        if let Some(p) = mons.get(row)
+            && p.is_active()
+            && take_row(&mut left, row)
+        {
+            out.row(MonRef { slot: Some(slot as u8), active: Some(a), ..foe(row, p) });
+        }
     }
+    while left != 0 {
+        let row = left.trailing_zeros() as usize;
+        left &= left - 1;
+        out.row(foe(row, &mons[row]));
+    }
+}
+
+/// Takes `row` out of `left` (a bit per row); false if it isn't there.
+#[inline(always)]
+fn take_row(left: &mut u32, row: usize) -> bool {
+    let bit = 1u32.checked_shl(row as u32).unwrap_or(0);
+    let there = *left & bit != 0;
+    *left &= !bit;
+    there
 }
 
 impl<'a> Rows<'a> for ViewCtx<'a> {

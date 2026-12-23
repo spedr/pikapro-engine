@@ -136,6 +136,31 @@ vec-env-actions/championsvgc -6.9%. Wall clock against the commit before:
 | championsvgc, 1 thread, n = 1024 | +6.9% | +5.1% [+1.5, +7.3] | 42/48 |
 | championsvgc, 4 threads, n = 4096 | +5.3% | +6.4% [-1.5, +14.5] | 43/58 |
 
+### 3b. One loop per kind of row, each with one path: KEPT
+
+`callgrind --branch-sim` put 118 mispredicted branches a step in the
+encoder. Now rows on the field, benched and left out each have their loop,
+and statuses and second types are written without a branch.
+Instructions: encode-basic -7.3%, vec-env-actions/championsvgc -1.1%.
+Wall clock against 3 (n = 16, 1 thread; a noisy hour): championsvgc +2.4%
+best, +1.8% med [-6.3, +14.2] 243/398; gen9singles +2.1% best, +1.2% med
+[-6.3, +8.5] 374/668.
+
+Taking the four move slots of a foe always, known or not, removed the most
+simulated mispredictions (118 -> 34) but cost 400 more instructions a step
+and was no faster: the processor predicts much better than the simulation,
+which is only a hint.
+
+### 8c. PGO flags: DROPPED
+
+A PGO build of the wall-clock bench, with the profile of
+`tools/pgo_wheel.py`: main's is 7-11% faster than its plain build, and the
+branch's gains carry over (at 3, PGO against PGO: championsvgc n = 16
++7%, n = 1024 +26%, 4 threads n = 4096 +23% to +33%).
+`-enable-split-machine-functions`, `-enable-ext-tsp-block-placement` and
+`-hot-callsite-threshold=6000`: all within 0.6% of the plain PGO build on
+env and battle runs (131 to 260 pairs).
+
 ### 9. Phase batching: DROPPED
 
 Resolving 4 to 32 battles of a shard, then observing them all: +1.5-2% best
