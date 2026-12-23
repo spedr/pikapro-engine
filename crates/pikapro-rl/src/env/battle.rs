@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pikapro::legal::format_actions;
+use pikapro::util;
 use pikapro::{Battle, BattleRng, Choice, ChoiceError, Gimmick, LegalActions, Progress, Request, Seed, SideId};
 use pikapro_protocol::TeamSheet;
 use pikapro_view::{OpenSheet, OwnOverlay, OwnTeam, PlayerView, PublicTracker, SeriesView};
@@ -407,6 +408,24 @@ fn run(
         out[j * SERIES_WIDTH..][..SERIES_WIDTH].copy_from_slice(&s.row());
     }
     Ok(())
+}
+
+/// Reads what [`run`] reads of `env`, and the rows it will write its
+/// observations to, to have them in the CPU's caches ([`Battle::warm`]).
+/// At a thousand battles a step's data comes from the L3 cache or memory,
+/// and a step that comes across it line by line waits for about 200 lines
+/// one after the other; here they are fetched side by side.
+pub(crate) fn warm(ctx: &Ctx, env: &Env<EnvSlot>, j: usize, out: &StepOut<'_>) {
+    env.battle.warm();
+    let slot = &env.slot;
+    util::warm(&slot.tracker);
+    util::warm(&slot.own);
+    util::warm(&slot.team);
+    let size = ctx.shape.obs;
+    let players = if slot.external(1) || ctx.observe_builtin { 2 } else { 1 };
+    // One value of each line.
+    let row = out.obs[2 * j * size..][..players * size].iter().step_by(64 / size_of::<f32>());
+    core::hint::black_box(row.fold(0, |x, v| x ^ v.to_bits()));
 }
 
 /// Where in a call a battle is, for what a failure there ends.

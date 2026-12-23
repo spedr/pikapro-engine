@@ -144,6 +144,15 @@ impl Slot for () {
     fn start(_: &mut Battle) {}
 }
 
+/// Whether a call that goes through `bytes` once, on `threads` threads,
+/// finds most of them out of the caches: more than a middling L3 cache (or
+/// a cloud machine's share of one) and each thread's L2 hold. Then a battle
+/// is read ahead of its step ([`Battle::warm`]), which costs a few percent
+/// when it was cached all along.
+pub(crate) fn outgrows_caches(bytes: usize, threads: usize) -> bool {
+    bytes > (12 + 2 * threads) << 20
+}
+
 /// One battle of the pool.
 #[derive(Clone, Debug)]
 pub struct Env<S: Slot = ()> {

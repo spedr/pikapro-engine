@@ -1,0 +1,128 @@
+# Performance journal
+
+A working log of the performance hunt on this branch
+(`claude/pikapro-engine-perf-g973jd`). Newest results are in "Ideas tried".
+
+- **Starting commit:** `bd86e07` (main, "Port Showdown's Champions changes up
+  to 7aa073f and move the pin (#3)").
+- **Goal:** training throughput. In order: VecEnv stepping with both players
+  observed, battle simulation (championsvgc first), then the player view, the
+  basic encoder, legal actions, fork, battle construction; 1 and 4 threads.
+- **Rules kept:** bit-identical results and draws, no `unsafe`, no floats and
+  no dependencies in the core crates, the basic observation's columns and the
+  action indexing as they are, no evidence re-recorded,
+  `benches/insns-baseline.txt` untouched (this machine is Ubuntu 24.04).
+
+## Machine
+
+4 vCPU Intel Xeon (Firecracker VM, shared), 48 KB L1d, 64 KB L1i, 2 MB L2 per
+core. Random read latency measured with a pointer chase: 5.7 ns at 1 MB, 32 ns
+at 4 MB, 95 ns at 16 MB, 165-200 ns from 30 MB on: so the usable share of the
+L3 cache is about 10-16 MB. A sequential sweep costs 2-5 ns per line at any
+size. No hardware counters (`perf` can't be installed, and the VM has no PMU).
+
+## How to reproduce the measurements
+
+- **Instruction counts:** in an untouched worktree of `bd86e07`,
+  `cargo bench-insns check --save base.txt`; then on the branch
+  `cargo bench-insns check --baseline base.txt`.
+- **Wall clock:** the VM's neighbours make a core run in two modes (alone, or
+  sharing its hyperthread: 30% slower), switching every few hundred
+  milliseconds, so single runs differ by ±20%. What works: keep the old and
+  the new binary alive side by side, let them take turns running one pass over
+  *identical* work (same seeds, replayed actions; 20-300 ms), restart both
+  four times (page placement), and report
+  - `med`: the median of the pairs' ratios, with quartiles and wins, and
+  - `best`: the ratio of the sums, over the work items of a pass, of each
+    item's shortest time (the uncontended speed).
+
+  The same binary against itself gives `best` within 0.5% up to n = 128, and
+  within 2.5% at n = 1024 (4 s per binary).
+- Workloads: `env/F:T:N` is `VecEnv::step` with both players external and
+  observed, `N` battles, `T` threads, replayed mask-legal actions; `battle/F`
+  is `pikapro_bench::play` with the sample teams, `sets/F` with `set_teams`.
+
+## Profile of the starting commit (championsvgc, both players observed)
+
+Best-case ns per battle step, 1 thread, by phase:
+
+|    n | engine | view | overlay | encode | masks | other | total |
+|-----:|-------:|-----:|--------:|-------:|------:|------:|------:|
+|   16 |   4642 |  480 |     366 |   1225 |   161 |   166 |  7039 |
+|  128 |   5057 |  535 |     401 |   1522 |   177 |   203 |  7895 |
+| 1024 |   7032 |  904 |     669 |   2783 |   212 |    98 | 11699 |
+
+- About 62,000 instructions per step at an IPC near 3 when the data is cached:
+  63% engine, 19% encoder, 5% tracker, 6% overlay.
+- **At n = 1024 a step takes 60% longer than at n = 16, with the same
+  instructions.** That is cold data: a battle's state (13.4 KB) and its two
+  observation rows (13.4 KB) come from memory, line by line.
+- A step touches about 158 of the 211 cache lines of an `Env<EnvSlot>`; of the
+  rest, 34 are the two team slots Champions never fills.
+- The turn loop misses the L1 instruction cache about 2,000 times per step
+  (240 KB of code run by 100 battles, 131 KB of it hot).
+
+## Ranked ideas
+
+| # | Idea | Expected | Risk |
+|--:|------|----------|------|
+| 1 | Read a battle's lines ahead of its step, side by side | 10-20% at large n | low |
+| 2 | One hot event buffer per shard instead of a cold `Vec` per battle | 1-2% at large n | low |
+| 3 | Fewer instructions in the encoder: precomputed move rows, cached static parts | 3-8% | medium |
+| 4 | Fewer instructions in the turn loop (`each_update`, speeds, targets, requests) | 5-10% | medium |
+| 5 | Overlay, own team and tracker updated from what changed | 2-5% | medium |
+| 6 | Smaller or split hot and cold state | 2-4% | high |
+| 7 | 4 threads: balance, per-call thread starts, false sharing | 5-20% at 4 threads | medium |
+| 8 | Build settings, PGO training workload, function layout | 0-5% | low |
+| 9 | Phase batching in a shard (resolve several battles, then observe them) | 0-5% | medium |
+
+## Ideas tried
+
+### 1. Read a battle ahead of its step: KEPT
+
+`Battle::warm` and `env::battle::warm` copy a battle's plain data into a
+`black_box` (one load per line, no `unsafe`) and read one value per line of its
+observation rows before the step. The misses are then served side by side
+instead of one after another. Only when a call goes through more bytes than
+the caches hold (`outgrows_caches`: 12 MB + 2 MB per thread): for cached data
+it costs 2-4%.
+
+| env/championsvgc | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| 1 thread, n = 512 | +1.9% | +2.7% [-10.4, +17.5] | 25/40 |
+| 1 thread, n = 1024 | +18.0% | +16.2% [+12.1, +18.3] | 36/39 |
+| 1 thread, n = 2048 | +13.9% | +17.1% [+11.1, +23.9] | 27/28 |
+| 4 threads, n = 1024 | +4.9% | +1.4% [-3.7, +6.8] | 36/62 |
+| 4 threads, n = 4096 | +17.0% | +9.9% [+4.6, +20.8] | 38/43 |
+
+Variants tried: every second or fourth line only (no gain: the hardware
+prefetchers don't fill the gaps); real prefetch instructions for the next
+battle (`unsafe`, prototype only: +16% against +13% for plain loads in the same
+run, so not worth the rule); encoding into a hot scratch row and copying it out
+(worse than touching the row first); writing only the lines that differ (worse).
+
+### 9. Phase batching: DROPPED
+
+Resolving 4 to 32 battles of a shard, then observing them all: +1.5-2% best
+case at n = 16 and n = 1024, inside the spread, for a step split in two halves.
+The engine itself got no faster (its own code doesn't fit the L1 instruction
+cache, whatever runs in between).
+
+### 8a. Compiler settings: DROPPED
+
+Against the release profile (thin LTO, one codegen unit, O3), best case:
+
+| | env n = 16 | env n = 1024 | battle |
+|---|--:|--:|--:|
+| fat LTO | +0.8% | -1.0% | -0.6% |
+| opt-level 2 | -1.5% | +4.0% (med -0.6%) | -2.4% |
+| inline threshold 50 | -1.9% | -2.0% | -2.1% |
+| inline threshold 500 | -0.4% | -0.7% | -1.0% |
+
+opt-level s and inline threshold 100 were only timed with the first, noisy
+harness: -5 to -12% (s), no clear difference (100).
+
+### 8b. Huge pages: DROPPED
+
+`GLIBC_TUNABLES=glibc.malloc.hugetlb=1` (20 MB of huge pages in use): +0.9% at
+n = 1024 on 1 thread, -1.4% on 4, inside the spread.

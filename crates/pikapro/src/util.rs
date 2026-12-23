@@ -4,6 +4,17 @@ use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::ops::{Deref, DerefMut};
 
+/// Reads every cache line of `value`, and does nothing with it: for a loop
+/// over more data than the caches hold, which reads what one round needs
+/// before it starts. The CPU fetches lines it is asked for together side by
+/// side, but the ones a computation comes across, one after the other.
+///
+/// Called on plain data only (the copy it makes is the read).
+#[inline(always)]
+pub fn warm<T: Copy>(value: &T) {
+    core::hint::black_box(*value);
+}
+
 /// A fixed-capacity vector stored inline. `T: Copy + Default` keeps it
 /// trivially copyable and free of `unsafe`.
 #[derive(Clone, Copy)]

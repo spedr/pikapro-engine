@@ -13,7 +13,7 @@ use crate::rng::{BattleRng, Seed};
 use crate::state::{BattleState, MoveSlot, PokemonState, Position, SideId};
 use crate::stats::calc_stat;
 use crate::team::{Gender, PokemonSet, Team, TeamError};
-use crate::util::StackVec;
+use crate::util::{StackVec, warm};
 
 /// How a [`Battle`] runs: its seed, and what it records.
 ///
@@ -267,6 +267,26 @@ impl Battle {
     /// `Clone`/`Copy` it for a snapshot.
     pub fn state(&self) -> &BattleState {
         &self.state
+    }
+
+    /// Reads what playing on reads of the battle, to have it in the CPU's
+    /// caches ([`warm`]); changes nothing. Worth it in a loop over many
+    /// battles that don't fit there, before each one's turn; a waste of a
+    /// few dozen nanoseconds for battles that do.
+    #[inline]
+    pub fn warm(&self) {
+        // (Not the seed and the event masks' cache, which a turn rarely
+        // reads, nor the team slots that hold nobody.)
+        for side in &self.state.sides {
+            side.team.iter().for_each(warm);
+            warm(&(side.conditions, side.active, side.future_moves));
+        }
+        core::hint::black_box(self.rng.clone());
+        warm(&(self.event_filter, self.prefixed_filter, self.state.field));
+        warm(&self.masks_memo);
+        warm(&self.queue);
+        warm(&(self.order, self.move_state, self.faint_queue));
+        warm(&self.legal);
     }
 
     /// The seed of the battle's current random stream: the one it was

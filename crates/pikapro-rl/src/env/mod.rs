@@ -56,7 +56,7 @@ pub use crate::pool::{BattleError, MAX_KEPT_ERRORS, episode_seed};
 use battle::ShardOut;
 pub use battle::{EnvSlot, hides, shown};
 
-use crate::pool::{Env, Pool, PoolConfig, lock};
+use crate::pool::{Env, Pool, PoolConfig, lock, outgrows_caches};
 use crate::reward::RewardPreset;
 use crate::space::ActionSpace;
 use crate::tables::Tables;
@@ -649,6 +649,8 @@ impl VecEnv {
         let opponents = lock(&self.opponents).clone();
         let ctx = self.ctx.clone();
         let per = 2 * ctx.per;
+        let bytes = size_of::<Env<EnvSlot>>() + StepOut::bytes_per_battle(shape);
+        let cold = outgrows_caches(self.config.n * bytes, self.pool.threads());
         // Runs a shard's battles into `target` (the shard's own buffers, or
         // its part of `out`).
         let shard =
@@ -659,6 +661,9 @@ impl VecEnv {
                 target.errors.clear();
                 for (j, env) in envs.iter_mut().enumerate() {
                     let i = start + j;
+                    if cold {
+                        battle::warm(&ctx, env, j, target.out);
+                    }
                     if rebase {
                         env.started = 0;
                     }
