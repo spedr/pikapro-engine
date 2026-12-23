@@ -660,30 +660,36 @@ pub(crate) fn targets_self(battle: &Battle, move_id: MoveId, mon: Option<MonRef>
 /// A Pokémon whose slot is in `Battle::fresh_speeds` takes the speed it
 /// stored: computing it again gives the same speed and draws nothing.
 pub(crate) fn get_action_speed(battle: &mut Battle, action: &mut Action) {
-    if let (ActionKind::Move { move_id, target_loc, .. }, Some(mon)) = (action.kind, action.mon) {
+    let pos = action.mon.and_then(|m| position_of_mon(battle, m));
+    if let (ActionKind::Move { move_id, target_loc, .. }, Some(_)) = (action.kind, action.mon) {
         let (mut priority, target_type) = action_move(battle, action);
-        if let Some(user) = position_of_mon(battle, mon) {
-            let target = order::get_target(battle, user, move_id, target_type, target_loc, None);
+        if let Some(user) = pos {
             // The move's own `onModifyPriority` (Grassy Glide), then
             // `runEvent('ModifyPriority', pokemon, target, move, priority)`
-            // (Prankster, Gale Wings, Triage).
-            priority += super::power::modify_priority(battle, user, move_id);
-            if (move_id.0 as usize) < battle.format.dex.moves.len() {
-                // The dex's data (`&'static`: no copy).
-                let data = battle.format.dex.move_(move_id);
-                let event = pikapro_data::Event::ModifyPriority;
-                let relay = super::events::Relay::Num(priority as i32);
-                if let super::events::Relay::Num(n) =
-                    super::events::move_event(battle, event, user, target, move_id, data, relay)
-                {
-                    priority = n as i8;
+            // (Prankster, Gale Wings, Triage), the target's only reader.
+            let event = pikapro_data::Event::ModifyPriority;
+            if super::events::filtered(battle, event) {
+                order::draw_target(battle, user, move_id, target_type, target_loc);
+                priority += super::power::modify_priority(battle, user, move_id);
+            } else {
+                let target = order::get_target(battle, user, move_id, target_type, target_loc, None);
+                priority += super::power::modify_priority(battle, user, move_id);
+                if (move_id.0 as usize) < battle.format.dex.moves.len() {
+                    // The dex's data (`&'static`: no copy).
+                    let data = battle.format.dex.move_(move_id);
+                    let relay = super::events::Relay::Num(priority as i32);
+                    if let super::events::Relay::Num(n) =
+                        super::events::move_event(battle, event, user, target, move_id, data, relay)
+                    {
+                        priority = n as i8;
+                    }
                 }
             }
         }
         action.priority = priority;
     }
     action.speed = match action.mon {
-        Some(m) => match position_of_mon(battle, m) {
+        Some(m) => match pos {
             Some(pos) if battle.fresh_speeds & (1 << (pos.side.index() * 2 + pos.slot as usize)) != 0 => {
                 let stored = battle.state.side(pos.side).team[pos.slot as usize].speed;
                 // The speed handlers only compute: computing it again (in

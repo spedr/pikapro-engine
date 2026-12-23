@@ -239,6 +239,24 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 12. Queued moves work out their target only when it is read: KEPT
+
+Before each move the queue's speeds and priorities are computed again. For
+each queued move that found its target, which only `ModifyPriority`'s event
+reads. When nothing in the battle handles that event, only the target's
+draws matter: `order::draw_target` tells the cases that draw nothing
+(singles, a target still standing, moves on the user) from the types and
+one HP check, and debug builds compare its draws with `get_target`'s. The
+Pokemon's position is also looked up once instead of twice.
+
+Instructions, against main before and after: battle/championsvgc -0.10% to
+-1.58%, gen9ou -0.37% to -2.54%, gen9vgc -1.61% and gen9doubles -1.69%
+after, battle-sets/championsvgc -0.43% to -1.30%, vec-env-actions/championsvgc
+-9.71% to -10.64%. Wall clock, 1 thread, best / median [quartiles]:
+battle/gen9ou +2.6% / +2.9% [-2.0, +10.1], battle/championsvgc +1.1% / -0.6%
+[-11.7, +2.3], vec-env n = 16 +0.7% / +0.2% [-8.3, +8.7]: inside the spread
+(the machine was noisy), kept for the instructions.
+
 ### 10. Legal actions as a bit set: KEPT
 
 A slot's legal actions were a list of up to 40 actions (161 bytes), pushed

@@ -290,6 +290,37 @@ pub(crate) fn get_target(
     targeting::get_target(battle, user, target_type, loc)
 }
 
+/// The draws of [`get_target`] without an original target, for a caller
+/// that never reads the target. Most queued moves draw nothing (singles, a
+/// target that still stands, a move on its user) and are told apart here.
+#[inline]
+pub(crate) fn draw_target(battle: &mut Battle, user: Position, move_id: MoveId, target_type: MoveTarget, loc: Loc) {
+    #[cfg(debug_assertions)]
+    let expected = {
+        let mut copy = battle.clone();
+        get_target(&mut copy, user, move_id, target_type, loc, None);
+        copy.rng
+    };
+    let draws = battle.format.active_per_side() > 1
+        && match target_type {
+            MoveTarget::User
+            | MoveTarget::All
+            | MoveTarget::AllySide
+            | MoveTarget::AllyTeam
+            | MoveTarget::AdjacentAllyOrSelf => false,
+            MoveTarget::Normal | MoveTarget::Any | MoveTarget::AdjacentFoe if loc > 0 => {
+                !targeting::at_loc(battle, user, loc)
+                    .is_some_and(|p| !targeting::is_fainted(battle, p) && !targeting::commanding_skipped(battle, p))
+            }
+            _ => true,
+        };
+    if draws {
+        get_target(battle, user, move_id, target_type, loc, None);
+    }
+    #[cfg(debug_assertions)]
+    assert!(battle.rng == expected, "draw_target draws as get_target");
+}
+
 /// Showdown's `priorityEvent('RedirectTarget')` in `getMoveTargets` (the
 /// foes' Follow Me and Rage Powder), then `getSmartTargets` for a
 /// `smartTarget` move. Returns the target and, for a smart move hitting
