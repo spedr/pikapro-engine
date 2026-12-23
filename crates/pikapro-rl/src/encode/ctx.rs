@@ -21,8 +21,8 @@
 use pikapro::{Gender, MAX_ACTIVE, MAX_MOVES, MAX_TEAM};
 use pikapro_data::{MoveId, Nature, SpeciesId, Type, TypeSet};
 use pikapro_view::{
-    AbilityState, ActiveView, HpHint, ItemState, MonFlags, MonView, OwnActive, OwnMon, OwnMoves, Phase, PlayerView,
-    PublicSide, SheetMon, StatusKind, TeamMon,
+    AbilityState, ActiveView, HpHint, ItemState, MonFlags, MonView, OwnActive, OwnMon, OwnMove, OwnMoves, Phase,
+    PlayerView, PublicSide, SheetMon, StatusKind, TeamMon,
 };
 
 use crate::tables::Tables;
@@ -413,8 +413,13 @@ impl<'a> MonRef<'a> {
     ///
     /// `None` for a foe whose forme team preview hid: only the types its
     /// formes share are known ([`MonRef::wildcard_types`]).
-    #[inline(never)]
     pub fn types(&self, tables: &Tables) -> Option<Types> {
+        self.types_inline(tables)
+    }
+
+    /// [`MonRef::types`], inlined where the row's sources are known.
+    #[inline(always)]
+    pub(crate) fn types_inline(&self, tables: &Tables) -> Option<Types> {
         // `wildcard_types` is `Some` exactly when this holds and the
         // species is known; without it, `None` either way.
         if self.hidden_forme() {
@@ -446,32 +451,66 @@ impl<'a> MonRef<'a> {
         self.each_move(|i, m| out[i] = m);
     }
 
+    /// Calls `f(i, move, pp, disabled)` with each of its known move slots in
+    /// order: the move, its PP left ([`MoveInfo::pp_frac`]) and whether the
+    /// request disables it. The same facts as [`MonRef::moves`], read
+    /// straight from the sources, and without the ones a reader of these
+    /// alone doesn't need (an own move's record in the log). Inlined: for a
+    /// caller that knows which source the row has, the others fold away.
+    #[inline(always)]
+    pub(crate) fn each_known_move(&self, tables: &Tables, mut f: impl FnMut(usize, MoveId, f32, bool)) {
+        // PP left estimated from what the log shows spent.
+        let shown = |id: MoveId, spent: u8| {
+            let max = tables.move_facts(id).max_pp;
+            if max == 0 { 0.0 } else { f32::from(max.saturating_sub(spent)) / f32::from(max) }
+        };
+        let own = self.own_mon.map(|o| &o.moves).or(self.left_out().map(|t| &t.moves));
+        if let Some(own) = own {
+            let request: &[OwnMove] = match self.request.map(|r| &r.moves) {
+                Some(OwnMoves::Moves(ms)) => ms,
+                _ => &[],
+            };
+            let (set, pp, max_pp): (&[MoveId], _, _) = match self.team {
+                Some(t) if t.pp_known => (&t.moves, &t.pp, &t.max_pp),
+                _ => (&[], &[0; MAX_MOVES], &[0; MAX_MOVES]),
+            };
+            for (i, &id) in own.iter().enumerate().take(MAX_MOVES) {
+                let (pp, disabled) = match request.get(i) {
+                    Some(r) if r.id == id => {
+                        (if r.max_pp == 0 { 0.0 } else { f32::from(r.pp) / f32::from(r.max_pp) }, r.disabled)
+                    }
+                    _ if set.get(i) == Some(&id) && max_pp[i] > 0 => (f32::from(pp[i]) / f32::from(max_pp[i]), false),
+                    _ => (self.other_move_pp(i, tables), false),
+                };
+                f(i, id, pp, disabled);
+            }
+        } else if let Some(sheet) = self.sheet {
+            for (i, &id) in sheet.moves.iter().enumerate().take(MAX_MOVES) {
+                f(i, id, shown(id, self.public.and_then(|p| p.revealed(id)).map_or(0, |r| r.pp_spent)), false);
+            }
+        } else if let Some(p) = self.public {
+            for (i, r) in p.moves.iter().enumerate().take(MAX_MOVES) {
+                f(i, r.id, shown(r.id, r.pp_spent), false);
+            }
+        }
+    }
+
+    /// Move slot `i`'s PP left, from every source: for
+    /// [`MonRef::each_known_move`], an own move neither the request nor the
+    /// set has the PP of (a copied move, a session without the team).
+    #[cold]
+    #[inline(never)]
+    fn other_move_pp(&self, i: usize, tables: &Tables) -> f32 {
+        self.moves()[i].pp_frac(tables)
+    }
+
     /// Calls `f(i, slot)` with each of its four move slots in order (see
     /// [`MoveInfo`]). Inlined into its caller: a slot goes from registers to
     /// where `f` writes it (written into an array of slots and read back,
     /// its bytes would be reloaded wider than they are stored, which stalls
     /// the load).
     #[inline(always)]
-    fn each_move(&self, f: impl FnMut(usize, MoveInfo)) {
-        self.each_move_as::<true>(f);
-    }
-
-    /// Calls `f(i, slot)` with each of its four move slots in order, for a
-    /// reader of a slot's move, its PP ([`MoveInfo::pp_frac`]) and
-    /// `disabled` alone: an own move's record in the log (`uses`,
-    /// `pp_spent`, `revealed`) is looked up only when its PP fraction needs
-    /// it (no request or team PP), and is 0 otherwise. Straight from the
-    /// sources, with no array of slots in between: for a caller that is
-    /// itself out of line (`f` is inlined once per source of moves: the
-    /// request, a sheet, the log).
-    #[inline(always)]
-    pub(crate) fn each_move_pp(&self, f: impl FnMut(usize, MoveInfo)) {
-        self.each_move_as::<false>(f);
-    }
-
-    /// [`MonRef::each_move`]; without `LOG`, [`MonRef::each_move_pp`]'s slots.
-    #[inline(always)]
-    fn each_move_as<const LOG: bool>(&self, mut f: impl FnMut(usize, MoveInfo)) {
+    fn each_move(&self, mut f: impl FnMut(usize, MoveInfo)) {
         // Uses, PP spent and revealed, as the log shows them.
         let public = |id: MoveId| match self.public.and_then(|p| p.revealed(id)) {
             Some(r) => (r.uses, r.pp_spent, true),
@@ -510,10 +549,7 @@ impl<'a> MonRef<'a> {
                         (pp, max_pp, false)
                     }
                 };
-                // `pp_frac` reads `pp_spent` only when PP or max PP is
-                // unknown.
-                let (uses, pp_spent, revealed) =
-                    if LOG || pp.is_none() || max_pp.is_none() { public(id) } else { (0, 0, false) };
+                let (uses, pp_spent, revealed) = public(id);
                 f(i, MoveInfo { slot: MoveKnowledge::Known(id), pp, max_pp, disabled, uses, pp_spent, revealed });
             }
         } else if let Some(sheet) = self.sheet {
@@ -577,82 +613,110 @@ pub struct ViewCtx<'a> {
     pub slot_rows: [[Option<u8>; MAX_ACTIVE]; 2],
 }
 
+/// What takes the rows of [`each_row`]. (A trait and not a closure, which
+/// can't ask to be inlined.)
+pub(crate) trait Rows<'a> {
+    /// Takes a row that shows a Pokémon ([`MonRef::present`]), its side
+    /// being `usize::from(!m.own)`. Meant to be `#[inline(always)]`.
+    fn row(&mut self, m: MonRef<'a>);
+}
+
+/// Gives `out` each row that shows a Pokémon, the player's then the
+/// opponent's: the rows of [`ViewCtx::mons`], in no particular order within
+/// a side.
+///
+/// Inlined, with one call of [`Rows::row`] for each kind of row (an own
+/// Pokémon the request lists, one it doesn't, a foe): inlined too, that
+/// reads each kind's facts without asking which source has them.
+#[inline(always)]
+pub(crate) fn each_row<'a>(view: &PlayerView<'a>, tables: &Tables, out: &mut impl Rows<'a>) {
+    let active = (tables.active as usize).min(MAX_ACTIVE);
+    let (own_side, foe_side) = (view.my_side(), view.foe_side());
+    let team: &'a [TeamMon] = view.team.map_or(&[], |t| &t.mons);
+
+    // Own rows, by identity. The request lists the Pokémon in the
+    // battle once it has started (all of them at team preview, where
+    // it marks the first ones `active` though nothing is on the field
+    // yet: no slot then).
+    let started = !matches!(view.public.phase, Phase::Setup | Phase::TeamPreview);
+    // The rows the request lists, a bit each.
+    let mut listed = 0u32;
+    for (pos, m) in view.own.mons.iter().enumerate() {
+        let row = m.id as usize;
+        if row >= ROWS {
+            continue;
+        }
+        listed |= 1 << row;
+        let slot = (started && pos < active && m.active).then_some(pos as u8);
+        out.row(MonRef {
+            own: true,
+            row: row as u8,
+            public: view.own_row(m.id).and_then(|r| own_side.mon(r)),
+            own_mon: Some(m),
+            team_pos: Some(pos as u8),
+            slot,
+            active: slot.and_then(|s| own_side.slots.get(s as usize)).filter(|a| a.row.is_some()),
+            request: slot.and_then(|s| view.own.active[s as usize].as_ref()),
+            sheet: None,
+            team: team.get(row),
+            brought: started,
+        });
+    }
+    // Own Pokémon left out of the battle: their sets (the team), and
+    // with team preview their previewed record (public row = identity).
+    for row in 0..ROWS {
+        if listed & 1 << row != 0 {
+            continue;
+        }
+        let public = if view.public.config.team_preview { own_side.mon(row as u8) } else { None };
+        let team = team.get(row);
+        if public.is_some() || team.is_some() {
+            out.row(MonRef { own: true, row: row as u8, public, team, ..MonRef::default() });
+        }
+    }
+
+    // Foe rows, by public row.
+    let sheet = view.public.ots[view.me.foe().index()].as_ref();
+    for (row, p) in foe_side.mons.iter().enumerate().take(ROWS) {
+        let slot = if p.is_active() { (0..active).find(|&s| foe_side.slots[s].row == Some(row as u8)) } else { None };
+        out.row(MonRef {
+            own: false,
+            row: row as u8,
+            public: Some(p),
+            own_mon: None,
+            team_pos: None,
+            slot: slot.map(|s| s as u8),
+            active: slot.map(|s| &foe_side.slots[s]),
+            request: None,
+            sheet: sheet.and_then(|s| s.mons.get(row)),
+            team: None,
+            brought: false,
+        });
+    }
+}
+
+impl<'a> Rows<'a> for ViewCtx<'a> {
+    #[inline(always)]
+    fn row(&mut self, m: MonRef<'a>) {
+        let side = usize::from(!m.own);
+        if let Some(s) = m.slot {
+            self.slot_rows[side][s as usize] = Some(m.row);
+        }
+        self.mons[side][m.row as usize] = m;
+    }
+}
+
 impl<'a> ViewCtx<'a> {
     pub fn new(view: &PlayerView<'a>, tables: &'a Tables) -> ViewCtx<'a> {
-        let view = *view;
-        let active = (tables.active as usize).min(MAX_ACTIVE);
-        let sides = [view.my_side(), view.foe_side()];
-        let mut mons = [[MonRef::default(); ROWS]; 2];
-        let mut slot_rows = [[None; MAX_ACTIVE]; 2];
-
-        // Own rows, by identity. The request lists the Pokémon in the
-        // battle once it has started (all of them at team preview, where
-        // it marks the first ones `active` though nothing is on the field
-        // yet: no slot then).
-        let [own_side, foe_side] = sides;
-        let started = !matches!(view.public.phase, Phase::Setup | Phase::TeamPreview);
-        let team = |id: usize| view.team.and_then(|t| t.get(id as u8));
-        for (pos, m) in view.own.mons.iter().enumerate() {
-            let row = m.id as usize;
-            if row >= ROWS {
-                continue;
-            }
-            let slot = (started && pos < active && m.active).then_some(pos as u8);
-            let public = view.own_row(m.id).and_then(|r| own_side.mon(r));
-            let active_view = slot.and_then(|s| own_side.slots.get(s as usize)).filter(|a| a.row.is_some());
-            let request = slot.and_then(|s| view.own.active[s as usize].as_ref());
-            if let Some(s) = slot {
-                slot_rows[0][s as usize] = Some(row as u8);
-            }
-            mons[0][row] = MonRef {
-                own: true,
-                row: row as u8,
-                public,
-                own_mon: Some(m),
-                team_pos: Some(pos as u8),
-                slot,
-                active: active_view,
-                request,
-                sheet: None,
-                team: team(row),
-                brought: started,
-            };
-        }
-        // Own Pokémon left out of the battle: their sets (the team), and
-        // with team preview their previewed record (public row = identity).
-        for (row, r) in mons[0].iter_mut().enumerate() {
-            if r.own_mon.is_some() {
-                continue;
-            }
-            let public = if view.public.config.team_preview { own_side.mon(row as u8) } else { None };
-            if public.is_some() || team(row).is_some() {
-                *r = MonRef { own: true, row: row as u8, public, team: team(row), ..MonRef::default() };
-            }
-        }
-
-        // Foe rows, by public row.
-        let sheet = view.public.ots[view.me.foe().index()].as_ref();
-        for (row, p) in foe_side.mons.iter().enumerate().take(ROWS) {
-            let slot = (0..active).find(|&s| foe_side.slots[s].row == Some(row as u8) && p.is_active());
-            if let Some(s) = slot {
-                slot_rows[1][s] = Some(row as u8);
-            }
-            let active = slot.map(|s| &foe_side.slots[s]);
-            mons[1][row] = MonRef {
-                own: false,
-                row: row as u8,
-                public: Some(p),
-                own_mon: None,
-                team_pos: None,
-                slot: slot.map(|s| s as u8),
-                active,
-                request: None,
-                sheet: sheet.and_then(|s| s.mons.get(row)),
-                team: None,
-                brought: false,
-            };
-        }
-        ViewCtx { view, tables, mons, sides, slot_rows }
+        let mut ctx = ViewCtx {
+            view: *view,
+            tables,
+            mons: [[MonRef::default(); ROWS]; 2],
+            sides: [view.my_side(), view.foe_side()],
+            slot_rows: [[None; MAX_ACTIVE]; 2],
+        };
+        each_row(view, tables, &mut ctx);
+        ctx
     }
 
     /// Row `row` of ego side `side` (0 own, 1 foe).

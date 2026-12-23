@@ -476,6 +476,51 @@ fn own_active_pp_comes_from_the_team_outside_move_requests() {
     assert!(outside > 50, "{outside} active rows outside a move request");
 }
 
+/// What the built-in encoder reads of a row's moves
+/// ([`MonRef::each_known_move`]) is what [`MonRef::moves`] says: with the
+/// player's team, without it (requests alone), and with open sheets.
+#[test]
+fn known_moves_are_the_known_move_slots() {
+    use pikapro_view::{OpenSheet, OwnTeam};
+    let (mut slots, mut copied) = (0, 0);
+    for format in [Format::gen9_vgc(), Format::champions_vgc(), Format::gen9_singles()] {
+        let tables = Tables::for_format(&format);
+        let g = crate::teams::generator(&format, Mode::Sets, Options::default()).unwrap();
+        for seed in 6_100_800..6_100_830 {
+            let mut teams = crate::teams::pair(&g, seed).unwrap().map(|s| s.team);
+            // A copied move's PP is in neither the set nor, benched, the
+            // request.
+            teams[0].sets[0].moves[0] = moves::TRANSFORM;
+            teams[1].sets[1].moves[0] = moves::MIMIC;
+            let mut own_teams = [0, 1].map(|i| OwnTeam::from_team(&teams[i], &format));
+            let sheets = [0, 1].map(|i| Some(OpenSheet::from_team(&teams[i], &format)));
+            play_teams(&format, teams, seed, |b, t| {
+                let mut open = *t;
+                open.ots = sheets;
+                for me in SideId::BOTH {
+                    let own = OwnOverlay::from_battle(b, me);
+                    let team = &mut own_teams[me.index()];
+                    team.observe(&own);
+                    for (public, team) in [(t, Some(&*team)), (t, None), (&open, Some(&*team))] {
+                        let mut view = PlayerView::new(me, public, &own);
+                        view.team = team;
+                        let ctx = ViewCtx::new(&view, &tables);
+                        for m in ctx.mons.as_flattened() {
+                            let mut known = [None; pikapro::MAX_MOVES];
+                            m.each_known_move(&tables, |i, id, pp, disabled| known[i] = Some((id, pp, disabled)));
+                            let want = m.moves().map(|s| s.slot.id().map(|id| (id, s.pp_frac(&tables), s.disabled)));
+                            assert_eq!(known, want, "{} seed {seed} {me:?} row {}", format.id, m.row);
+                            slots += known.iter().flatten().count();
+                            copied += usize::from(m.team.is_some_and(|t| t.other_pp.iter().any(Option::is_some)));
+                        }
+                    }
+                }
+            });
+        }
+    }
+    assert!(slots > 10_000 && copied > 50, "{slots} known slots, {copied} rows with a copied move");
+}
+
 /// Nothing is on the field at team preview: no own row is active or has a
 /// slot (though the request marks the first ones `active`).
 #[test]

@@ -114,6 +114,28 @@ buffer to each battle for its step. Against the commit before:
 | 4 threads, n = 1024 | +0.8% | +2.0% [-4.3, +8.3] | 51/83 |
 | 4 threads, n = 4096 | +6.7% | +3.2% [+1.2, +5.4] | 44/50 |
 
+### 3. The encoder reads each kind of row with its own code: KEPT
+
+Every fact of a `MonRef` asks which source has it (request, team, sheet,
+log), for each of 24 rows and 96 move slots a step. `each_row` now hands
+the encoder each row where its kind is known (own and listed, own and left
+out, foe), inlined, so the questions fold away; `each_known_move` gives the
+known move slots without the facts the encoder doesn't read. `ViewCtx::new`
+is built by the same function, so there is one source of truth. A closure
+was not inlined into the three places (-25% instead of -34%): hence the
+`Rows` trait.
+
+Instructions (against the starting commit): encode-basic -33.9%,
+vec-env/championsvgc -3.6%, vec-env/gen9singles -5.0%,
+vec-env-actions/championsvgc -6.9%. Wall clock against the commit before:
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +7.0% | +6.8% [+4.2, +8.5] | 221/248 |
+| gen9singles, 1 thread, n = 16 | +9.4% | +9.1% [+6.4, +11.0] | 373/411 |
+| championsvgc, 1 thread, n = 1024 | +6.9% | +5.1% [+1.5, +7.3] | 42/48 |
+| championsvgc, 4 threads, n = 4096 | +5.3% | +6.4% [-1.5, +14.5] | 43/58 |
+
 ### 9. Phase batching: DROPPED
 
 Resolving 4 to 32 battles of a shard, then observing them all: +1.5-2% best
