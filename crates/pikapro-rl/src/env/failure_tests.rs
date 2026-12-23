@@ -62,6 +62,24 @@ fn a_built_in_choice_the_request_does_not_show_ends_the_episode() {
     assert_ne!(b.end_reason[0], EnvEndReason::Error as u8);
 }
 
+/// A battle that failed in the middle of a resolution keeps the events it
+/// had recorded: they never get into the buffer the shard's next battle
+/// uses.
+#[test]
+fn a_failed_battles_events_stay_out_of_the_shards_buffer() {
+    let e = env(config(Format::gen9_singles(), 1), 1);
+    e.pool.with_env_mut(0, |env| {
+        let mut shard = Vec::with_capacity(100);
+        super::battle::lend_events(env, &mut shard);
+        assert!(shard.capacity() < 100, "the battle has the shard's buffer");
+        // The failure: events recorded, and nothing read them.
+        env.battle.swap_events(&mut vec![pikapro::BattleEvent::Turn { turn: 77 }]);
+        super::battle::lend_events(env, &mut shard);
+        assert!(shard.is_empty());
+        assert_eq!(env.battle.events().len(), 1);
+    });
+}
+
 /// Fills every buffer with values no step writes, so that a value the step
 /// leaves unwritten shows.
 fn garbage(b: &mut StepBuffers) {

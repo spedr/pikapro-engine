@@ -588,6 +588,15 @@ impl Battle {
         self.log.events()
     }
 
+    /// Swaps the buffered events (and their allocation) for `events`. A loop
+    /// over many battles that drains each one's events after its turn lends
+    /// them all one buffer this way, which stays in the CPU's caches; a
+    /// battle keeps no allocation of its own between turns.
+    #[inline]
+    pub fn swap_events(&mut self, events: &mut Vec<BattleEvent>) {
+        self.log.swap(events);
+    }
+
     /// Removes and returns buffered events (e.g. to stream them per turn).
     pub fn drain_events(&mut self) -> std::vec::Drain<'_, BattleEvent> {
         self.log.drain()

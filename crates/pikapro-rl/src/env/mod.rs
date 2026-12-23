@@ -693,8 +693,8 @@ impl VecEnv {
                 if ext.ended.len() != envs.len() {
                     ext.ended = vec![false; envs.len()];
                 }
-                let ShardOut { ended, profile, errors, .. } = ext;
-                let target = &mut battle::Target { out: part, kept: false, ended, profile, errors };
+                let ShardOut { ended, profile, errors, events, .. } = ext;
+                let target = &mut battle::Target { out: part, kept: false, ended, profile, errors, events };
                 shard(start, envs, target, config)
             };
             // Collected within the call: a concurrent call can't clear the
@@ -713,8 +713,9 @@ impl VecEnv {
                     ext.buffers = StepBuffers::with(size, ctx.autoreset == Autoreset::SameStep, ctx.series.is_some());
                     ext.ended = vec![false; envs.len()];
                 }
-                let ShardOut { buffers, ended, profile, errors } = ext;
-                let target = &mut battle::Target { out: &mut buffers.as_out(), kept: true, ended, profile, errors };
+                let ShardOut { buffers, ended, profile, errors, events } = ext;
+                let out = &mut buffers.as_out();
+                let target = &mut battle::Target { out, kept: true, ended, profile, errors, events };
                 shard(start, envs, target, config)
             };
             let mut copy = 0;

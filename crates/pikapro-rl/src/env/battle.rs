@@ -7,7 +7,9 @@ use std::time::Instant;
 
 use pikapro::legal::format_actions;
 use pikapro::util;
-use pikapro::{Battle, BattleRng, Choice, ChoiceError, Gimmick, LegalActions, Progress, Request, Seed, SideId};
+use pikapro::{
+    Battle, BattleEvent, BattleRng, Choice, ChoiceError, Gimmick, LegalActions, Progress, Request, Seed, SideId,
+};
 use pikapro_protocol::TeamSheet;
 use pikapro_view::{OpenSheet, OwnOverlay, OwnTeam, PlayerView, PublicTracker, SeriesView};
 
@@ -224,6 +226,9 @@ pub struct ShardOut {
     pub(crate) profile: Profile,
     /// The battles that failed during the last call, in order.
     pub(crate) errors: Vec<BattleError>,
+    /// The event buffer the shard's battles use in turn (empty between
+    /// them, as every resolution's events are read and dropped).
+    pub(crate) events: Vec<BattleEvent>,
 }
 
 /// Where a shard's step writes: its own buffers (`kept`: they hold what
@@ -236,6 +241,8 @@ pub(crate) struct Target<'a, 'b> {
     pub profile: &'a mut Profile,
     /// The battles that failed ([`EnvEndReason::Error`]).
     pub errors: &'a mut Vec<BattleError>,
+    /// The event buffer the battles use in turn.
+    pub events: &'a mut Vec<BattleEvent>,
 }
 
 /// `side`'s view of the battle, with its own team and the series it is a
@@ -448,6 +455,16 @@ fn next_episode(job: &Job<'_>, env: &Env<EnvSlot>, i: usize) -> u64 {
     i as u64 + env.started * job.config.n as u64
 }
 
+/// Swaps the battle's empty event buffer for the shard's, before its step,
+/// and back after it. Not one that holds events: those of a battle that
+/// failed, which must not reach the next battle.
+pub(super) fn lend_events(env: &mut Env<EnvSlot>, events: &mut Vec<BattleEvent>) {
+    debug_assert!(events.is_empty(), "no battle's events are left in the shard's buffer");
+    if env.battle.events().is_empty() {
+        env.battle.swap_events(events);
+    }
+}
+
 /// [`run`], turning a panic or an error into the end of the failed
 /// episode ([`EnvEndReason::Error`]): its rows get defined values (see
 /// [`fail`]), and the battle starts its next episode at the next call. The
@@ -461,8 +478,10 @@ pub(crate) fn run_guarded(
     out: &mut Target<'_, '_>,
 ) {
     let mut stage = Stage::Playing;
+    lend_events(env, out.events);
     let result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job, env, i, j, actions, out, &mut stage)));
+    lend_events(env, out.events);
     let message = match result {
         Ok(Ok(())) => return,
         Ok(Err(e)) => e,
@@ -605,7 +624,7 @@ enum Place<'a> {
 /// Battle `i`'s episode number `started` (its first is 0): a series' next
 /// game with `carry`, put in `place`. On an error `place` is left as it
 /// was.
-fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, place: Place<'_>) -> Result<(), String> {
+fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, mut place: Place<'_>) -> Result<(), String> {
     let ctx = job.ctx;
     let config = job.config;
     let episode = i as u64 + started * config.n as u64;
@@ -635,7 +654,18 @@ fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, place: P
     let open = ots.then(|| [&sheets[0], &sheets[1]]);
     let closed = ots && ctx.ots_view != OtsView::Both;
     let start = Start { opponent, agent_side, series };
-    let slot = |battle: &mut Battle| EnvSlot::new(battle, ctx, open, closed, &sheets, seed, start);
+    // The new battle goes on with the shard's event buffer, which the last
+    // one had (`lend_events`), rather than the one it started with.
+    let mut events = Vec::new();
+    if let Place::Over(env) = &mut place {
+        env.battle.swap_events(&mut events);
+        events.clear();
+    }
+    let slot = |battle: &mut Battle| {
+        let slot = EnvSlot::new(battle, ctx, open, closed, &sheets, seed, start);
+        battle.swap_events(&mut events);
+        slot
+    };
     match place {
         Place::Over(env) => {
             env.restart(battle, sheets.clone(), episode, started + 1, seed, slot);

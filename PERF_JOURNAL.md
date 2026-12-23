@@ -101,6 +101,19 @@ battle (`unsafe`, prototype only: +16% against +13% for plain loads in the same
 run, so not worth the rule); encoding into a hot scratch row and copying it out
 (worse than touching the row first); writing only the lines that differ (worse).
 
+### 2. One event buffer per shard: KEPT
+
+Each battle kept its own heap `Vec<BattleEvent>` (72 bytes an event, about 15
+events a step), cold at every step. `Battle::swap_events` lends the shard's
+buffer to each battle for its step. Against the commit before:
+
+| env/championsvgc | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| 1 thread, n = 16 | +1.0% | +1.5% [-0.0, +2.9] | 195/260 |
+| 1 thread, n = 1024 | +3.8% | +3.5% [+1.2, +6.4] | 44/51 |
+| 4 threads, n = 1024 | +0.8% | +2.0% [-4.3, +8.3] | 51/83 |
+| 4 threads, n = 4096 | +6.7% | +3.2% [+1.2, +5.4] | 44/50 |
+
 ### 9. Phase batching: DROPPED
 
 Resolving 4 to 32 battles of a shard, then observing them all: +1.5-2% best

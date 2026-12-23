@@ -1949,6 +1949,13 @@ impl EventLog {
         &mut self.events[from..]
     }
 
+    /// Swaps the buffered events (and their allocation) for `events`.
+    #[inline]
+    pub(crate) fn swap(&mut self, events: &mut Vec<BattleEvent>) {
+        self.sent = 0;
+        core::mem::swap(&mut self.events, events);
+    }
+
     /// Removes and returns all buffered events.
     pub fn drain(&mut self) -> std::vec::Drain<'_, BattleEvent> {
         self.sent = 0;
