@@ -151,6 +151,40 @@ simulated mispredictions (118 -> 34) but cost 400 more instructions a step
 and was no faster: the processor predicts much better than the simulation,
 which is only a hint.
 
+### 11. Each thread has its own shards, and steals when it runs out: KEPT
+
+Shards were claimed from one counter, so a battle was stepped by whichever
+core came first and its 13 KB of state, and its observations, moved between
+the cores' L2 caches. How much four threads lost, in thousands of steps per
+second (`wall env/championsvgc`, medians of 3): n = 64: 329 in one 4-thread
+environment, 384 in four 1-thread processes of n / 4; n = 1024: 307 against
+376; n = 4096: 290 against 307.
+
+Now a thread claims its own run of shards first, the same in every call, then
+takes from the thread with the most left (`pool::Claims`, one cache line per
+thread). Which thread runs a shard never changed results. Wall clock against
+10, 4 threads:
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| championsvgc, n = 16 | +4.7% | +6.7% [+4.3, +9.4] | 1007/1082 |
+| championsvgc, n = 64 | +7.5% | +6.1% [+4.2, +9.7] | 285/306 |
+| gen9singles, n = 64 | +10.4% | +7.2% [+4.1, +11.6] | 514/571 |
+| championsvgc, n = 256 | +3.5% | +3.7% [+0.7, +6.5] | 169/205 |
+| championsvgc, n = 1024 | +1.6% | +3.3% [-0.8, +7.6] | 104/148 |
+| championsvgc, n = 4096 | -1.2% | -0.1% [-3.6, +2.6] | 98/199 |
+
+Knobs, with this: 8 shards per thread is on the plateau (2 is worse, 4 and 16
+within noise). Writing straight into the caller's buffers pays from n = 512
+on, as before.
+
+**What is left at 4 threads:** a call that writes straight into the caller's
+buffers starts 3 threads, 85 us each time here whatever their stack size or
+who starts them (a call at n = 1024 takes 3.3 ms, at n = 512 1.6 ms), and a
+smaller call copies the workers' outputs on the calling thread. Persistent
+threads hand over in 0.6 us, but can only borrow the caller's buffers with
+`unsafe`: see the prototype in 11b.
+
 ### 10. Legal actions as a bit set: KEPT
 
 A slot's legal actions were a list of up to 40 actions (161 bytes), pushed
@@ -185,6 +219,17 @@ so the gate's API reference step is skipped, as full-gate.sh does. Live
 Showdown conformance: 60 battles with traces in each of championsvgc,
 championsbss, gen9singles, gen9doubles, gen9vgc and gen9ou, and 60 with
 choice probes in championsvgc and gen9vgc (46,590 probes): all pass.
+
+### 8d. BOLT on top of PGO: DROPPED
+
+LLVM BOLT 20 (Ubuntu's package), with a profile from its own
+instrumentation (no hardware counters here), on a PGO build of commit 10.
+It removes 25% of the taken branches (`-dyno-stats`), and the time doesn't
+move: ext-tsp blocks, hfsort functions and splitting against the same PGO
+build, best / med: championsvgc n = 16 -1.5% / -0.3%, n = 1024 +1.4% / -0.4%,
+4 threads n = 4096 +2.2% / +1.2%, gen9singles +0.4% / +1.0%, battles -1.4% to
+-0.4%; cdsort with cdsplit no better. All inside the spread. Code layout
+isn't what limits the engine after PGO: only less work is.
 
 ### 8c. PGO flags: DROPPED
 

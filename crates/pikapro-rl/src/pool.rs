@@ -2,8 +2,10 @@
 //!
 //! The battles are split into contiguous shards, several per thread. The
 //! calling thread and plain `std` worker threads, living as long as the
-//! pool, claim shards until none is left: each call sends every worker the
-//! same job, each thread runs it on the shards it claims and writes the
+//! pool, claim shards until none is left (each its own ones first, the same
+//! in every call, so that a battle stays in one core's caches; then the
+//! others' last ones): each call sends every worker the same job, each
+//! thread runs it on the shards it claims and writes the
 //! results into the shard's buffers, and the caller copies each shard's
 //! buffers into one output as soon as that shard is done, while the others
 //! still run (a single copy per call, into memory the caller hands to
@@ -539,7 +541,55 @@ fn guard<S: Slot>(
 
 type Job<S> = Arc<dyn Fn(&mut Shard<S>, &PoolConfig) + Send + Sync>;
 
-/// One call's job and the next shard to claim.
+/// Hands out a call's shards, each once. Every thread has its own run of
+/// them, the same in every call, so that a battle's memory stays in the
+/// caches of one core; a thread that is through with its own takes over
+/// from the thread with the most left.
+#[derive(Debug)]
+struct Claims {
+    /// By thread (0: the calling one).
+    runs: Vec<ClaimRun>,
+}
+
+/// One thread's shards: those from `next` to `end` are left. On a cache line
+/// of its own: its thread claims without the others' writes in the way.
+#[derive(Debug)]
+#[repr(align(64))]
+struct ClaimRun {
+    next: AtomicUsize,
+    end: usize,
+}
+
+impl Claims {
+    fn new(count: usize, threads: usize) -> Claims {
+        let run = |t: usize| ClaimRun { next: AtomicUsize::new(count * t / threads), end: count * (t + 1) / threads };
+        Claims { runs: (0..threads).map(run).collect() }
+    }
+
+    /// The next shard for `thread`, if any is left.
+    fn claim(&self, thread: usize) -> Option<usize> {
+        let left = |r: &ClaimRun| r.end.saturating_sub(r.next.load(Ordering::Relaxed));
+        let take = |r: &ClaimRun| {
+            let i = r.next.fetch_add(1, Ordering::Relaxed);
+            (i < r.end).then_some(i)
+        };
+        let own = &self.runs[thread];
+        if left(own) > 0
+            && let Some(i) = take(own)
+        {
+            return Some(i);
+        }
+        loop {
+            let most = self.runs.iter().max_by_key(|r| left(r)).filter(|r| left(r) > 0)?;
+            // (Another thread may have taken its last one meanwhile.)
+            if let Some(i) = take(most) {
+                return Some(i);
+            }
+        }
+    }
+}
+
+/// One call's job and the shards to claim.
 struct Run<S: Slot> {
     /// Tags the workers' replies, so that a reply to an earlier call is
     /// never counted for this one.
@@ -547,21 +597,15 @@ struct Run<S: Slot> {
     job: Job<S>,
     /// The pool's configuration for this call.
     config: Arc<PoolConfig>,
-    next: AtomicUsize,
+    claims: Claims,
 }
 
 impl<S: Slot> Run<S> {
-    /// Claims the next shard, if any is left.
-    fn claim(&self, count: usize) -> Option<usize> {
-        let i = self.next.fetch_add(1, Ordering::Relaxed);
-        (i < count).then_some(i)
-    }
-
-    /// A worker's part of the call: claims shards and runs the job on them
-    /// until none is left, reporting each one on `done` as soon as it is
-    /// done. False if the pool has gone.
-    fn work(&self, shards: &[Mutex<Shard<S>>], done: &Sender<Done>) -> bool {
-        while let Some(i) = self.claim(shards.len()) {
+    /// The part of the call of worker `thread`: claims shards and runs the
+    /// job on them until none is left, reporting each one on `done` as soon
+    /// as it is done. False if the pool has gone.
+    fn work(&self, thread: usize, shards: &[Mutex<Shard<S>>], done: &Sender<Done>) -> bool {
+        while let Some(i) = self.claims.claim(thread) {
             let ok = run_job(&self.job, &mut lock(&shards[i]), &self.config);
             if done.send(Done { run: self.id, shard: i, ok }).is_err() {
                 return false;
@@ -588,9 +632,9 @@ struct Worker<S: Slot> {
 
 /// Shards per thread, by default (the pool's and the vector
 /// environment's, [`EnvConfig::shards_per_thread`](crate::env::EnvConfig)):
-/// threads claim shards as they go, so a thread that falls behind (a slow
-/// shard, or a core the OS gives to someone else) holds up a call by a
-/// fraction of its share, not all of it. A pool has at most one shard per
+/// a thread that is through with its own claims others', so a thread that
+/// falls behind (a slow shard, or a core the OS gives to someone else) holds
+/// up a call by a fraction of its share, not all of it. A pool has at most one shard per
 /// battle.
 pub const SHARDS_PER_THREAD: usize = 8;
 
@@ -728,7 +772,7 @@ impl<S: Slot> Pool<S> {
         let (done_tx, done_rx) = channel();
         let mut workers = Vec::new();
         // The calling thread is the first of the `threads` (see `run`).
-        for _ in 1..threads {
+        for t in 1..threads {
             let (tx, rx) = channel::<Arc<Run<S>>>();
             let shards = shards.clone();
             let spin = config.spin;
@@ -737,7 +781,7 @@ impl<S: Slot> Pool<S> {
                 .name("pikapro-pool".into())
                 .spawn(move || {
                     while let Some(run) = next_job(&rx, spin) {
-                        if !run.work(&shards, &done) {
+                        if !run.work(t, &shards, &done) {
                             break;
                         }
                     }
@@ -847,7 +891,8 @@ impl<S: Slot> Pool<S> {
     /// running it into the next call), then fails.
     fn run_collect(&self, job: Job<S>, mut collect: impl FnMut(&Shard<S>)) -> Result<(), String> {
         let id = self.next_run.fetch_add(1, Ordering::Relaxed);
-        let run = Arc::new(Run { id, job, config: self.config(), next: AtomicUsize::new(0) });
+        let run =
+            Arc::new(Run { id, job, config: self.config(), claims: Claims::new(self.shards.len(), self.threads) });
         // A panic in `collect` (the caller's copy) is kept, and the shards
         // still to come are waited for, not collected.
         let mut broken: Option<String> = None;
@@ -894,7 +939,7 @@ impl<S: Slot> Pool<S> {
                 }
                 continue;
             }
-            if let Some(i) = run.claim(count) {
+            if let Some(i) = run.claims.claim(0) {
                 let mut shard = lock(&self.shards[i]);
                 ok &= run_job(&run.job, &mut shard, &run.config);
                 collect(&mut shard);
@@ -1234,15 +1279,13 @@ impl<S: Slot> Pool<S> {
         }
         let _running = lock(&self.running);
         let parts: Vec<Mutex<P>> = parts.into_iter().map(Mutex::new).collect();
-        let next = AtomicUsize::new(0);
+        let claims = Claims::new(self.shards.len(), self.threads);
         let config = self.config();
         let config = &*config;
-        let work = || {
+        let work = |thread: usize| {
             let mut ok = true;
-            loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(shard) = self.shards.get(i) else { break };
-                let mut shard = lock(shard);
+            while let Some(i) = claims.claim(thread) {
+                let mut shard = lock(&self.shards[i]);
                 let mut part = lock(&parts[i]);
                 shard.errors.clear();
                 let Shard { start, envs, ext, errors, .. } = &mut *shard;
@@ -1257,17 +1300,19 @@ impl<S: Slot> Pool<S> {
         };
         let mut waited = Duration::ZERO;
         let ok = if self.threads == 1 {
-            work()
+            work(0)
         } else {
+            let work = &work;
             std::thread::scope(|scope| {
                 // A thread the system won't start leaves its share to the
                 // others.
                 let others: Vec<_> = (1..self.threads)
-                    .filter_map(|_| {
-                        std::thread::Builder::new().name("pikapro-step".into()).spawn_scoped(scope, work).ok()
+                    .filter_map(|t| {
+                        let name = "pikapro-step".into();
+                        std::thread::Builder::new().name(name).spawn_scoped(scope, move || work(t)).ok()
                     })
                     .collect();
-                let mine = work();
+                let mine = work(0);
                 let t = Instant::now();
                 let ok = others.into_iter().fold(mine, |ok, h| ok & h.join().unwrap_or(false));
                 waited = t.elapsed();
@@ -1559,6 +1604,36 @@ mod tests {
             t.record(&b);
         }
         t
+    }
+
+    /// Every shard is claimed once, a thread's own first, whatever the
+    /// numbers and the interleaving.
+    #[test]
+    fn claims_hand_out_each_shard_once() {
+        for (count, threads) in [(1, 1), (8, 1), (2, 2), (5, 4), (32, 4), (33, 4), (7, 7)] {
+            // One thread alone takes them all: its own, then the others'.
+            for t in 0..threads {
+                let claims = Claims::new(count, threads);
+                let own = count * t / threads..count * (t + 1) / threads;
+                let mut got: Vec<usize> = std::iter::from_fn(|| claims.claim(t)).collect();
+                assert_eq!(got[..own.len()], own.collect::<Vec<_>>());
+                got.sort_unstable();
+                assert_eq!(got, (0..count).collect::<Vec<_>>());
+                assert!((0..threads).all(|t| claims.claim(t).is_none()));
+            }
+            // All at once.
+            for _ in 0..200 {
+                let claims = &Claims::new(count, threads);
+                let mut got: Vec<usize> = std::thread::scope(|s| {
+                    let all: Vec<_> = (0..threads)
+                        .map(|t| s.spawn(move || std::iter::from_fn(|| claims.claim(t)).collect::<Vec<_>>()))
+                        .collect();
+                    all.into_iter().flat_map(|h| h.join().unwrap()).collect()
+                });
+                got.sort_unstable();
+                assert_eq!(got, (0..count).collect::<Vec<_>>());
+            }
+        }
     }
 
     #[test]

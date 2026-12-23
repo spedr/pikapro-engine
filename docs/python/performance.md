@@ -36,8 +36,9 @@ about 22 of them here. For the engine alone, see
   cores (`torch.set_num_threads(k)` and `threads=cores - k`);
   oversubscribing slows both.
 - A step returns when the slowest shard finishes. Battles are split into
-  `shards_per_thread` (8) shards per thread that threads claim as they
-  go; raise it if your battles are uneven.
+  `shards_per_thread` (8) shards per thread. A thread runs its own shards
+  first, the same ones in every call, then takes over the others' last
+  ones; raise it if your battles are uneven.
 - Idle workers spin for `spin_us` (50 µs) before they sleep. Raise it if
   your policy's inference between steps is short, lower it to leave the
   cores to other work.
