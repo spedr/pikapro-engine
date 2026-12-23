@@ -151,6 +151,41 @@ simulated mispredictions (118 -> 34) but cost 400 more instructions a step
 and was no faster: the processor predicts much better than the simulation,
 which is only a hint.
 
+### 10. Legal actions as a bit set: KEPT
+
+A slot's legal actions were a list of up to 40 actions (161 bytes), pushed
+one by one, searched to check a choice and walked again to fill the masks.
+Now a set: 60 places for moves (slot, target, gimmick, in the order the
+lists had), 6 for switches, 1 for the pass. The targets a kind of move
+takes come from a table, `check` is a bit test and the masks are filled
+from the bits. `Battle` is 290 bytes smaller.
+
+Same lists in the same order: a program outside the repository hashed every
+list, mask and shown list (and one joint list and its verdicts in 40) of
+300 battles in each of the 8 presets on main and here, 1.75 million lists:
+identical.
+
+Instructions against main (which has commits 1 to 3b too): legal/* -18% to
+-26%, vec-env-actions/championsvgc -9.7% (-7.8% before), vec-env/gen9singles
+-6.6% (-6.1%), battle/* -0.1% to -0.4%. Wall clock against 3b (a noisy hour:
+the quartiles include 0, the medians over so many pairs don't move):
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +3.1% | +3.2% [-4.0, +9.4] | 1195/1871 |
+| gen9singles, 1 thread, n = 16 | +2.4% | +2.2% [-2.7, +7.7] | 2069/3238 |
+| championsvgc, 1 thread, n = 1024 | +2.9% | +2.8% [-1.7, +10.2] | 248/354 |
+| championsvgc, 4 threads, n = 4096 | +5.3% | +2.5% [-1.0, +5.8] | 284/409 |
+| battle/championsvgc, 1 thread | +1.2% | +0.5% [-6.6, +8.2] | 503/908 |
+
+Full gate at this commit (without the baseline and release-config.sh): 758
+Rust tests, 681 Python tests; the redirect test known to fail in this
+sandbox is the one failure. `docs/python/gen_api.py` isn't in the checkout,
+so the gate's API reference step is skipped, as full-gate.sh does. Live
+Showdown conformance: 60 battles with traces in each of championsvgc,
+championsbss, gen9singles, gen9doubles, gen9vgc and gen9ou, and 60 with
+choice probes in championsvgc and gen9vgc (46,590 probes): all pass.
+
 ### 8c. PGO flags: DROPPED
 
 A PGO build of the wall-clock bench, with the profile of

@@ -271,7 +271,7 @@ impl Game {
                     let usable = legal
                         .slot(slot)
                         .iter()
-                        .any(|a| matches!(a, SlotAction::Move { index, .. } if *index as usize == k));
+                        .any(|a| matches!(a, SlotAction::Move { index, .. } if index as usize == k));
                     if !usable {
                         c.revealed.disabled[slot] |= 1 << k;
                     }

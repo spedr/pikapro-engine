@@ -314,10 +314,8 @@ fn check_overlay(
         }
         if let OwnMoves::Moves(ms) = a.moves {
             for (i, m) in ms.iter().enumerate() {
-                let listed = legal
-                    .slot(slot)
-                    .iter()
-                    .any(|x| matches!(x, SlotAction::Move { index, .. } if *index as usize == i));
+                let listed =
+                    legal.slot(slot).iter().any(|x| matches!(x, SlotAction::Move { index, .. } if index as usize == i));
                 if !m.disabled && !listed && b.state().side(side).active(slot).is_some_and(|p| p.has_usable_move()) {
                     let mut o = *own;
                     if !o.reject(b, slot, Unavailable::Move { index: i as u8 }) {

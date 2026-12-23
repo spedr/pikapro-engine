@@ -894,9 +894,11 @@ fn has_choice(legal: &LegalActions) -> bool {
         Request::Wait => false,
         Request::TeamPreview { .. } => legal.team_len() > 0,
         Request::Move | Request::ForceSwitch { .. } => {
-            let pass = [SlotAction::Pass];
-            let second = if legal.slot(1).is_empty() { &pass[..] } else { legal.slot(1) };
-            legal.slot(0).iter().any(|&a| second.iter().any(|&b| legal.is_legal(&Choice::Actions([a, b]))))
+            let mut second = legal.slot(1);
+            if second.is_empty() {
+                second.insert(SlotAction::Pass);
+            }
+            legal.slot(0).iter().any(|a| second.iter().any(|b| legal.is_legal(&Choice::Actions([a, b]))))
         }
     }
 }
@@ -936,7 +938,7 @@ pub fn shown_legal(format: &Format, own: &OwnOverlay, public: &PublicTracker, me
     let alive = |i: usize| mons.get(i).is_some_and(|m| m.hp > 0);
     let bench: Vec<u8> = (n_active..mons.len()).filter(|&i| alive(i)).map(|i| i as u8).collect();
     let n_bench = bench.len() as u8;
-    let mut slots = [SlotActions::new(); MAX_ACTIVE];
+    let mut slots = [SlotActions::new(0), SlotActions::new(1)];
     let request = match own.request {
         OwnRequest::Move if automatic_move_choice(format, own) => Request::Wait,
         OwnRequest::Wait => Request::Wait,
@@ -951,19 +953,19 @@ pub fn shown_legal(format: &Format, own: &OwnOverlay, public: &PublicTracker, me
             for (slot, list) in slots.iter_mut().enumerate().take(n_active) {
                 let must = forced_slots[slot];
                 if must && mons.get(slot).is_some_and(|m| m.reviving) {
-                    (0..mons.len()).filter(|&i| !alive(i)).for_each(|i| list.push(SlotAction::Switch(i as u8)));
+                    (0..mons.len()).filter(|&i| !alive(i)).for_each(|i| list.insert(SlotAction::Switch(i as u8)));
                     if n_bench < forced {
-                        list.push(SlotAction::Pass);
+                        list.insert(SlotAction::Pass);
                     }
                     continue;
                 }
                 if must {
-                    bench.iter().for_each(|&i| list.push(SlotAction::Switch(i)));
+                    bench.iter().for_each(|&i| list.insert(SlotAction::Switch(i)));
                     if n_bench < forced || list.is_empty() {
-                        list.push(SlotAction::Pass);
+                        list.insert(SlotAction::Pass);
                     }
                 } else {
-                    list.push(SlotAction::Pass);
+                    list.insert(SlotAction::Pass);
                 }
             }
         }
@@ -977,16 +979,16 @@ pub fn shown_legal(format: &Format, own: &OwnOverlay, public: &PublicTracker, me
             let foe_there = |f: usize| foe.slots.get(f).is_some_and(|a| a.row.is_some() && a.hp.hp > 0);
             for (slot, list) in slots.iter_mut().enumerate().take(n_active) {
                 let (Some(a), true) = (own.active[slot], alive(slot)) else {
-                    list.push(SlotAction::Pass);
+                    list.insert(SlotAction::Pass);
                     continue;
                 };
                 if mons[slot].commanding {
-                    list.push(SlotAction::Pass);
+                    list.insert(SlotAction::Pass);
                     continue;
                 }
                 let moves = match a.moves {
                     OwnMoves::Recharge | OwnMoves::Locked(_) => {
-                        list.push(SlotAction::Move { index: 0, target: None, gimmick: None });
+                        list.insert(SlotAction::Move { index: 0, target: None, gimmick: None });
                         continue;
                     }
                     OwnMoves::Struggle => None,
@@ -1030,10 +1032,10 @@ pub fn shown_legal(format: &Format, own: &OwnOverlay, public: &PublicTracker, me
                         targets.push(None);
                     }
                     for &target in targets.iter() {
-                        list.push(SlotAction::Move { index, target, gimmick: None });
+                        list.insert(SlotAction::Move { index, target, gimmick: None });
                         for &g in gimmicks {
                             if format.gimmicks.contains(g) {
-                                list.push(SlotAction::Move { index, target, gimmick: Some(g) });
+                                list.insert(SlotAction::Move { index, target, gimmick: Some(g) });
                             }
                         }
                     }
@@ -1054,7 +1056,7 @@ pub fn shown_legal(format: &Format, own: &OwnOverlay, public: &PublicTracker, me
                 // shows anyway: a revealed Shadow Tag, Arena Trap or Magnet
                 // Pull ([`revealed_traps`]).
                 if !a.trapped && !shown_trap[slot] {
-                    bench.iter().for_each(|&i| list.push(SlotAction::Switch(i)));
+                    bench.iter().for_each(|&i| list.insert(SlotAction::Switch(i)));
                 }
             }
         }

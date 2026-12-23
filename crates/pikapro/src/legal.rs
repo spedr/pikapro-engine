@@ -15,21 +15,247 @@ use crate::request::Request;
 use crate::resolve;
 use crate::rng::BattleRng;
 use crate::state::{MAX_ACTIVE, MAX_MOVES, MAX_TEAM, Position, SideId, SideState, SlotCondition, Volatiles};
-use crate::util::StackVec;
 
 /// Upper bound on per-slot actions, exact. In doubles a Pokémon that can
 /// both Terastallize and Mega Evolve (Power Construct Zygarde holding
 /// Zygardite, as Zygarde-Complete) lists 4 moves x 3 targets (two foes and
 /// the ally) x 3 (plain, Tera, Mega) + 4 switches = 40; singles needs
-/// 4 x 3 + 5. Not rounded up: [`LegalActions`] is copied whole (cached on
-/// every [`Battle`], returned by value), so each spare entry costs.
+/// 4 x 3 + 5.
 pub const MAX_SLOT_ACTIONS: usize = 40;
 
-/// One slot's legal actions ([`LegalActions::slot`]).
-pub type SlotActions = StackVec<SlotAction, MAX_SLOT_ACTIONS>;
+/// The gimmicks a move can be listed with, in the lists' order.
+const GIMMICKS: [Option<Gimmick>; 3] = [None, Some(Gimmick::Terastallize), Some(Gimmick::MegaEvolve)];
+/// The targets a move can be listed with: none, the two foes, the slot's
+/// partner, the user.
+const TARGETS: usize = 5;
+/// The places of one move slot's actions.
+const PER_MOVE: usize = TARGETS * GIMMICKS.len();
+
+/// One slot's legal actions ([`LegalActions::slot`]): a set of
+/// [`SlotAction`]s with an order (the one [`LegalActions::sample`] and
+/// [`LegalActions::joint`] draw and list them in): the moves by move slot,
+/// each at each target (none; the foes, left to right; the partner; the
+/// user) plain, then with each gimmick (Terastallization, Mega Evolution);
+/// then the switches by team position; then [`SlotAction::Pass`].
+///
+/// A bit per action, not a list: it is worked out, looked up and copied
+/// (with every [`Battle`]) much more often than it is read through.
+#[derive(Clone, Copy, Default)]
+pub struct SlotActions {
+    /// Bit `p` for the move action at place `p` ([`SlotActions::move_at`]).
+    moves: u64,
+    /// Bit `i` for a switch to team position `i`, bit [`MAX_TEAM`] for the
+    /// pass.
+    others: u8,
+    /// The active slot they are for.
+    slot: u8,
+}
+
+impl SlotActions {
+    /// The places move actions have in the order: `p < MOVE_PLACES`.
+    pub const MOVE_PLACES: usize = MAX_MOVES * PER_MOVE;
+
+    /// None yet, for active slot `slot` (0 or 1).
+    pub const fn new(slot: usize) -> SlotActions {
+        SlotActions { moves: 0, others: 0, slot: (slot != 0) as u8 }
+    }
+
+    /// The move action at place `p` of slot `slot`'s order, listed or not
+    /// (`None` from [`SlotActions::MOVE_PLACES`] on).
+    pub const fn move_at(slot: usize, p: usize) -> Option<SlotAction> {
+        if p >= SlotActions::MOVE_PLACES {
+            return None;
+        }
+        let partner = (slot == 0) as u8;
+        let target = match p % PER_MOVE / GIMMICKS.len() {
+            0 => None,
+            1 => Some(Target::Foe(0)),
+            2 => Some(Target::Foe(1)),
+            3 => Some(Target::Ally(partner)),
+            _ => Some(Target::Ally(1 - partner)),
+        };
+        Some(SlotAction::Move { index: (p / PER_MOVE) as u8, target, gimmick: GIMMICKS[p % GIMMICKS.len()] })
+    }
+
+    /// The places of the listed moves, a bit each ([`SlotActions::move_at`]).
+    pub const fn move_places(&self) -> u64 {
+        self.moves
+    }
+
+    /// The team positions of the listed switches, a bit each.
+    pub const fn switches(&self) -> u8 {
+        self.others & !PASS
+    }
+
+    /// Whether [`SlotAction::Pass`] is listed.
+    pub const fn passes(&self) -> bool {
+        self.others & PASS != 0
+    }
+
+    /// `action`'s bits in `moves` and `others`: 0 and 0 for one no list has
+    /// (a fifth move, a third slot, a seventh Pokémon).
+    #[inline]
+    fn bits(&self, action: &SlotAction) -> (u64, u8) {
+        match *action {
+            SlotAction::Pass => (0, PASS),
+            SlotAction::Switch(i) if (i as usize) < MAX_TEAM => (0, 1 << i),
+            SlotAction::Move { index, target, gimmick } if (index as usize) < MAX_MOVES => {
+                let target = match target {
+                    None => 0,
+                    Some(Target::Foe(n)) if n <= 1 => 1 + n as usize,
+                    Some(Target::Ally(n)) if n <= 1 => 3 + usize::from(n == self.slot),
+                    Some(_) => return (0, 0),
+                };
+                let gimmick = match gimmick {
+                    None => 0,
+                    Some(Gimmick::Terastallize) => 1,
+                    Some(Gimmick::MegaEvolve) => 2,
+                };
+                (1 << (index as usize * PER_MOVE + target * GIMMICKS.len() + gimmick), 0)
+            }
+            _ => (0, 0),
+        }
+    }
+
+    /// Lists `action` too. One no engine list has (a fifth move, a third
+    /// slot, a seventh Pokémon) is left out.
+    pub fn insert(&mut self, action: SlotAction) {
+        let (moves, others) = self.bits(&action);
+        self.moves |= moves;
+        self.others |= others;
+    }
+
+    /// Whether `action` is listed.
+    #[inline]
+    pub fn contains(&self, action: &SlotAction) -> bool {
+        let (moves, others) = self.bits(action);
+        self.moves & moves != 0 || self.others & others != 0
+    }
+
+    /// How many actions are listed.
+    #[inline]
+    pub fn len(&self) -> usize {
+        (self.moves.count_ones() + self.others.count_ones()) as usize
+    }
+
+    /// No action is listed.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.moves == 0 && self.others == 0
+    }
+
+    /// The `k`-th listed action.
+    pub fn get(&self, k: usize) -> Option<SlotAction> {
+        self.iter().nth(k)
+    }
+
+    /// The listed actions, in order.
+    #[inline]
+    pub fn iter(&self) -> SlotActionsIter {
+        SlotActionsIter(*self)
+    }
+
+    /// The listed actions, in order.
+    pub fn to_vec(&self) -> Vec<SlotAction> {
+        self.iter().collect()
+    }
+}
+
+/// [`SlotActions::others`]' bit of the pass.
+const PASS: u8 = 1 << MAX_TEAM;
+
+/// [`SlotActions::move_at`] of every place, by slot.
+static MOVE_ACTIONS: [[SlotAction; SlotActions::MOVE_PLACES]; MAX_ACTIVE] = {
+    let mut table = [[SlotAction::Pass; SlotActions::MOVE_PLACES]; MAX_ACTIVE];
+    let mut slot = 0;
+    while slot < MAX_ACTIVE {
+        let mut p = 0;
+        while p < SlotActions::MOVE_PLACES {
+            if let Some(a) = SlotActions::move_at(slot, p) {
+                table[slot][p] = a;
+            }
+            p += 1;
+        }
+        slot += 1;
+    }
+    table
+};
+
+impl core::fmt::Debug for SlotActions {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+/// The same actions (in the same order, whatever slots they are for).
+impl PartialEq for SlotActions {
+    fn eq(&self, other: &SlotActions) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for SlotActions {}
+
+/// These actions, in this order.
+impl PartialEq<[SlotAction]> for SlotActions {
+    fn eq(&self, other: &[SlotAction]) -> bool {
+        self.iter().eq(other.iter().copied())
+    }
+}
+
+impl<const N: usize> PartialEq<[SlotAction; N]> for SlotActions {
+    fn eq(&self, other: &[SlotAction; N]) -> bool {
+        *self == other[..]
+    }
+}
+
+impl<const N: usize> PartialEq<&[SlotAction; N]> for SlotActions {
+    fn eq(&self, other: &&[SlotAction; N]) -> bool {
+        *self == other[..]
+    }
+}
+
+impl IntoIterator for SlotActions {
+    type Item = SlotAction;
+    type IntoIter = SlotActionsIter;
+
+    fn into_iter(self) -> SlotActionsIter {
+        self.iter()
+    }
+}
+
+/// [`SlotActions::iter`].
+#[derive(Clone, Debug)]
+pub struct SlotActionsIter(SlotActions);
+
+impl Iterator for SlotActionsIter {
+    type Item = SlotAction;
+
+    #[inline]
+    fn next(&mut self) -> Option<SlotAction> {
+        let left = &mut self.0;
+        if left.moves != 0 {
+            let p = left.moves.trailing_zeros() as usize;
+            left.moves &= left.moves - 1;
+            return MOVE_ACTIONS[left.slot as usize].get(p).copied();
+        }
+        if left.others != 0 {
+            let i = left.others.trailing_zeros() as u8;
+            left.others &= left.others - 1;
+            return Some(if i as usize == MAX_TEAM { SlotAction::Pass } else { SlotAction::Switch(i) });
+        }
+        None
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.0.len(), Some(self.0.len()))
+    }
+}
+
+impl ExactSizeIterator for SlotActionsIter {}
 
 /// The legal actions for one side's current request.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct LegalActions {
     request: Request,
     slots: [SlotActions; MAX_ACTIVE],
@@ -43,6 +269,20 @@ pub struct LegalActions {
     /// (`autoChoose`'s `targetLoc` 0, a random target). Bit 0: no target;
     /// bits 1 and 2: foe slots; bits 3 and 4: own slots.
     extra_targets: [[u8; MAX_MOVES]; MAX_ACTIVE],
+}
+
+impl Default for LegalActions {
+    /// A side that waits.
+    fn default() -> LegalActions {
+        LegalActions {
+            request: Request::default(),
+            slots: [SlotActions::new(0), SlotActions::new(1)],
+            active: 0,
+            team_len: 0,
+            bench: 0,
+            extra_targets: [[0; MAX_MOVES]; MAX_ACTIVE],
+        }
+    }
 }
 
 /// The [`LegalActions::extra_targets`] bit of a target; 0 (never
@@ -89,17 +329,18 @@ impl LegalActions {
         let mut targets = 0u8;
         for (i, slot) in slots.iter_mut().enumerate() {
             if i >= active as usize {
-                slot.clear();
+                *slot = SlotActions::new(i);
                 continue;
             }
-            slot.retain(|a| !matches!(*a, SlotAction::Switch(t) if t >= team_len));
-            for a in slot.iter() {
-                if let SlotAction::Switch(t) = *a {
-                    targets |= 1 << t;
-                }
+            if slot.slot != i as u8 {
+                let made_for_another = *slot;
+                *slot = SlotActions::new(i);
+                made_for_another.iter().for_each(|a| slot.insert(a));
             }
+            slot.others &= PASS | ((1 << team_len) - 1);
+            targets |= slot.switches();
             if acting && slot.is_empty() {
-                slot.push(SlotAction::Pass);
+                slot.insert(SlotAction::Pass);
             }
         }
         let bench = bench.min(targets.count_ones() as u8);
@@ -130,8 +371,9 @@ impl LegalActions {
     /// Individually legal actions for `slot`. Empty for team preview, and
     /// for a slot the format doesn't have (past
     /// [`active_per_side`](crate::Format::active_per_side)).
-    pub fn slot(&self, slot: usize) -> &[SlotAction] {
-        self.slots.get(slot).map_or(&[], |s| &s[..])
+    #[inline]
+    pub fn slot(&self, slot: usize) -> SlotActions {
+        self.slots.get(slot).copied().unwrap_or_default()
     }
 
     /// Whether `choice` answers the request legally, including cross-slot rules.
@@ -155,7 +397,7 @@ impl LegalActions {
             (Request::Move | Request::ForceSwitch { .. }, Choice::Actions(actions)) => {
                 for (slot, action) in actions.iter().enumerate() {
                     let ok = if slot < self.active as usize {
-                        listed(&self.slots[slot], action) || self.extra_target(slot, action)
+                        self.slots[slot].contains(action) || self.extra_target(slot, action)
                     } else {
                         *action == SlotAction::Pass
                     };
@@ -177,7 +419,7 @@ impl LegalActions {
         accepted
             && self.slots[slot]
                 .iter()
-                .any(|a| matches!(*a, SlotAction::Move { index: i, gimmick: g, .. } if i == index && g == gimmick))
+                .any(|a| matches!(a, SlotAction::Move { index: i, gimmick: g, .. } if i == index && g == gimmick))
     }
 
     fn check_joint(&self, actions: &[SlotAction; MAX_ACTIVE]) -> Result<(), ChoiceError> {
@@ -238,8 +480,10 @@ impl LegalActions {
                 // succeeds first try; after 64 misses, enumerate.
                 for _ in 0..64 {
                     let mut actions = [SlotAction::Pass; MAX_ACTIVE];
-                    for (slot, a) in actions.iter_mut().enumerate().take(self.active as usize) {
-                        *a = *rng.sample(&self.slots[slot]);
+                    for (a, list) in actions.iter_mut().zip(&self.slots).take(self.active as usize) {
+                        // `rng.sample` of the list.
+                        let k = rng.random(list.len() as u32) as usize;
+                        *a = list.get(k).expect("every slot lists an action");
                     }
                     if self.check_joint(&actions).is_ok() {
                         return Choice::Actions(actions);
@@ -264,10 +508,13 @@ impl LegalActions {
                 permutations(self.team_len, k, &mut order, &mut out);
             }
             Request::Move | Request::ForceSwitch { .. } => {
-                let pass = [SlotAction::Pass];
-                let s1: &[SlotAction] = if self.active > 1 { &self.slots[1] } else { &pass };
-                for &a in self.slots[0].iter() {
-                    for &b in s1 {
+                let mut s1 = self.slots[1];
+                if self.active <= 1 {
+                    s1 = SlotActions::new(1);
+                    s1.insert(SlotAction::Pass);
+                }
+                for a in self.slots[0].iter() {
+                    for b in s1.iter() {
                         let actions = [a, b];
                         if self.check_joint(&actions).is_ok() {
                             out.push(Choice::Actions(actions));
@@ -286,23 +533,9 @@ impl LegalActions {
     /// (nothing it depends on changes before the battle resolves).
     pub(crate) fn set_waiting(&mut self) {
         self.request = Request::Wait;
-        for slot in &mut self.slots {
-            slot.clear();
-        }
+        self.slots = LegalActions::default().slots;
         self.extra_targets = [[0; MAX_MOVES]; MAX_ACTIVE];
     }
-}
-
-/// `list.contains(action)`, inlined (`contains` calls `Iter::any` out of
-/// line, shared with other callers).
-#[inline(always)]
-fn listed(list: &SlotActions, action: &SlotAction) -> bool {
-    for a in list.iter() {
-        if a == action {
-            return true;
-        }
-    }
-    false
 }
 
 fn permutations(n: u8, k: usize, order: &mut TeamOrder, out: &mut Vec<Choice>) {
@@ -459,21 +692,21 @@ fn fill_actions<const FORMAT_ONLY: bool>(
                 // action, until the condition ends with the turn.
                 if must && s.conditions.slots[slot].has(SlotCondition::RevivalBlessing) {
                     (0..s.team.len() as u8).filter(|&i| s.team[i as usize].is_fainted()).for_each(|i| {
-                        list.push(SlotAction::Switch(i));
+                        list.insert(SlotAction::Switch(i));
                     });
                     if benched < forced {
-                        list.push(SlotAction::Pass);
+                        list.insert(SlotAction::Pass);
                     }
                     continue;
                 }
                 if must {
-                    push_switches(bench, list);
+                    list.others |= bench;
                     // With fewer replacements than holes, some slot passes.
                     if benched < forced || list.is_empty() {
-                        list.push(SlotAction::Pass);
+                        list.insert(SlotAction::Pass);
                     }
                 } else {
-                    list.push(SlotAction::Pass);
+                    list.insert(SlotAction::Pass);
                 }
             }
         }
@@ -495,19 +728,19 @@ fn move_slot_actions<const FORMAT_ONLY: bool>(
     let state = &battle.state;
     let s = state.side(side);
     let Some(mon) = s.active(slot) else {
-        out.push(SlotAction::Pass);
+        out.insert(SlotAction::Pass);
         return;
     };
     // A commanding Tatsugiri passes (`getChoiceIndex`).
     if mon.volatiles.has(Volatiles::COMMANDING) {
-        out.push(SlotAction::Pass);
+        out.insert(SlotAction::Pass);
         return;
     }
     // Recharging (Showdown's locked move `recharge`): the only option is
     // "move 1", with no target, no gimmick and no switching (trapped). The
     // same goes for any other locked move (Outrage, a charged Fly, ...).
     if mon.volatiles.has(Volatiles::MUST_RECHARGE | Volatiles::LOCKING) {
-        out.push(SlotAction::Move { index: 0, target: None, gimmick: None });
+        out.insert(SlotAction::Move { index: 0, target: None, gimmick: None });
         return;
     }
     let doubles = battle.format.active_per_side() > 1;
@@ -532,6 +765,16 @@ fn move_slot_actions<const FORMAT_ONLY: bool>(
             last_active && r.disabled[slot] & (1 << index) == 0 && resolve::request_shows_usable(battle, pos, index)
         })
     };
+    // A bit per gimmick, as places order them.
+    let gimmicks = GIMMICKS
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (i, g)| bits | u64::from(g.is_none_or(|g| gimmicks.contains(g))) << i);
+    // The targets there are, as [`target_rule`] has them.
+    let foes = state.side(side.foe());
+    let there = u8::from(foes.active(0).is_some()) << 1
+        | u8::from(foes.active(1).is_some()) << 2
+        | u8::from(s.active(1 - slot.min(1)).is_some()) << 3;
     for (index, m) in mon.moves.iter().enumerate() {
         // No usable move: move 0 means Struggle (as Showdown's "move 1").
         if usable && (m.pp == 0 || m.disabled) && !hidden_disable(index) || !usable && !shown && index > 0 {
@@ -555,46 +798,15 @@ fn move_slot_actions<const FORMAT_ONLY: bool>(
             MoveTarget::RandomNormal
         };
         // Each target, without and with each gimmick.
-        let mut push = |target: Option<Target>| {
-            let index = index as u8;
-            out.push(SlotAction::Move { index, target, gimmick: None });
-            for g in [Gimmick::Terastallize, Gimmick::MegaEvolve] {
-                if gimmicks.contains(g) {
-                    out.push(SlotAction::Move { index, target, gimmick: Some(g) });
-                }
-            }
-        };
-        if doubles && target_kind.requires_choice() {
-            let foes = state.side(side.foe());
-            let ally_slot = 1 - slot as u8;
-            let has_ally = s.active(ally_slot as usize).is_some();
-            let foe_targets = matches!(target_kind, MoveTarget::Normal | MoveTarget::AdjacentFoe | MoveTarget::Any);
-            if foe_targets {
-                for f in 0..2u8 {
-                    if foes.active(f as usize).is_some() {
-                        push(Some(Target::Foe(f)));
-                    }
-                }
-            }
-            // Showdown's `validTargetLoc` only
-            // checks the location, so an `adjacentAlly` move (Helping Hand,
-            // Dragon Cheer) aims at the ally's slot even without an ally
-            // there (and then fails): it must stay selectable, once.
-            if matches!(
-                target_kind,
-                MoveTarget::Normal | MoveTarget::Any | MoveTarget::AdjacentAlly | MoveTarget::AdjacentAllyOrSelf
-            ) && (has_ally || target_kind == MoveTarget::AdjacentAlly)
-            {
-                push(Some(Target::Ally(ally_slot)));
-            }
-            if target_kind == MoveTarget::AdjacentAllyOrSelf {
-                push(Some(Target::Ally(slot as u8)));
-            }
+        let targets = if doubles {
+            let rule = &TARGET_RULES[target_kind as usize];
             // What else `chooseMove` takes (`LegalActions::check`).
-            extra[index] = doubles_target_bits(slot, target_kind);
+            extra[index] = rule.extra[slot];
+            rule.always | rule.if_there & there
         } else {
-            push(None);
-        }
+            1
+        };
+        out.moves |= (SPREAD[targets as usize] * gimmicks) << (index * PER_MOVE);
     }
     // Trapped Pokémon can't switch (`pokemon.trapped` from `TrapPokemon`).
     // The last active Pokémon's request shows only a visible trap
@@ -605,7 +817,7 @@ fn move_slot_actions<const FORMAT_ONLY: bool>(
         _ => resolve::is_trapped(battle, pos),
     };
     if !trapped {
-        push_switches(bench, out);
+        out.others |= bench;
     }
 }
 
@@ -624,55 +836,67 @@ fn bench_bits(s: &SideState) -> u8 {
     bits
 }
 
-/// Pushes a switch to each team position of `bench` ([`bench_bits`]), in
-/// order.
-#[inline]
-fn push_switches(mut bench: u8, out: &mut SlotActions) {
-    while bench != 0 {
-        out.push(SlotAction::Switch(bench.trailing_zeros() as u8));
-        bench &= bench - 1;
-    }
+/// The targets a kind of move is listed with in doubles, a bit each in
+/// [`SlotActions`]' order: none, the foes, the partner, the user.
+#[derive(Clone, Copy)]
+struct TargetRule {
+    /// Those listed when a Pokémon stands there.
+    if_there: u8,
+    /// Those always listed.
+    always: u8,
+    /// [`LegalActions::extra_targets`]' bits, by the user's slot.
+    extra: [u8; MAX_ACTIVE],
 }
 
-/// [`LegalActions::extra_targets`]' bits of a move of `kind` used from
-/// `slot` in doubles: no target (bit 0) and each location Showdown's
-/// `validTargetLoc` allows (bits 1 to 4: foe slots 1 and 2, own slots 1
-/// and 2). A table for the kinds that take a target.
-#[inline]
-fn doubles_target_bits(slot: usize, kind: MoveTarget) -> u8 {
-    let i = match kind {
-        MoveTarget::Normal => 0,
-        MoveTarget::AdjacentFoe => 1,
-        MoveTarget::AdjacentAlly => 2,
-        MoveTarget::AdjacentAllyOrSelf => 3,
-        MoveTarget::Any => 4,
-        _ => return target_bits_of(slot as u8, kind),
-    };
-    DOUBLES_TARGET_BITS[slot][i]
-}
-
-/// [`doubles_target_bits`] for the kinds of moves that take a target,
-/// by slot.
-const DOUBLES_TARGET_BITS: [[u8; 5]; 2] = {
+/// The [`TargetRule`] of each [`MoveTarget`], by discriminant.
+const TARGET_RULES: [TargetRule; MoveTarget::Scripted as usize + 1] = {
     use MoveTarget as T;
+    let mut rules = [TargetRule { if_there: 0, always: 1, extra: [0; MAX_ACTIVE] }; MoveTarget::Scripted as usize + 1];
+    // (Every other kind's target isn't the player's: [`MoveTarget::requires_choice`].)
     let kinds = [T::Normal, T::AdjacentFoe, T::AdjacentAlly, T::AdjacentAllyOrSelf, T::Any];
-    let mut table = [[0; 5]; 2];
-    let mut slot = 0;
-    while slot < 2 {
-        let mut i = 0;
-        while i < kinds.len() {
-            table[slot][i] = target_bits_of(slot as u8, kinds[i]);
-            i += 1;
+    let mut i = 0;
+    while i < kinds.len() {
+        assert!(kinds[i].requires_choice());
+        let (if_there, always) = match kinds[i] {
+            T::Normal | T::Any => (0b01110, 0),
+            T::AdjacentFoe => (0b00110, 0),
+            // Showdown's `validTargetLoc` only checks the location, so an
+            // `adjacentAlly` move (Helping Hand, Dragon Cheer) aims at the
+            // ally's slot even without an ally there (and then fails): it
+            // must stay selectable, once.
+            T::AdjacentAlly => (0, 0b01000),
+            _ => (0b01000, 0b10000),
+        };
+        let extra = [target_bits_of(0, kinds[i]), target_bits_of(1, kinds[i])];
+        rules[kinds[i] as usize] = TargetRule { if_there, always, extra };
+        i += 1;
+    }
+    rules
+};
+
+/// A move slot's places for each set of targets (a bit each), plain: times
+/// the bits of the gimmicks, its places with each.
+const SPREAD: [u64; 1 << TARGETS] = {
+    let mut table = [0; 1 << TARGETS];
+    let mut set = 0;
+    while set < table.len() {
+        let mut t = 0;
+        while t < TARGETS {
+            table[set] |= ((set >> t & 1) as u64) << (t * GIMMICKS.len());
+            t += 1;
         }
-        slot += 1;
+        set += 1;
     }
     table
 };
 
-// The table is doubles': two slots a side, Showdown's `numSlots` of 2.
-const _: () = assert!(MAX_ACTIVE == 2, "DOUBLES_TARGET_BITS assumes two active slots a side");
+// The rules are doubles': two slots a side, Showdown's `numSlots` of 2.
+const _: () = assert!(MAX_ACTIVE == 2, "TARGET_RULES assumes two active slots a side");
 
-/// [`doubles_target_bits`], computed.
+/// [`LegalActions::extra_targets`]' bits of a move of `kind` used from
+/// `slot` in doubles: no target (bit 0) and each location Showdown's
+/// `validTargetLoc` allows (bits 1 to 4: foe slots 1 and 2, own slots 1
+/// and 2).
 const fn target_bits_of(slot: u8, kind: MoveTarget) -> u8 {
     let mut bits = 1;
     let locs = [(1, 2), (2, 4), (-1, 8), (-2, 16)];
@@ -726,13 +950,61 @@ mod tests {
         Battle::new(Format::gen9_doubles(), [p1, p2], BattleOptions::new(Seed::fast(1))).unwrap()
     }
 
+    /// Each move action has one place, each other action one bit, and the
+    /// set lists them in the documented order.
+    #[test]
+    fn slot_actions_keep_their_order() {
+        for slot in 0..MAX_ACTIVE {
+            let moves = (0..SlotActions::MOVE_PLACES).map(|p| SlotActions::move_at(slot, p).unwrap());
+            let all: Vec<_> =
+                moves.chain((0..MAX_TEAM as u8).map(SlotAction::Switch)).chain([SlotAction::Pass]).collect();
+            let mut set = SlotActions::new(slot);
+            assert!(set.is_empty());
+            for (i, a) in all.iter().enumerate().rev() {
+                assert!(!set.contains(a), "{a:?} has a place of its own");
+                set.insert(*a);
+                assert!(set.contains(a));
+                assert_eq!(set, all[i..]);
+                assert_eq!((set.len(), set.iter().len(), set.get(0)), (all.len() - i, all.len() - i, Some(*a)));
+            }
+            assert_eq!(set.get(all.len()), None);
+            // By move slot, then target (the partner before the user), then
+            // gimmick.
+            let partner = Some(Target::Ally(1 - slot as u8));
+            let user = Some(Target::Ally(slot as u8));
+            let targets = [None, Some(Target::Foe(0)), Some(Target::Foe(1)), partner, user];
+            let mut listed = set.iter();
+            for index in 0..MAX_MOVES as u8 {
+                for target in targets {
+                    for gimmick in [None, Some(Gimmick::Terastallize), Some(Gimmick::MegaEvolve)] {
+                        assert_eq!(listed.next(), Some(SlotAction::Move { index, target, gimmick }));
+                    }
+                }
+            }
+            // What no list has isn't taken for something else.
+            let mut none = SlotActions::new(slot);
+            for a in [
+                move_(4, None),
+                move_(0, Some(Target::Foe(2))),
+                move_(0, Some(Target::Ally(2))),
+                SlotAction::Switch(MAX_TEAM as u8),
+                SlotAction::Switch(u8::MAX),
+            ] {
+                assert!(!set.contains(&a), "{a:?}");
+                none.insert(a);
+            }
+            assert!(none.is_empty());
+        }
+        assert_eq!(SlotActions::move_at(0, SlotActions::MOVE_PLACES), None);
+    }
+
     #[test]
     fn an_ally_move_without_an_ally_is_listed_once() {
         let battle = alone();
         let legal = battle.legal_actions(SideId::P1);
         let helping_hand: Vec<_> =
             legal.slot(0).iter().filter(|a| matches!(a, SlotAction::Move { index: 0, gimmick: None, .. })).collect();
-        assert_eq!(helping_hand, [&move_(0, Some(Target::Ally(1)))]);
+        assert_eq!(helping_hand, [move_(0, Some(Target::Ally(1)))]);
         assert_eq!(legal.slot(1), &[SlotAction::Pass]);
         // A slot the format doesn't have has no actions.
         assert!(legal.slot(2).is_empty());
@@ -764,7 +1036,7 @@ mod tests {
         }
     }
 
-    fn has_switch(list: &[SlotAction]) -> bool {
+    fn has_switch(list: SlotActions) -> bool {
         list.iter().any(|a| matches!(a, SlotAction::Switch(_)))
     }
 
@@ -843,7 +1115,7 @@ mod tests {
         let data = battle.request_data(SideId::P1);
         let crate::request::RequestKind::Move { active } = data.kind else { panic!("{data:?}") };
         assert!(!active[0].unwrap().maybe_disabled && active[1].unwrap().maybe_disabled, "{active:?}");
-        let tackle = |slot: usize, l: &LegalActions| l.slot(slot).iter().any(|a| *a == move_(0, Some(Target::Foe(0))));
+        let tackle = |slot: usize, l: &LegalActions| l.slot(slot).iter().any(|a| a == move_(0, Some(Target::Foe(0))));
         let legal = *battle.legal_actions(SideId::P1);
         let shown = shown_actions(&battle, SideId::P1, &Revealed::default());
         // The first slot's request shows the disable; the last active
@@ -921,7 +1193,7 @@ mod tests {
                             // (With no usable move, the moves the request
                             // shows disabled are legal but not shown.)
                             let struggling = battle.state.side(side).active(slot).is_some_and(|m| !m.has_usable_move());
-                            assert!(struggling || legal.slot(slot).iter().all(|a| shown.slot(slot).contains(a)));
+                            assert!(struggling || legal.slot(slot).iter().all(|a| shown.slot(slot).contains(&a)));
                             assert!(maybe || legal.slot(slot) == shown.slot(slot), "{}", format.id);
                         }
                         if !legal.is_waiting() {
@@ -946,7 +1218,7 @@ mod tests {
                     for side in SideId::BOTH {
                         let legal = battle.legal_actions(side);
                         for slot in 0..MAX_ACTIVE {
-                            let list = legal.slot(slot);
+                            let list = legal.slot(slot).to_vec();
                             for (i, a) in list.iter().enumerate() {
                                 assert!(!list[i + 1..].contains(a), "{} {a:?} twice in {list:?}", format.id);
                             }
@@ -967,13 +1239,13 @@ mod tests {
     fn from_slots_validates_its_inputs() {
         let mut rng = BattleRng::new(Seed::fast(1));
         // An active slot with no listed action gets a pass.
-        let legal = LegalActions::from_slots(Request::Move, [SlotActions::new(), SlotActions::new()], 1, 6, 0);
+        let legal = LegalActions::from_slots(Request::Move, [SlotActions::new(0), SlotActions::new(1)], 1, 6, 0);
         assert_eq!(legal.slot(0), &[SlotAction::Pass]);
         assert_eq!(legal.sample(&mut rng), Choice::Actions([SlotAction::Pass; MAX_ACTIVE]));
         // A team preview over 9 Pokémon: the team is capped at 6.
         let legal = LegalActions::from_slots(
             Request::TeamPreview { bring: 4 },
-            [SlotActions::new(), SlotActions::new()],
+            [SlotActions::new(0), SlotActions::new(1)],
             2,
             9,
             0,
@@ -984,18 +1256,25 @@ mod tests {
         assert_eq!(legal.check(&order(&[5, 0, 1, 2])), Ok(()));
         assert_eq!(legal.check(&order(&[1, 0, 1, 2])), Err(ChoiceError::InvalidTeamOrder));
         // A listed switch to position 8 is dropped, and the bench with it.
-        let mut s = SlotActions::new();
-        s.push(SlotAction::Switch(8));
-        s.push(SlotAction::Switch(200));
-        let legal = LegalActions::from_slots(Request::Move, [s, SlotActions::new()], 1, 6, 1);
+        let mut s = SlotActions::new(0);
+        s.insert(SlotAction::Switch(8));
+        s.insert(SlotAction::Switch(200));
+        let legal = LegalActions::from_slots(Request::Move, [s, SlotActions::new(1)], 1, 6, 1);
         assert_eq!(legal.slot(0), &[SlotAction::Pass]);
         assert_eq!(legal.bench(), 0);
         assert_eq!(legal.sample(&mut rng), Choice::Actions([SlotAction::Pass; MAX_ACTIVE]));
         let choice = Choice::Actions([SlotAction::Switch(200), SlotAction::Switch(200)]);
         assert_eq!(legal.check(&choice), Err(ChoiceError::IllegalAction { slot: 0 }));
+        // A list made for the other slot keeps its actions.
+        let mut s = SlotActions::new(0);
+        let aimed = [move_(0, Some(Target::Ally(0))), move_(0, Some(Target::Ally(1)))];
+        aimed.into_iter().for_each(|a| s.insert(a));
+        let legal = LegalActions::from_slots(Request::Move, [s, s], 2, 6, 0);
+        assert_eq!(legal.slot(0), [aimed[1], aimed[0]]);
+        assert_eq!(legal.slot(1), aimed);
         // Slots past `active` are emptied; `active` is capped.
-        let mut s = SlotActions::new();
-        s.push(SlotAction::Switch(2));
+        let mut s = SlotActions::new(0);
+        s.insert(SlotAction::Switch(2));
         let legal = LegalActions::from_slots(Request::ForceSwitch { slots: [true, false] }, [s, s], 7, 6, 3);
         assert_eq!(legal.slot(1), &[SlotAction::Switch(2)]);
         assert_eq!(legal.bench(), 1);

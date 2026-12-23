@@ -344,7 +344,7 @@ fn reveal(battle: &Battle, side: SideId, slot: usize, action: SlotAction, reveal
                 let usable = battle.state().side(side).active(slot).is_some_and(|m| m.has_usable_move());
                 for k in 0..moves.len() {
                     let listed =
-                        legal.iter().any(|a| matches!(a, SlotAction::Move { index, .. } if *index as usize == k));
+                        legal.iter().any(|a| matches!(a, SlotAction::Move { index, .. } if index as usize == k));
                     if !(usable && listed) {
                         revealed.disabled[slot] |= 1 << k;
                     }

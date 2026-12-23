@@ -69,7 +69,7 @@
 //! the team positions `switch i` names, and Illusion disguises its user as
 //! the last Pokémon of the party.
 
-use pikapro::legal::LegalActions;
+use pikapro::legal::{LegalActions, SlotActions};
 use pikapro::{
     Choice, Format, Gimmick, MAX_ACTIVE, MAX_MOVES, MAX_TEAM, Request, SlotAction, Target, TeamOrder, TeamPreview,
 };
@@ -202,7 +202,18 @@ pub struct ActionSpace {
     pub size: usize,
     /// Team-preview orders, in index order.
     preview: Vec<TeamOrder>,
+    /// What each slot action index means ([`ActionSpace::decode_slot`]).
+    slot_actions: Vec<SlotAction>,
+    /// The index of each move action ([`ActionSpace::encode_slot`]) by slot
+    /// and place in the legal actions' order
+    /// ([`SlotActions::move_at`](pikapro::legal::SlotActions::move_at));
+    /// [`NO_INDEX`] for one the space can't express.
+    move_index: [[u8; SlotActions::MOVE_PLACES]; MAX_ACTIVE],
 }
+
+/// See [`ActionSpace::move_index`].
+const NO_INDEX: u8 = u8::MAX;
+const _: () = assert!(MAX_SLOT_MASK / MAX_ACTIVE <= NO_INDEX as usize);
 
 impl ActionSpace {
     pub fn new(format: &Format) -> ActionSpace {
@@ -221,7 +232,7 @@ impl ActionSpace {
             permutations(MAX_TEAM as u8, bring, &mut TeamOrder::new(), &mut preview);
         }
         let preview_size = preview.len();
-        ActionSpace {
+        let mut space = ActionSpace {
             active,
             targets,
             gimmicks,
@@ -232,7 +243,17 @@ impl ActionSpace {
             preview_size,
             size: joint_size + preview_size,
             preview,
+            slot_actions: Vec::new(),
+            move_index: [[NO_INDEX; SlotActions::MOVE_PLACES]; MAX_ACTIVE],
+        };
+        space.slot_actions = (0..slot_size).map(|i| space.slot_action(i)).collect();
+        for slot in 0..active {
+            for p in 0..SlotActions::MOVE_PLACES {
+                let index = SlotActions::move_at(slot, p).and_then(|a| space.encode_slot(&a));
+                space.move_index[slot][p] = index.map_or(NO_INDEX, |i| i as u8);
+            }
         }
+        space
     }
 
     /// Whether this space can play `format`'s battles: a team preview
@@ -290,15 +311,18 @@ impl ActionSpace {
     }
 
     /// The slot action with index `i`.
+    #[inline]
     pub fn decode_slot(&self, i: usize) -> Option<SlotAction> {
-        if i >= self.slot_size {
-            return None;
-        }
+        self.slot_actions.get(i).copied()
+    }
+
+    /// [`ActionSpace::decode_slot`], worked out (`i < slot_size`).
+    fn slot_action(&self, i: usize) -> SlotAction {
         if i == self.pass_index() {
-            return Some(SlotAction::Pass);
+            return SlotAction::Pass;
         }
         if i >= self.switch_base() {
-            return Some(SlotAction::Switch((i - self.switch_base()) as u8));
+            return SlotAction::Switch((i - self.switch_base()) as u8);
         }
         let t = i % self.targets;
         let g = (i / self.targets) % self.gimmick_count();
@@ -309,7 +333,7 @@ impl ActionSpace {
             _ => Some(Target::Ally(t as u8 - 3)),
         };
         let gimmick = if g == 0 { None } else { Some(self.gimmicks[g - 1]) };
-        Some(SlotAction::Move { index, target, gimmick })
+        SlotAction::Move { index, target, gimmick }
     }
 
     /// The joint index of per-slot action indices (`slots.len() == active`).
@@ -411,17 +435,7 @@ impl ActionSpace {
     /// actions each slot may take on its own. Empty for team preview and
     /// waiting sides.
     pub fn fill_slot_mask(&self, legal: &LegalActions, out: &mut [bool]) {
-        out.fill(false);
-        if !matches!(legal.request(), Request::Move | Request::ForceSwitch { .. }) {
-            return;
-        }
-        for slot in 0..self.active {
-            for action in legal.slot(slot) {
-                if let Some(i) = self.encode_slot(action) {
-                    out[slot * self.slot_size + i] = true;
-                }
-            }
-        }
+        self.fill_slot_mask_by(legal, legal.bench(), |k| Some(k as usize), out);
     }
 
     /// Fills `out` (length `size`, cleared first) with the jointly legal
@@ -521,14 +535,27 @@ impl ActionSpace {
             return 0;
         }
         for slot in 0..self.active {
-            for action in legal.slot(slot) {
-                let i = match *action {
-                    SlotAction::Switch(p) => switch_index(p).map(|k| self.switch_base() + k),
-                    _ => self.encode_slot(action),
-                };
-                if let Some(i) = i.filter(|&i| i < self.slot_size) {
-                    out[slot * self.slot_size + i] = true;
+            let actions = legal.slot(slot);
+            let out = &mut out[slot * self.slot_size..][..self.slot_size];
+            let mut moves = actions.move_places();
+            while moves != 0 {
+                let p = moves.trailing_zeros() as usize;
+                moves &= moves - 1;
+                // `NO_INDEX` is past the slot's actions.
+                if let Some(x) = out.get_mut(usize::from(self.move_index[slot][p])) {
+                    *x = true;
                 }
+            }
+            let mut switches = actions.switches();
+            while switches != 0 {
+                let p = switches.trailing_zeros() as u8;
+                switches &= switches - 1;
+                if let Some(x) = switch_index(p).and_then(|k| out.get_mut(self.switch_base() + k)) {
+                    *x = true;
+                }
+            }
+            if actions.passes() {
+                out[self.pass_index()] = true;
             }
         }
         self.min_switches(legal, bench)

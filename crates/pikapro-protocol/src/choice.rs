@@ -631,7 +631,7 @@ impl<'a> Chooser<'a> {
     /// `getMoves()` without `restrictData`: whether move slot `i` can be
     /// used (the legal actions list it).
     fn enabled(&self, slot: usize, i: u8) -> bool {
-        self.legal().slot(slot).iter().any(|a| matches!(a, SlotAction::Move { index, .. } if *index == i))
+        self.legal().slot(slot).iter().any(|a| matches!(a, SlotAction::Move { index, .. } if index == i))
     }
 
     fn move_name(&self, id: Option<MoveId>) -> &'static str {

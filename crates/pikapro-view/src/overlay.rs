@@ -383,7 +383,7 @@ impl OwnOverlay {
         let legal = battle.legal_actions(self.side).slot(slot);
         let usable = battle.state().side(self.side).active(slot).is_some_and(|m| m.has_usable_move());
         let enabled = |k: usize| {
-            usable && legal.iter().any(|a| matches!(a, SlotAction::Move { index, .. } if *index as usize == k))
+            usable && legal.iter().any(|a| matches!(a, SlotAction::Move { index, .. } if index as usize == k))
         };
         let old = *self;
         let Some(Some(a)) = self.active.get_mut(slot) else { return false };

@@ -728,7 +728,7 @@ fn unavailable_update(
     let doubles = battle.format().active_per_side() > 1;
     let usable = battle.state().side(side).active(slot).is_some_and(|m| m.has_usable_move());
     let enabled = |k: usize| {
-        usable && legal.slot(slot).iter().any(|a| matches!(a, SlotAction::Move { index, .. } if *index as usize == k))
+        usable && legal.slot(slot).iter().any(|a| matches!(a, SlotAction::Move { index, .. } if index as usize == k))
     };
     let Some(Some(a)) = active.get_mut(slot) else {
         return Err(Failure::new("channel", "unavailable", "no request for the slot"));

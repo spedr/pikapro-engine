@@ -17,6 +17,15 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   Latios and Tatsugiri with every forme). A team with one fails there.
   `Regulation::MC.info().bans` lists them before the items.
 
+- `pikapro::legal::SlotActions`, one slot's legal actions, is a compact set
+  (16 bytes) instead of a `StackVec<SlotAction, 40>` (161 bytes), and
+  `LegalActions::slot` returns it by value instead of a slice. The actions
+  and their order are the same, so `sample` and `joint` are too. To
+  migrate: `iter()` gives `SlotAction`s, not references; `list[k]` is
+  `list.get(k)`; for a slice, take `list.to_vec()`; `list.push(a)` is
+  `list.insert(a)`; `SlotActions::new()` is `SlotActions::new(slot)`.
+  `contains`, `len`, `is_empty` and `==` with an array work as before.
+
 ### Changed
 
 - Checked against Pokémon Showdown's master at commit `7aa073f`

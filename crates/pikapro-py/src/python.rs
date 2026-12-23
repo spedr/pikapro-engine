@@ -1193,7 +1193,7 @@ impl PyBattle {
         let legal = self.game.battle.legal_actions(side_arg(side)?);
         let space = &self.game.space;
         Ok((0..space.active)
-            .map(|slot| legal.slot(slot).iter().filter_map(|a| space.encode_slot(a)).collect())
+            .map(|slot| legal.slot(slot).iter().filter_map(|a| space.encode_slot(&a)).collect())
             .collect())
     }
 

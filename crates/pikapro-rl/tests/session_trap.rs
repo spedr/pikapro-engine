@@ -5,6 +5,7 @@
 //! as the engine's own legal actions do; an unrevealed Shadow Tag
 //! (Wobbuffet's, one of two abilities) and a Ghost type keep them.
 
+use pikapro::legal::SlotActions;
 use pikapro::{
     Battle, BattleOptions, Choice, Format, Gimmick, Investment, PokemonSet, Request, Seed, SideId, SlotAction, Team,
 };
@@ -24,7 +25,7 @@ fn splash(gimmick: Option<Gimmick>) -> SlotAction {
     SlotAction::Move { index: 0, target: None, gimmick }
 }
 
-fn has_switch(list: &[SlotAction]) -> bool {
+fn has_switch(list: SlotActions) -> bool {
     list.iter().any(|a| matches!(a, SlotAction::Switch(_)))
 }
 

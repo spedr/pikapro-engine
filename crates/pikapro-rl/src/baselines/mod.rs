@@ -722,7 +722,7 @@ pub(crate) fn decide(
                             && !legal
                                 .slot(slot)
                                 .iter()
-                                .any(|a| matches!(*a, SlotAction::Move { index: i, .. } if i == index)) =>
+                                .any(|a| matches!(a, SlotAction::Move { index: i, .. } if i == index)) =>
                     {
                         restrict.disabled[slot][index as usize] = true;
                     }
@@ -785,7 +785,7 @@ fn first_move(legal: &LegalActions, slot: usize) -> SlotAction {
     legal
         .slot(slot)
         .iter()
-        .find_map(|a| match *a {
+        .find_map(|a| match a {
             SlotAction::Move { index, .. } => Some(SlotAction::Move { index, target: None, gimmick: None }),
             _ => None,
         })

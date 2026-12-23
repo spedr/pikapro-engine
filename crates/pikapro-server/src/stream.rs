@@ -1134,7 +1134,7 @@ impl Game {
                             let enabled = legal
                                 .slot(slot)
                                 .iter()
-                                .any(|a| matches!(a, SlotAction::Move { index, .. } if *index as usize == k));
+                                .any(|a| matches!(a, SlotAction::Move { index, .. } if index as usize == k));
                             (format::to_id(battle.format().dex.move_(ms.id).name), !usable || !enabled)
                         })
                         .collect(),

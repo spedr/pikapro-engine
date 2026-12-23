@@ -1472,7 +1472,7 @@ fn own_rows_and_positions_without_team_preview() {
     // P1 switches to its fourth Pokémon.
     let switch = pikapro::Choice::single(pikapro::SlotAction::Switch(3));
     b.submit(P1, switch).unwrap();
-    let foe = b.legal_actions(P2).slot(0)[0];
+    let foe = b.legal_actions(P2).slot(0).get(0).unwrap();
     b.submit(P2, pikapro::Choice::single(foe)).unwrap();
     t.apply_all(b.drain_events().as_slice());
     let own = OwnOverlay::from_battle(&b, P1);
