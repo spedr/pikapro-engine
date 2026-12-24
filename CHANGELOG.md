@@ -35,8 +35,7 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   replaces `PokemonState::volatile_counters`. `BattleState::at` and
   `SideState::active` (and their `_mut`) return a `Mon` or a `MonMut`, a
   Pokémon with its slot's counters, instead of a reference to its
-  `PokemonState`. A battle is a fifth smaller (6.7 KB) and forks 17%
-  faster. To migrate:
+  `PokemonState`. A battle is a fifth smaller and forks 17% faster. To migrate:
   - Fields and methods of `PokemonState` are reached through a `Mon` as
     before, and so is `volatile_counters`. Where a `&PokemonState` is
     asked for, pass `&mon`; to copy it, `*mon`. A binding that is changed
@@ -55,6 +54,12 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
     `own_species` are `PokemonState::transformed_into` and `own_species`,
     meaningful while `Volatiles::TRANSFORMED` is set.
   - `pikapro_view::check::check_row` takes a `Mon`.
+- `MoveId` and `ItemId` no longer have a public field: an `Option` of one
+  is now as small as the id and compared at once. `MoveId(5)` still makes
+  one, in constants too, but `u16::MAX` panics (no table has that many
+  entries). To migrate: `id.0` is `id.raw()`, or `id.index()` for a
+  `usize`; a pattern `MoveId(n)` is a comparison or `id.raw()`.
+  `SpeciesId` and `AbilityId` are as before.
 - `pikapro_rl::env::EnvConfig` has a new public field, `step_threads`: what
   runs a `VecEnv` call that writes straight into the caller's buffers. To
   migrate a struct literal that lists every field, add

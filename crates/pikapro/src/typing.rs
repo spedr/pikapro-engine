@@ -311,7 +311,7 @@ pub fn may_modify_type(ability: &AbilityFact) -> bool {
 /// Electrify's `onModifyType` (priority -2, after the abilities): every
 /// move but Struggle becomes Electric.
 pub const fn electrify_type(move_id: MoveId) -> Option<Type> {
-    if move_id.0 == mv::STRUGGLE.0 { None } else { Some(Type::Electric) }
+    if move_id.raw() == mv::STRUGGLE.raw() { None } else { Some(Type::Electric) }
 }
 
 /// The type `move_id` has when `user` uses it: its own `onModifyType`, then

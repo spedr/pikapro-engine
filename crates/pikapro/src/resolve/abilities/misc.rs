@@ -440,7 +440,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
 /// status move. Moves the Pokémon calls (Sleep Talk, Metronome) inherit it
 /// (`useMove`); nobody else's move does.
 pub(crate) fn begin_move_action(battle: &mut Battle, user: Position, move_id: MoveId) {
-    let boosted = battle.format.dex.moves.get(move_id.0 as usize).is_some_and(|d| d.category == MoveCategory::Status)
+    let boosted = battle.format.dex.moves.get(move_id.index()).is_some_and(|d| d.category == MoveCategory::Status)
         && has_ability(battle, user, a::PRANKSTER);
     // At most one Pokémon has it. (Found, not stored to all of them: that
     // loop compiled to a vectorised one of 300 instructions.)
@@ -506,7 +506,7 @@ pub(crate) fn tracks_target(battle: &Battle, user: Position) -> bool {
 /// its ally, otherwise at the user.
 pub(crate) fn dancer(battle: &mut Battle, user: Position, did_something: bool) {
     let Some((_, move_id)) = battle.active_move else { return };
-    let dance = battle.format.dex.moves.get(move_id.0 as usize).is_some_and(|d| d.flags.contains(MoveFlags::DANCE));
+    let dance = battle.format.dex.moves.get(move_id.index()).is_some_and(|d| d.flags.contains(MoveFlags::DANCE));
     if !dance || !did_something {
         return;
     }

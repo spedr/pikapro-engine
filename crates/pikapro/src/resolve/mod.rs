@@ -1013,7 +1013,7 @@ pub(crate) fn faint(battle: &mut Battle, pos: Position) {
 /// The move being used and its user, unless the move is a stand-in that
 /// is no dex move (`recharge`, the locked-move effect).
 pub(crate) fn active_dex_move(battle: &Battle) -> Option<(Position, MoveId)> {
-    battle.active_move.filter(|&(_, m)| (m.0 as usize) < battle.format.dex.moves.len())
+    battle.active_move.filter(|&(_, m)| m.index() < battle.format.dex.moves.len())
 }
 
 /// The active move's user and the move as an effect (none without a dex

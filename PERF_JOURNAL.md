@@ -239,6 +239,45 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 33. `MoveId` and `ItemId` whose `Option` is as small as the id: KEPT
+
+`Option<ItemId>` and `Option<MoveId>` took 4 bytes, a flag and an index, so
+each comparison was two and a branch. The ids now keep their index plus one
+and 0 is `None`. `MonKey::pack_of`, which every quiet event calls, folds to a
+load. Breaking: `id.0` is `id.raw()` or `id.index()`. Species and abilities
+have no `Option` in the hot code, so they stay as they were.
+
+Two things to know. The internal marker `RECHARGE` was `MoveId(u16::MAX)`,
+now `u16::MAX - 2` (never shown to a caller). And the recorded channel digests
+hash ids: with a derived `Hash` `golden_channels_replay` failed, so `Hash` is
+written by hand, of the index as before. No fixture was touched.
+
+Instructions against 31: battle/championsvgc -1.93% (items alone -1.73%),
+vec-env-actions/championsvgc -0.32% (-0.73%), vec-env/gen9singles -0.71%
+(-0.73%). Time against 31, 1 thread (best / med [quartiles]):
+
+| | items alone | items and moves |
+|---|--:|--:|
+| battle/championsvgc | +0.8 / +0.7 [+0.0, +1.2] | +0.6 / +0.7 [+0.1, +1.2] |
+| battle/gen9ou | +0.5 / +1.0 [+0.4, +1.6] | +1.0 / +0.6 [+0.1, +1.1] |
+| env championsvgc, n = 16 | +0.0 / +0.1 [-0.7, +1.1] | +0.5 / +0.8 [+0.1, +1.5] |
+| env gen9singles, n = 16 | -0.2 / +0.0 [-1.2, +1.2] | +0.9 / +0.9 [-0.1, +1.7] |
+
+The kept form, timed again: env championsvgc +0.6 / +0.7 [-0.5, +1.7],
+battle/championsvgc +0.4 / +0.5 [-0.2, +1.4], fork +4.0 / +5.0 [+2.9, +8.5]
+(a battle is 6,448 bytes, from 6,736). Against main: battle/championsvgc
+-15.39%, battle/gen9ou -16.34%, vec-env-actions/championsvgc -20.84%,
+vec-env/gen9singles -17.72% instructions.
+
+### 32. A table from a Pokemon's id to its team position: DROPPED
+
+`position_of_mon` compares the ids of the slots. A `[u8; 6]` per side, kept by
+the four places that move Pokemon, answers with one load: battle -0.79%,
+vec-env-actions -0.49% instructions. Time (best / med [quartiles]):
+battle/championsvgc +0.5 / +0.5 [-0.8, +2.1], env +0.2 / +0.1 [-1.3, +1.5],
+battle/gen9ou -0.3 / -0.1 [-1.1, +0.9]: inside the spread, and one more thing
+to keep in step with the team.
+
 ### 31. The player's side of a step: nothing worked out twice: KEPT
 
 A request, an overlay and an own-team update per player and step cost 2,900

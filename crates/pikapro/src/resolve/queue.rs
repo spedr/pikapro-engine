@@ -616,7 +616,7 @@ fn resolve_action_parts(
         // `runEvent('FractionalPriority', pokemon, null, move, 0)` (Quick
         // Claw's roll, Custap Berry, Lagging Tail, ...), in tenths.
         if let (ActionKind::Move { move_id, .. }, Some(mon)) = (action.kind, action.mon) {
-            let known = (move_id.0 as usize) < battle.format.dex.moves.len();
+            let known = move_id.index() < battle.format.dex.moves.len();
             if let Some(user) = position_of_mon(battle, mon) {
                 let event = pikapro_data::Event::FractionalPriority;
                 let relay = super::events::Relay::Num(0);
@@ -722,7 +722,7 @@ pub(crate) fn get_action_speed(battle: &mut Battle, action: &Action) -> ActionSp
             } else {
                 let target = order::get_target(battle, user, move_id, target_type, target_loc, None);
                 priority += super::power::modify_priority(battle, user, move_id);
-                if (move_id.0 as usize) < battle.format.dex.moves.len() {
+                if move_id.index() < battle.format.dex.moves.len() {
                     // The dex's data (`&'static`: no copy).
                     let data = battle.format.dex.move_(move_id);
                     let relay = super::events::Relay::Num(priority as i32);

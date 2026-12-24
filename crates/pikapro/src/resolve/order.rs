@@ -218,7 +218,7 @@ const REDIRECTION: u128 = Volatiles::FOLLOW_ME | Volatiles::RAGE_POWDER;
 /// `move.tracksTarget` in the format's dex: Snipe Shot (Pursuit's and Sky
 /// Drop's are Past).
 fn tracks_target(battle: &Battle, move_id: MoveId) -> bool {
-    battle.format.dex.moves.get(move_id.0 as usize).is_some_and(data_tracks_target)
+    battle.format.dex.moves.get(move_id.index()).is_some_and(data_tracks_target)
 }
 
 /// `move.tracksTarget`, from the data's `unmodelled` list.
@@ -278,7 +278,7 @@ pub(crate) fn get_target(
     let self_loc = -(user.slot as Loc + 1);
     // (`recharge` is not a dex move.)
     let future =
-        || battle.format.dex.moves.get(move_id.0 as usize).is_some_and(|m| m.flags.contains(MoveFlags::FUTURE_MOVE));
+        || battle.format.dex.moves.get(move_id.index()).is_some_and(|m| m.flags.contains(MoveFlags::FUTURE_MOVE));
     if loc == self_loc && future() {
         return Some(user);
     }
@@ -631,7 +631,7 @@ fn call_move(battle: &mut Battle, user: Position, move_id: MoveId, caller: MoveI
 /// Move and Nature Power are Past): the called move's `sourceEffect` is
 /// their `ActiveMove`.
 pub(crate) fn calls_moves(dex: &pikapro_data::Dex, move_id: MoveId) -> bool {
-    dex.moves.get(move_id.0 as usize).is_some_and(|m| m.unmodelled.contains(&"callsMove"))
+    dex.moves.get(move_id.index()).is_some_and(|m| m.unmodelled.contains(&"callsMove"))
 }
 
 /// Status moves whose effect this module implements beyond their data.

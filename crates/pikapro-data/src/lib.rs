@@ -268,11 +268,11 @@ mod tests {
         for dex in [&gen9::DEX, &champions::DEX] {
             let n = dex.names;
             check(n.species, dex.species.len(), &|i| dex.species[i].name, &|s| dex.species_by_name(s).map(|x| x.0));
-            check(n.moves, dex.moves.len(), &|i| dex.moves[i].name, &|s| dex.move_by_name(s).map(|x| x.0));
+            check(n.moves, dex.moves.len(), &|i| dex.moves[i].name, &|s| dex.move_by_name(s).map(|x| x.raw()));
             check(n.abilities, dex.abilities.len(), &|i| dex.abilities[i].name, &|s| {
                 dex.ability_by_name(s).map(|x| x.0)
             });
-            check(n.items, dex.items.len(), &|i| dex.items[i].name, &|s| dex.item_by_name(s).map(|x| x.0));
+            check(n.items, dex.items.len(), &|i| dex.items[i].name, &|s| dex.item_by_name(s).map(|x| x.raw()));
             assert_eq!(dex.species_by_name(""), None);
             assert_eq!(dex.move_by_name(&"x".repeat(1 << 20)), None);
         }

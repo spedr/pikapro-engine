@@ -1153,7 +1153,7 @@ fn gravity_before_move(battle: &mut Battle, _: &Handler) -> bool {
     set_pseudo_targeted(battle, PseudoWeather::Gravity);
     let Some((user, move_id)) = battle.active_move else { return true };
     // `recharge` (no data) and Struggle have no `gravity` flag.
-    if move_id.0 as usize >= battle.format.dex.moves.len()
+    if move_id.index() >= battle.format.dex.moves.len()
         || !battle.format.dex.move_(move_id).flags.contains(MoveFlags::GRAVITY)
     {
         return true;

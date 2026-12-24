@@ -232,8 +232,8 @@ const fn answered(m: MoveId) -> u32 {
 const SIZE: usize = 1024;
 const _: () = {
     let unused = pikapro_data::gen9::DEX.moves.len();
-    assert!(super::volatiles::RECHARGE.0 as usize % SIZE >= unused);
-    assert!(super::multiturn::LOCKED_MOVE_EFFECT.0 as usize % SIZE >= unused);
+    assert!(super::volatiles::RECHARGE.index() % SIZE >= unused);
+    assert!(super::multiturn::LOCKED_MOVE_EFFECT.index() % SIZE >= unused);
 };
 
 /// The steps each move has hooks in.
@@ -249,7 +249,7 @@ static OWN: [u32; SIZE] = {
         let (step, _, moves) = HOOKS[i];
         let mut j = 0;
         while j < moves.len() {
-            own[moves[j].0 as usize] |= step;
+            own[moves[j].index()] |= step;
             j += 1;
         }
         i += 1;
@@ -260,7 +260,7 @@ static OWN: [u32; SIZE] = {
 /// Whether `move_id` has a hook in one of `steps`.
 #[inline(always)]
 pub(crate) fn has(move_id: MoveId, steps: u32) -> bool {
-    OWN[move_id.0 as usize % SIZE] & steps != 0
+    OWN[move_id.index() % SIZE] & steps != 0
 }
 
 /// The hooks of `step`, `run`, if `move_id` has one; true (for "go on") if
@@ -321,7 +321,7 @@ mod tests {
             })
             .map(|name| dex.move_by_name(&name.replace('_', "")).unwrap_or_else(|| panic!("no move {name}")))
             .collect();
-        found.sort_by_key(|m| m.0);
+        found.sort_by_key(|m| m.raw());
         found.dedup();
         found
     }
@@ -353,7 +353,7 @@ mod tests {
         for &(step, hook, moves) in HOOKS {
             let (module, function) = hook.split_once("::").expect("module::function");
             let mut listed = moves.to_vec();
-            listed.sort_by_key(|m| m.0);
+            listed.sort_by_key(|m| m.raw());
             let body = body(source(module), function);
             assert_eq!(named(body), listed, "{hook}");
             // A hook that leaves the other moves to another function: that

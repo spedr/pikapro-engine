@@ -735,7 +735,7 @@ pub(crate) fn effect_has_status(battle: &Battle, effect: Effect) -> bool {
         // SetStatus; its static dex entry has no status.
         Effect::Move(m) => {
             m == pikapro_data::gen9::moves::PSYCHO_SHIFT
-                || battle.format.dex.moves.get(m.0 as usize).is_some_and(|d| d.status.is_some())
+                || battle.format.dex.moves.get(m.index()).is_some_and(|d| d.status.is_some())
         }
         Effect::Condition(events::Condition::Synchronize) => true,
         _ => false,

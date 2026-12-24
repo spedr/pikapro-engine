@@ -43,7 +43,7 @@ use crate::state::{MonMut, Position, SideId, Volatiles};
 /// Showdown's `recharge` pseudo-move: what a Pokémon with `mustrecharge` is
 /// locked into (`onLockMove: 'recharge'`). It has no data; the request
 /// offers it as the only move and `mustrecharge`'s `onBeforeMove` stops it.
-pub(crate) const RECHARGE: MoveId = MoveId(u16::MAX);
+pub(crate) const RECHARGE: MoveId = MoveId(u16::MAX - 2);
 
 /// Status moves whose effect this module implements beyond their data
 /// (their `condition` / `onTryHit`).
@@ -678,7 +678,7 @@ fn disable_before_move(battle: &mut Battle, handler: &Handler) -> bool {
     let pos = holder(handler);
     let move_id = active_move_id(battle);
     let exempt = battle.format.mechanics == Mechanics::Champions
-        && battle.format.dex.moves.get(move_id.0 as usize).is_some_and(|m| m.flags.contains(MoveFlags::CANT_USE_TWICE));
+        && battle.format.dex.moves.get(move_id.index()).is_some_and(|m| m.flags.contains(MoveFlags::CANT_USE_TWICE));
     let disabled = !exempt && battle.state.at(pos).is_some_and(|m| m.volatile_counters.disable_move == move_id);
     if disabled {
         let a = actor(battle, pos);

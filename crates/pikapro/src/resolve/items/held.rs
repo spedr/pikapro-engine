@@ -673,7 +673,7 @@ fn metronome_try_move(battle: &mut Battle, ev: &mut EventCtx<'_>, h: &Handler) -
     }
     let move_id = ev.effect.move_id()?;
     let dex = battle.format.dex;
-    if (move_id.0 as usize) < dex.moves.len() && dex.move_(move_id).unmodelled.contains(&"callsMove") {
+    if move_id.index() < dex.moves.len() && dex.move_(move_id).unmodelled.contains(&"callsMove") {
         return None;
     }
     let m = battle.state.at_mut(pos)?;

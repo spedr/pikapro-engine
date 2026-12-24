@@ -190,7 +190,7 @@ fn run_move_inner(
     let called = battle.order.called_move.take();
     let retyped;
     let (move_id, data) = match battle.active_move {
-        Some((_, m)) if (m != move_id || called.is_some()) && (m.0 as usize) < battle.format.dex.moves.len() => {
+        Some((_, m)) if (m != move_id || called.is_some()) && m.index() < battle.format.dex.moves.len() => {
             let base = battle.format.dex.move_(m);
             match called {
                 Some(state) => {

@@ -489,7 +489,7 @@ pub(crate) fn run_before_move(
     // `recharge` is not a dex move.
     // The dex's data (`&'static`: no copy).
     let dex = battle.format.dex;
-    let data = dex.moves.get(move_id.0 as usize);
+    let data = dex.moves.get(move_id.index());
     let effect = if data.is_some() { Effect::Move(move_id) } else { Effect::None };
     let mut ev =
         events::EventCtx::new(Event::BeforeMove, events::Target::Pokemon(user), target, effect, events::Relay::True);

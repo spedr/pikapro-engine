@@ -985,7 +985,7 @@ fn field_handlers(battle: &Battle, event: Event, custom: Option<Position>, index
 pub(crate) fn effect_has_secondaries(battle: &Battle, effect: Effect) -> bool {
     let Effect::Move(move_id) = effect else { return false };
     let dex = battle.format.dex;
-    let own = (move_id.0 as usize) < dex.moves.len() && !dex.move_(move_id).secondaries.is_empty();
+    let own = move_id.index() < dex.moves.len() && !dex.move_(move_id).secondaries.is_empty();
     if battle.active_move.is_some_and(|(_, m)| m == move_id) {
         // Fling creates `secondaries = []` even for an item without a
         // secondary. An empty JS array is truthy. Berries and the herbs
@@ -2824,13 +2824,13 @@ impl MonKey {
         volatiles_high: 0,
     };
 
-    /// The ability (bits 0..16), the item (16..32; `u16::MAX` for none)
+    /// The ability (bits 0..16), the item (16..32; 0 for none, or its index plus one)
     /// and the status's kind (32..40): equal exactly when all three are.
     #[inline(always)]
     const fn pack_of(ability: AbilityId, item: Option<pikapro_data::ItemId>, status: &Status) -> u64 {
         let item = match item {
-            Some(i) => i.0,
-            None => u16::MAX,
+            Some(i) => i.raw() + 1,
+            None => 0,
         };
         let status: u64 = match status {
             Status::None => 0,

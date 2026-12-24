@@ -345,9 +345,9 @@ fn unknown_id(dex: &Dex, set: &PokemonSet) -> Option<(pikapro::SetError, u16)> {
         return Some((E::UnknownAbility, set.ability.0));
     }
     if let Some(item) = set.item.filter(|i| i.index() >= dex.items.len()) {
-        return Some((E::UnknownItem, item.0));
+        return Some((E::UnknownItem, item.raw()));
     }
-    set.moves.iter().find(|m| m.index() >= dex.moves.len()).map(|m| (E::UnknownMove, m.0))
+    set.moves.iter().find(|m| m.index() >= dex.moves.len()).map(|m| (E::UnknownMove, m.raw()))
 }
 
 /// The engine's error for an ID outside the preset's dex, set by set.

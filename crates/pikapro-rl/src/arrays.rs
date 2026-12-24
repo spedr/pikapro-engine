@@ -181,14 +181,14 @@ fn fill_pokemon(state: &BattleState, side: SideId, pos: usize, mon: Mon<'_>, row
         mon.tera_type as i32,
         mon.terastallized as i32,
         mon.ability.0 as i32,
-        mon.item.map_or(-1, |i| i.0 as i32),
+        mon.item.map_or(-1, |i| i.raw() as i32),
     ]);
     out.extend(mon.stats.0[1..].iter().map(|&v| v as i32));
     let b = mon.boosts;
     out.extend([b.atk, b.def, b.spa, b.spd, b.spe, b.accuracy, b.evasion].map(|v| v as i32));
     for i in 0..MAX_MOVES {
         match mon.moves.get(i) {
-            Some(m) => out.extend([m.id.0 as i32, m.pp as i32, m.max_pp as i32, m.disabled as i32]),
+            Some(m) => out.extend([m.id.raw() as i32, m.pp as i32, m.max_pp as i32, m.disabled as i32]),
             None => out.extend([-1; 4]),
         }
     }
@@ -203,7 +203,7 @@ fn fill_pokemon(state: &BattleState, side: SideId, pos: usize, mon: Mon<'_>, row
     let bits = mon.volatiles.bits();
     out.extend((0..4).map(|k| (bits >> (32 * k)) as u32 as i32));
     out.push(mon.can_mega_evo.map_or(-1, |s| s.0 as i32));
-    out.push(mon.last_move.map_or(-1, |m| m.0 as i32));
+    out.push(mon.last_move.map_or(-1, |m| m.raw() as i32));
     out.push(mon.active_turns as i32);
     debug_assert_eq!(out.i, POKEMON_WIDTH);
 }
