@@ -1801,15 +1801,19 @@ fn roll_damage_inner(
     if base_power == 0 {
         return None;
     }
+    // Which of the calculation's events something could handle on the user
+    // and on the target.
+    let (heard_user, heard_target) = (events::Heard::on(battle, pos), events::Heard::on(battle, target));
     // `runEvent('ModifyCritRatio', source, target, move, move.critRatio)`.
-    let ratio = events::run_modify(
+    let ratio = events::run_modify_heard(
         battle,
+        heard_user,
         Event::ModifyCritRatio,
         pos,
         Some(target),
         effect,
         data.crit_ratio as u32,
-        Some(data),
+        data,
         None,
     );
     let crit_ratio = ratio.min(4) as usize;
@@ -1819,15 +1823,25 @@ fn roll_damage_inner(
     if crit {
         // `runEvent('CriticalHit', target, null, move)`: Battle Armor and
         // Shell Armor stop it.
-        crit = events::run_check(battle, Event::CriticalHit, target, None, effect, Some(data)).is_truthy();
+        crit = !heard_target.has(battle, Event::CriticalHit, target, None)
+            || events::run_check_unfiltered(battle, Event::CriticalHit, target, None, effect, Some(data)).is_truthy();
     }
     battle.move_state.hit_data_mut(target).crit = crit;
     // `runEvent('BasePower', source, target, move, basePower, true)`: the
     // move's own `onBasePower`, if it has one, sorts with the rest (Helping
     // Hand 10, Charge 9, the terrains 6, then priority 0). 0 deals 0 damage.
     let own = if calc { power::own_base_power_spec(move_id) } else { None };
-    let base_power =
-        events::run_modify(battle, Event::BasePower, pos, Some(target), effect, base_power, Some(data), own);
+    let base_power = events::run_modify_heard(
+        battle,
+        heard_user,
+        Event::BasePower,
+        pos,
+        Some(target),
+        effect,
+        base_power,
+        data,
+        own,
+    );
     if base_power == 0 {
         return Some(0);
     }
@@ -1886,20 +1900,62 @@ fn roll_damage_inner(
     // `calculateStat` (with `ModifyBoost` on the stat's user), then
     // `Modify<Stat>`: `ModifyAtk` / `ModifySpA` on the user (even for Foul
     // Play and Body Press), `Modify<defensive stat>` on the target.
-    let attack = events::calculate_stat(battle, offender_pos, offensive_stat, atk_stage, pos);
-    let defense = events::calculate_stat(battle, target, defensive_stat, def_stage, target);
+    let handled = heard_user.has(battle, Event::ModifyBoost, pos, None);
+    let attack = events::calculate_stat_with(battle, offender_pos, offensive_stat, atk_stage, pos, handled);
+    let handled = heard_target.has(battle, Event::ModifyBoost, target, None);
+    let defense = events::calculate_stat_with(battle, target, defensive_stat, def_stage, target, handled);
     // (Each stat's event a constant at its call: most have no handler,
     // which `run_modify` then tells in a few instructions.)
     let attack = match atk_stat {
-        Stat::Atk => events::run_modify(battle, Event::ModifyAtk, pos, Some(target), effect, attack, Some(data), None),
-        _ => events::run_modify(battle, Event::ModifySpA, pos, Some(target), effect, attack, Some(data), None),
+        Stat::Atk => events::run_modify_heard(
+            battle,
+            heard_user,
+            Event::ModifyAtk,
+            pos,
+            Some(target),
+            effect,
+            attack,
+            data,
+            None,
+        ),
+        _ => events::run_modify_heard(
+            battle,
+            heard_user,
+            Event::ModifySpA,
+            pos,
+            Some(target),
+            effect,
+            attack,
+            data,
+            None,
+        ),
     };
     let defense = match defensive_stat {
-        Stat::Def => events::run_modify(battle, Event::ModifyDef, target, Some(pos), effect, defense, Some(data), None),
-        Stat::SpD => events::run_modify(battle, Event::ModifySpD, target, Some(pos), effect, defense, Some(data), None),
+        Stat::Def => events::run_modify_heard(
+            battle,
+            heard_target,
+            Event::ModifyDef,
+            target,
+            Some(pos),
+            effect,
+            defense,
+            data,
+            None,
+        ),
+        Stat::SpD => events::run_modify_heard(
+            battle,
+            heard_target,
+            Event::ModifySpD,
+            target,
+            Some(pos),
+            effect,
+            defense,
+            data,
+            None,
+        ),
         stat => {
             let event = events::modify_stat_event(stat);
-            events::run_modify(battle, event, target, Some(pos), effect, defense, Some(data), None)
+            events::run_modify_heard(battle, heard_target, event, target, Some(pos), effect, defense, data, None)
         }
     };
     let level_factor = 2 * attacker_level as u32 / 5 + 2;
@@ -1913,15 +1969,17 @@ fn roll_damage_inner(
         d = modify(d, 1024);
     }
     // `priorityEvent('WeatherModifyDamage', source, target, move, damage)`.
-    let mut ev = events::EventCtx::new(
-        Event::WeatherModifyDamage,
-        events::Target::Pokemon(pos),
-        Some(target),
-        effect,
-        events::Relay::Num(d as i32),
-    )
-    .with_move(data);
-    d = events::priority_event(battle, &mut ev).num().unwrap_or(0).max(0) as u32;
+    if heard_user.has(battle, Event::WeatherModifyDamage, pos, Some(target)) {
+        let mut ev = events::EventCtx::new(
+            Event::WeatherModifyDamage,
+            events::Target::Pokemon(pos),
+            Some(target),
+            effect,
+            events::Relay::Num(d as i32),
+        )
+        .with_move(data);
+        d = events::priority_event_unfiltered(battle, &mut ev).num().unwrap_or(0).max(0) as u32;
+    }
     if crit {
         // Showdown truncates here rather than rounding.
         d = d * 3 / 2;
@@ -1945,13 +2003,28 @@ fn roll_damage_inner(
                     4096
                 };
                 // `runEvent('ModifySTAB', pokemon, target, move, stab)`, in 4096ths.
-                events::run_modify(battle, Event::ModifySTAB, pos, Some(target), effect, stab, Some(data), None)
+                events::run_modify_heard(
+                    battle,
+                    heard_user,
+                    Event::ModifySTAB,
+                    pos,
+                    Some(target),
+                    effect,
+                    stab,
+                    data,
+                    None,
+                )
             }
         };
         d = modify(d, stab);
     }
     // `target.runEffectiveness(move)`, with the `Effectiveness` event per type.
-    let type_mod = if typeless { 0 } else { power::run_effectiveness(battle, target, move_id, data).clamp(-6, 6) };
+    let type_mod = if typeless {
+        0
+    } else {
+        let handled = heard_target.has(battle, Event::Effectiveness, target, None);
+        power::run_effectiveness_with(battle, target, move_id, data, handled).clamp(-6, 6)
+    };
     battle.move_state.hit_data_mut(target).type_mod = type_mod;
     let target_actor = super::log_actor(battle, target);
     if type_mod > 0 {
@@ -1977,7 +2050,7 @@ fn roll_damage_inner(
     // attacker's (Life Orb), the defender's `onSourceModifyDamage`
     // (Multiscale, Minimize, Glaive Rush, Fly and co.), every screen on
     // either side (`onAnyModifyDamage`), ...
-    d = events::run_modify(battle, Event::ModifyDamage, pos, Some(target), effect, d, Some(data), None);
+    d = events::run_modify_heard(battle, heard_user, Event::ModifyDamage, pos, Some(target), effect, d, data, None);
     // `bypassProtect` (Piercing Drill, the Champions mod's Unseen Fist): a
     // quarter of the damage through protection.
     if battle.move_state.bypass_protect & 1 << (target.side.index() * 2 + (target.slot as usize & 1)) != 0 {

@@ -1015,8 +1015,11 @@ fn ally_at(battle: &Battle, side: SideId, slot: usize) -> bool {
 }
 
 /// Events whose handlers are collected without prefixes.
+const UNPREFIXED_EVENTS: u128 = events(&[Event::Update, Event::Weather, Event::WeatherChange, Event::TerrainChange]);
+
+/// Whether `event`'s handlers are collected with prefixes too.
 const fn prefixed(event: Event) -> bool {
-    !matches!(event, Event::Update | Event::Weather | Event::WeatherChange | Event::TerrainChange)
+    !has(UNPREFIXED_EVENTS, event)
 }
 
 /// Showdown's `findEventHandlers(target, event, source)`. `masks` (from
@@ -1622,7 +1625,7 @@ pub(crate) fn priority_event(battle: &mut Battle, ev: &mut EventCtx<'_>) -> Rela
 
 /// [`priority_event`] past the event filter.
 #[inline(never)]
-fn priority_event_unfiltered(battle: &mut Battle, ev: &mut EventCtx<'_>) -> Relay {
+pub(crate) fn priority_event_unfiltered(battle: &mut Battle, ev: &mut EventCtx<'_>) -> Relay {
     let at = Masks::locate(battle, ev.target, ev.source);
     let masks = at.get(battle);
     if !masks.relevant(battle.format.active_per_side(), ev.target, ev.event) {
@@ -1705,6 +1708,78 @@ pub(crate) fn run_event_on(
     run_event_unfiltered(battle, &mut ev, own)
 }
 
+/// The events something could handle when they run on one Pokémon, for a
+/// stretch of cached masks ([`with_cached_masks`]), where that doesn't
+/// change: one bit tells of each what [`unhandled`] works out from the
+/// state.
+#[derive(Clone, Copy)]
+pub(crate) struct Heard(u128);
+
+impl Heard {
+    /// Those of the Pokémon at `pos` (the `target` or `source` the stretch
+    /// was made for, or an active one): what [`Masks::relevant`] says of
+    /// each event.
+    pub(crate) fn on(battle: &Battle, pos: Position) -> Heard {
+        debug_assert!(battle.masks_cached.is_cached(), "Heard::on outside a stretch of cached masks");
+        let masks = MasksAt::Cache.get(battle);
+        let own = if (pos.slot as usize) < battle.format.active_per_side() {
+            masks.mons[pos.side.index() * 2 + (pos.slot as usize & 1)]
+        } else {
+            masks.prefixed
+        };
+        let others = (masks.prefixed | masks.sides[pos.side.foe().index()]) & !UNPREFIXED_EVENTS;
+        Heard(own | masks.sides[pos.side.index()] | masks.field | others)
+    }
+
+    /// Whether something could handle `event` run on the Pokémon at `pos`
+    /// from `source`: `false` is no handler at all. Debug builds look for
+    /// one.
+    #[inline(always)]
+    pub(crate) fn has(self, battle: &Battle, event: Event, pos: Position, source: Option<Position>) -> bool {
+        let heard = has(self.0, event);
+        #[cfg(debug_assertions)]
+        {
+            let (t, active) = (Target::Pokemon(pos), battle.format.active_per_side());
+            assert_eq!(heard, MasksAt::Cache.get(battle).relevant(active, t, event), "{event:?} on {pos:?}");
+            if !heard {
+                let mut count = Count::default();
+                collect(battle, &Masks::new(battle, t, source), event, t, source, 0, &mut count);
+                assert_eq!(count.n, 0, "{event:?} on {pos:?} not heard, but has handlers");
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = (battle, pos, source);
+        heard
+    }
+}
+
+/// [`run_modify`] in a stretch of cached masks, `heard` being what is heard
+/// on `target`.
+#[expect(clippy::too_many_arguments, reason = "mirrors runEvent's arguments")]
+#[inline(always)]
+pub(crate) fn run_modify_heard(
+    battle: &mut Battle,
+    heard: Heard,
+    event: Event,
+    target: Position,
+    source: Option<Position>,
+    effect: Effect,
+    value: u32,
+    data: &MoveData,
+    own: Option<Spec>,
+) -> u32 {
+    if own.is_none() && !heard.has(battle, event, target, source) {
+        return (value as i32).max(0) as u32;
+    }
+    let mut ev =
+        EventCtx::new(event, Target::Pokemon(target), source, effect, Relay::Num(value as i32)).with_move(data);
+    match run_event_unfiltered(battle, &mut ev, own) {
+        Relay::Num(n) => n.max(0) as u32,
+        // A handler stopped the event with `false` / `null`: 0.
+        _ => 0,
+    }
+}
+
 /// A boolean event on a Pokémon (`runEvent` without a relay): the final
 /// relay, truthy when no handler stopped it.
 ///
@@ -1727,7 +1802,7 @@ pub(crate) fn run_check(
 
 /// [`run_check`] past the event filter.
 #[inline(never)]
-fn run_check_unfiltered(
+pub(crate) fn run_check_unfiltered(
     battle: &mut Battle,
     event: Event,
     target: Position,
@@ -2460,10 +2535,25 @@ pub(crate) fn stat_at_stage(mon: &PokemonState, stat: Stat) -> u32 {
 /// swaps Defense and Special Defense), with the stage `boost` after
 /// `ModifyBoost` on `stat_user`.
 pub(crate) fn calculate_stat(battle: &mut Battle, pos: Position, stat: Stat, boost: i8, stat_user: Position) -> u32 {
+    let handled = !unhandled(battle, Event::ModifyBoost, Target::Pokemon(stat_user), None);
+    calculate_stat_with(battle, pos, stat, boost, stat_user, handled)
+}
+
+/// [`calculate_stat`] once it is known whether something could handle
+/// `ModifyBoost` on `stat_user`.
+#[inline(always)]
+pub(crate) fn calculate_stat_with(
+    battle: &mut Battle,
+    pos: Position,
+    stat: Stat,
+    boost: i8,
+    stat_user: Position,
+    handled: bool,
+) -> u32 {
     let value = battle.state.side(pos.side).team[pos.slot as usize].stats[field::defensive_stat(battle, stat)];
     // No `ModifyBoost` handler (no Unaware): the stage as it is, without
     // building the boosts object `run_event` would hand back unchanged.
-    if unhandled(battle, Event::ModifyBoost, Target::Pokemon(stat_user), None) {
+    if !handled {
         return crate::stats::apply_stage(value, boost.clamp(-6, 6)) as u32;
     }
     let mut one = Boosts { changes: StatBoosts::default(), keys: 0 };

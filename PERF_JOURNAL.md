@@ -239,6 +239,56 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 49. The damage roll asks its events of one mask: KEPT
+
+`getDamage` runs up to 11 events, and most have no handler. Each worked that
+out from the state (volatiles, status, ability and item masks, side and field):
+some 1,000 of the roll's instructions, and `ModifyBoost` and `Effectiveness`
+did it out of line. The roll runs in a stretch of cached masks already, where by
+contract nothing that has handlers comes or goes, so `events::Heard` is one
+`u128` for the user and one for the target, made at its start, and each event is
+one bit test (`run_modify_heard`, `calculate_stat_with`,
+`run_effectiveness_with`). Debug builds collect from fresh masks at every event
+that isn't heard, and assert that there is no handler.
+
+| instructions against the starting commit | before | after |
+|---|--:|--:|
+| battle/championsvgc | -12.60% | -14.57% |
+| battle/gen9ou | -16.75% | -17.80% |
+| vec-env-actions/championsvgc | -18.33% | -19.47% |
+| vec-env/gen9singles | -16.94% | -17.58% |
+
+Time, against the commit before (a noisy hour, so each was run up to three
+times):
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +0.1% | +0.5% [-5.3, +6.5] | 410/752 |
+| again | +0.9% | +1.6% [-4.8, +9.9] | 411/728 |
+| again | +1.0% | +0.8% [-6.7, +8.0] | 533/963 |
+| battle/championsvgc | +4.4% | +1.7% [-2.2, +7.0] | 244/376 |
+| again | +2.9% | +1.4% [-5.9, +8.1] | 275/460 |
+| battle/gen9doubles | +1.4% | +2.4% [-2.9, +9.1] | 284/439 |
+| battle/gen9ou | -2.8% | +0.7% [-3.4, +5.1] | 224/404 |
+| again | -1.0% | 0.0% [-7.3, +6.2] | 262/524 |
+| gen9singles, 1 thread, n = 16 | -1.0% | +0.4% [-3.7, +6.2] | 588/1127 |
+| championsvgc, 1 thread, n = 1024 | -2.8% | 0.0% [-7.0, +6.7] | 69/137 |
+| championsvgc, 4 threads, n = 1024 | +1.1% | +0.9% [-2.1, +3.9] | 136/233 |
+
+The same question ("does anything handle this event here?") still takes 3.6% of
+a battle's instructions, but in 30 places, none above 0.6%, and between most of
+them handlers can come and go.
+
+### 48. A ready-made observation row per move: DROPPED
+
+(Idea 3 of the first ranked list, second half.) The 24 columns of a known move
+slot depend on the move, but for its PP and whether it is disabled. A table of
+finished slots, one per move, was copied instead of writing base power and three
+one-hot columns. Instructions 0.0% (championsvgc) and +0.1% (gen9singles); time
+-0.3% / 0.0% (564/1133) at n = 16, +1.2% / -0.5% (gen9singles), 0.0% / -0.1% at
+n = 1024. Five scattered stores without a branch cost what three vector copies
+from a table cost, which also has to be in the cache.
+
 ### 47. Residual handlers ordered by index, without moving them: DROPPED
 
 `sort_by_holder` puts the residual handlers in Showdown's collection order

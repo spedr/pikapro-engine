@@ -653,6 +653,20 @@ pub(crate) fn ignores_evasion(move_id: MoveId) -> bool {
 /// event (Tar Shot, Delta Stream, abilities), summed. An immune type counts
 /// as neutral here (`getEffectiveness`); type immunity is `runImmunity`.
 pub(crate) fn run_effectiveness(battle: &mut Battle, target: Position, move_id: MoveId, data: &MoveData) -> i8 {
+    let handled = !events::unhandled(battle, Event::Effectiveness, events::Target::Pokemon(target), None);
+    run_effectiveness_with(battle, target, move_id, data, handled)
+}
+
+/// [`run_effectiveness`] once it is known whether something could handle
+/// `Effectiveness` on `target`.
+#[inline(always)]
+pub(crate) fn run_effectiveness_with(
+    battle: &mut Battle,
+    target: Position,
+    move_id: MoveId,
+    data: &MoveData,
+    handled: bool,
+) -> i8 {
     let defender = mon(battle, target);
     let mut total = 0;
     // A Stellar move against a Terastallized target.
@@ -667,7 +681,7 @@ pub(crate) fn run_effectiveness(battle: &mut Battle, target: Position, move_id: 
         let own = typing::type_mod(move_id, data.ty, defend);
         // `runEvent('Effectiveness', this, type, move, typeMod)`, which
         // returns `typeMod` when nothing handles it.
-        if events::unhandled(battle, Event::Effectiveness, events::Target::Pokemon(target), None) {
+        if !handled {
             total += own;
             continue;
         }
