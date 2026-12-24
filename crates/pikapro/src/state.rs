@@ -1223,28 +1223,176 @@ impl EndlessState {
 }
 
 /// One Pokémon's in-battle state.
+///
+/// The fields are in the order of how often a turn reads them (`repr(C)`:
+/// left to the compiler, they are sorted by alignment). What every step
+/// reads of a benched Pokémon comes first, so that it takes two or three
+/// cache lines, not all five, and most of a turn's reads are in the first
+/// 128 bytes, which an instruction reaches with a one-byte offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(C)]
 pub struct PokemonState {
+    // Read of every Pokémon, benched ones too, in every step.
+    /// Volatile conditions present; cleared on switching out. (Their order,
+    /// durations and data are the active slot's, [`Mon::volatile_counters`].)
+    pub volatiles: Volatiles,
+    /// Move slots in set order (Transform and Mimic replace them until it
+    /// switches out).
+    pub moves: StackVec<MoveSlot, MAX_MOVES>,
+    /// Current HP; 0 once fainted. Max HP is `stats[Hp]`.
+    pub hp: u16,
+    /// The current ability (Showdown's `ability`); switching out restores
+    /// `base_ability`.
+    pub ability: AbilityId,
+    /// The held item; `None` when it holds none.
+    pub item: Option<ItemId>,
+    /// Showdown's stored `pokemon.speed`: the action speed as of the last
+    /// `updateSpeed`. Speed-ordered event handling (`eachEvent`, switch-in
+    /// ordering, residual handlers) sorts by this, not by a fresh value.
+    pub speed: i32,
+    /// Computed stats; `stats[Hp]` is max HP.
+    pub stats: Stats<u16>,
+    /// Non-volatile status condition.
+    pub status: Status,
     /// Stable identity: the Pokémon's index in its registered team. Unlike
     /// its position in [`SideState::team`], this never changes.
     pub id: u8,
+    /// Level, 1..=100.
+    pub level: u8,
     /// The current species or forme (forme changes, Transform); switching
     /// out restores `base_species`.
     pub species: SpeciesId,
-    /// Level, 1..=100.
-    pub level: u8,
+    /// Showdown's `baseSpecies`: the set's species, or the forme a permanent
+    /// forme change made (Mega Evolution, Shaymin thawing into Land Forme,
+    /// Mimikyu's busted Disguise). `species` returns to it on switching out.
+    pub base_species: SpeciesId,
+    /// Showdown's `baseAbility`: `ability` returns to it on switching out.
+    pub base_ability: AbilityId,
+    /// The stats from the set for the Pokémon's own species (Showdown's
+    /// `baseStoredStats`): `setSpecies` on switching out restores them,
+    /// undoing Power Trick, Guard Split, Transform and the like.
+    pub set_stats: Stats<u16>,
+    /// Whether it has Terastallized.
+    pub terastallized: bool,
+    /// Showdown's `pokemon.gender`, fixed when the battle is created: the
+    /// set's, else the species', else drawn at random. Forme changes and
+    /// Transform keep it.
+    pub gender: crate::team::Gender,
+    /// The Tera type (possibly Stellar).
+    pub tera_type: Type,
+
+    // Read of the Pokémon on the field.
+    /// Showdown's `addedType` (Forest's Curse, Trick-or-Treat).
+    pub added_type: Option<Type>,
+    /// Current types (Terastallization, Soak, ... change these).
+    pub types: TypeSet,
+    /// Stat stages; `stats` does not include them.
+    pub boosts: Boosts,
+    /// Showdown's `forceSwitchFlag`: hit by Roar / Dragon Tail; dragged out
+    /// at the end of the current action.
+    pub force_switch_flag: bool,
+    /// Showdown's `switchFlag`.
+    pub switch_flag: SwitchFlag,
+    /// Showdown's `illusion`: the stable id of the teammate Illusion
+    /// disguises this Pokémon as (it keeps it on the bench).
+    pub illusion: Option<u8>,
     /// The species' own types; STAB and Tera checks need them after a type change.
     pub base_types: TypeSet,
+    /// Showdown's `apparentType` when it lags behind the real types (Reflect
+    /// Type on a foe); the end of the turn reveals them.
+    pub apparent_types: Option<TypeSet>,
+    /// Showdown's `lastMove`: the last move it used; `None` since switching in.
+    pub last_move: Option<MoveId>,
+    /// Turns spent active since the last switch-in.
+    pub active_turns: u16,
     /// The forme's types as the species data gives them (Showdown's
     /// `apparentType` after `setSpecies`). They differ from `base_types`
     /// only for an Arceus whose Multitype follows its Plate.
     pub species_types: TypeSet,
-    /// Current types (Terastallization, Soak, ... change these).
-    pub types: TypeSet,
-    /// The Tera type (possibly Stellar).
-    pub tera_type: Type,
-    /// Whether it has Terastallized.
-    pub terastallized: bool,
+    /// Showdown's `attackedBy` entries of this turn with damage: bit
+    /// `6 * side + id` is set when that Pokémon's move damaged this one.
+    /// Cleared at the start of each turn.
+    pub damaged_by: u16,
+    /// Who is in Showdown's `attackedBy` (bits as
+    /// [`PokemonState::damaged_by`]): Pokémon whose moves hit this one,
+    /// kept while they stay on the field.
+    pub attacked_by: u16,
+    /// Showdown's `trapped` as set by `tryTrap` from an ability's
+    /// `TrapPokemon` handler (Shadow Tag, Arena Trap, Magnet Pull) at the
+    /// end of the turn. The volatiles that trap are read directly.
+    pub trapped: bool,
+    /// Showdown's `knownType` is false: Reflect Type copied types others
+    /// can't see. `setType`, Terastallization and being attacked (at the end
+    /// of the turn) make them known again.
+    pub type_unknown: bool,
+    /// `timesAttacked` under the Champions mod, whose `clearVolatile`
+    /// resets it (see [`MoveRecord::times_attacked`]).
+    pub times_attacked: u8,
+    /// Move actions taken since the last switch-in, including ones that did
+    /// not get to move (Showdown's `activeMoveActions`; Fake Out checks it).
+    pub active_move_actions: u8,
+    /// The move slots an ability's, item's or volatile's `DisableMove`
+    /// handler disabled this turn (bit per slot; `disableMove` without
+    /// `isHidden`, so the request shows them disabled).
+    pub effect_disabled: u8,
+    /// The target location `last_move` was chosen with (Showdown's
+    /// `lastMoveTargetLoc`); locked moves such as recharging reuse it.
+    pub last_move_target_loc: i8,
+    /// `lastMove.target`: the target type `last_move` was used with, after
+    /// its `ModifyMove` (Curse from a non-Ghost: `self`). Sketch and Mimic
+    /// copy it into the slot.
+    pub last_move_target: Option<MoveTarget>,
+    /// Showdown's `usedItemThisTurn`. Reset at the start of each turn after
+    /// the first and when the Pokémon switches out.
+    pub used_item_this_turn: bool,
+
+    // Read now and then, or when it switches in or out.
+    /// What happened to and by this Pokémon that later effects read.
+    pub record: MoveRecord,
+    /// Showdown's `canMegaEvo`: the Mega forme this Pokémon can become,
+    /// computed once when the battle starts (`actions.canMegaEvo`: its
+    /// Mega Stone, with the Gen 9 base-species fallback). Cleared for the whole
+    /// side once one of its Pokémon Mega Evolves (Showdown's `false`, which
+    /// [`SideState::gimmicks_used`] also records).
+    pub can_mega_evo: Option<SpeciesId>,
+    /// Showdown's `pokemon.types` once a move changed them (Soak, Reflect
+    /// Type, ...); `None` means the species' types. `types` is derived
+    /// from it (see `resolve/manipulation.rs`).
+    pub changed_types: Option<TypeSet>,
+    /// Consecutive successful protection moves; the next one succeeds with
+    /// chance `1 / 3^n`, capped at 1/729 (Showdown's `stall` counter).
+    pub protect_counter: u8,
+    /// Turns left on Showdown's `stall` volatile (0 = absent). It is set to 2
+    /// on each successful protection and counts down at end of turn.
+    pub stall_turns: u8,
+    /// Showdown's `beingCalledBack`: switching out (its ability's `End`
+    /// knows). Reset by `clearVolatile`.
+    pub being_called_back: bool,
+    /// Showdown's `move.pranksterBoosted` for the move this Pokémon is
+    /// using (set when its move action starts, cleared by the next one):
+    /// Prankster raised the chosen status move's priority, so Dark-type
+    /// foes are immune to it (and to a move it calls).
+    pub prankster_boosted: bool,
+    /// The Endless Battle Clause's bookkeeping (Showdown's `staleness`,
+    /// `volatileStaleness` and `pendingStaleness`).
+    pub endless: EndlessState,
+    /// Showdown's `skipPursuit` (formerly `skipBeforeSwitchOutEventFlag`):
+    /// `runPursuitActivation` already ran when the switch request was made,
+    /// or Baton Pass or Shed Tail skips it.
+    pub skip_before_switch_out: bool,
+    /// The `effectOrder` of the Pokémon's `abilityState` (set when it
+    /// switches in or transforms), which breaks speed ties when redirection
+    /// handlers are sorted (`compareRedirectOrder`).
+    pub ability_order: u16,
+    /// The `effectOrder` of the Pokémon's `itemState` (0 without an item);
+    /// with `ability_order`, it identifies the state a handler was collected
+    /// with, as Showdown compares state objects.
+    pub item_order: u16,
+    /// The set's IVs (see `evs`).
+    pub ivs: Stats<u8>,
+    /// The set's effective EVs, for recomputing stats for another species
+    /// (Transform's `setSpecies`), with `ivs` and `nature`.
+    pub evs: Stats<u8>,
     /// Showdown's `stellarBoostedTypes`: the move types (bit `1 <<
     /// type`) whose once-per-type Stellar boost this Pokémon has used.
     /// Never reset.
@@ -1253,51 +1401,13 @@ pub struct PokemonState {
     /// item is a Z-Crystal or a Mega Stone it can use): it can never
     /// Terastallize.
     pub tera_blocked: bool,
-    /// The current ability (Showdown's `ability`); switching out restores
-    /// `base_ability`.
-    pub ability: AbilityId,
-    /// The held item; `None` when it holds none.
-    pub item: Option<ItemId>,
-    /// Computed stats; `stats[Hp]` is max HP.
-    pub stats: Stats<u16>,
-    /// The stats from the set for the Pokémon's own species (Showdown's
-    /// `baseStoredStats`): `setSpecies` on switching out restores them,
-    /// undoing Power Trick, Guard Split, Transform and the like.
-    pub set_stats: Stats<u16>,
-    /// The set's effective EVs, for recomputing stats for another species
-    /// (Transform's `setSpecies`), with `ivs` and `nature`.
-    pub evs: Stats<u8>,
-    /// The set's IVs (see `evs`).
-    pub ivs: Stats<u8>,
     /// The set's nature (see `evs`).
     pub nature: Nature,
-    /// Current HP; 0 once fainted. Max HP is `stats[Hp]`.
-    pub hp: u16,
-    /// Non-volatile status condition.
-    pub status: Status,
     /// Showdown's `statusState.source?.isAlly(this)`, for a sleep: whether
     /// the sleep's source is on this Pokémon's side (Rest, an ally's move
     /// or Yawn), which Sleep Clause Mod doesn't count. Meaningless unless
     /// the status is `Sleep`.
     pub sleep_source_ally: bool,
-    /// Stat stages; `stats` does not include them.
-    pub boosts: Boosts,
-    /// Move slots in set order (Transform and Mimic replace them until it
-    /// switches out).
-    pub moves: StackVec<MoveSlot, MAX_MOVES>,
-    /// Volatile conditions present; cleared on switching out. (Their order,
-    /// durations and data are the active slot's, [`Mon::volatile_counters`].)
-    pub volatiles: Volatiles,
-    /// Showdown's `pokemon.types` once a move changed them (Soak, Reflect
-    /// Type, ...); `None` means the species' types. `types` is derived
-    /// from it (see `resolve/manipulation.rs`).
-    pub changed_types: Option<TypeSet>,
-    /// Showdown's `addedType` (Forest's Curse, Trick-or-Treat).
-    pub added_type: Option<Type>,
-    /// Showdown's `knownType` is false: Reflect Type copied types others
-    /// can't see. `setType`, Terastallization and being attacked (at the end
-    /// of the turn) make them known again.
-    pub type_unknown: bool,
     /// While transformed ([`Volatiles::TRANSFORMED`]), the species it
     /// transformed into (weight, species checks).
     pub transformed_into: SpeciesId,
@@ -1306,68 +1416,13 @@ pub struct PokemonState {
     /// Transform's `setSpecies` leaves alone, come from it (requests'
     /// `stats`).
     pub own_species: SpeciesId,
-    /// What happened to and by this Pokémon that later effects read.
-    pub record: MoveRecord,
-    /// Consecutive successful protection moves; the next one succeeds with
-    /// chance `1 / 3^n`, capped at 1/729 (Showdown's `stall` counter).
-    pub protect_counter: u8,
-    /// Turns left on Showdown's `stall` volatile (0 = absent). It is set to 2
-    /// on each successful protection and counts down at end of turn.
-    pub stall_turns: u8,
-    /// Turns spent active since the last switch-in.
-    pub active_turns: u16,
-    /// Showdown's `lastMove`: the last move it used; `None` since switching in.
-    pub last_move: Option<MoveId>,
-    /// `lastMove.target`: the target type `last_move` was used with, after
-    /// its `ModifyMove` (Curse from a non-Ghost: `self`). Sketch and Mimic
-    /// copy it into the slot.
-    pub last_move_target: Option<MoveTarget>,
-    /// The target location `last_move` was chosen with (Showdown's
-    /// `lastMoveTargetLoc`); locked moves such as recharging reuse it.
-    pub last_move_target_loc: i8,
-    /// Move actions taken since the last switch-in, including ones that did
-    /// not get to move (Showdown's `activeMoveActions`; Fake Out checks it).
-    pub active_move_actions: u8,
-    /// Showdown's stored `pokemon.speed`: the action speed as of the last
-    /// `updateSpeed`. Speed-ordered event handling (`eachEvent`, switch-in
-    /// ordering, residual handlers) sorts by this, not by a fresh value.
-    pub speed: i32,
-    /// Showdown's `switchFlag`.
-    pub switch_flag: SwitchFlag,
-    /// Showdown's `forceSwitchFlag`: hit by Roar / Dragon Tail; dragged out
-    /// at the end of the current action.
-    pub force_switch_flag: bool,
-    /// Showdown's `skipPursuit` (formerly `skipBeforeSwitchOutEventFlag`):
-    /// `runPursuitActivation` already ran when the switch request was made,
-    /// or Baton Pass or Shed Tail skips it.
-    pub skip_before_switch_out: bool,
-    // Abilities and items.
-    /// Showdown's `baseSpecies`: the set's species, or the forme a permanent
-    /// forme change made (Mega Evolution, Shaymin thawing into Land Forme,
-    /// Mimikyu's busted Disguise). `species` returns to it on switching out.
-    pub base_species: SpeciesId,
-    /// Showdown's `baseAbility`: `ability` returns to it on switching out.
-    pub base_ability: AbilityId,
     /// Showdown's `lastItem`: the last item it used or ate (Recycle,
     /// Harvest, Pickup).
     pub last_item: Option<ItemId>,
-    /// Showdown's `usedItemThisTurn`. Reset at the start of each turn after
-    /// the first and when the Pokémon switches out.
-    pub used_item_this_turn: bool,
     /// Showdown's `ateBerry` (Belch, Cud Chew). Never reset.
     pub ate_berry: bool,
-    /// Showdown's `trapped` as set by `tryTrap` from an ability's
-    /// `TrapPokemon` handler (Shadow Tag, Arena Trap, Magnet Pull) at the
-    /// end of the turn. The volatiles that trap are read directly.
-    pub trapped: bool,
     /// Shed Shell cleared `trapped` this turn: nothing traps the Pokémon.
     pub trap_released: bool,
-    /// The move slots an ability's, item's or volatile's `DisableMove`
-    /// handler disabled this turn (bit per slot; `disableMove` without
-    /// `isHidden`, so the request shows them disabled).
-    pub effect_disabled: u8,
-    // Switch-in, field, forme and ability-suppressing abilities:
-    // once-per-battle flags and the like.
     /// Showdown's `swordBoost` (Intrepid Sword): the boost happened once this
     /// battle.
     pub sword_boost: bool,
@@ -1382,16 +1437,10 @@ pub struct PokemonState {
     pub hero_message_displayed: bool,
     /// Showdown's `bondTriggered` (Battle Bond).
     pub bond_triggered: bool,
-    /// Showdown's `illusion`: the stable id of the teammate Illusion
-    /// disguises this Pokémon as (it keeps it on the bench).
-    pub illusion: Option<u8>,
     /// Showdown's `apparentType` once the end of the turn revealed it for
     /// an Illusion disguised as this Pokémon (`None`: its species' types,
     /// as `setSpecies` leaves it). Reset when it leaves the field.
     pub illusion_apparent: Option<TypeSet>,
-    /// Showdown's `beingCalledBack`: switching out (its ability's `End`
-    /// knows). Reset by `clearVolatile`.
-    pub being_called_back: bool,
     /// Showdown's `set.species`: the species the team named (Shields Down's
     /// Core, Beat Up's power, `formeRegression`).
     pub set_species: SpeciesId,
@@ -1402,39 +1451,6 @@ pub struct PokemonState {
     /// back to on fainting (the set's: a terastallized Hangry Morpeko,
     /// Zygarde-Complete).
     pub forme_regression: Option<SpeciesId>,
-
-    // Residual, priority, accuracy, KO and miscellaneous.
-    /// Showdown's `move.pranksterBoosted` for the move this Pokémon is
-    /// using (set when its move action starts, cleared by the next one):
-    /// Prankster raised the chosen status move's priority, so Dark-type
-    /// foes are immune to it (and to a move it calls).
-    pub prankster_boosted: bool,
-
-    // Mega Evolution.
-    /// Showdown's `canMegaEvo`: the Mega forme this Pokémon can become,
-    /// computed once when the battle starts (`actions.canMegaEvo`: its
-    /// Mega Stone, with the Gen 9 base-species fallback). Cleared for the whole
-    /// side once one of its Pokémon Mega Evolves (Showdown's `false`, which
-    /// [`SideState::gimmicks_used`] also records).
-    pub can_mega_evo: Option<SpeciesId>,
-    /// The Endless Battle Clause's bookkeeping (Showdown's `staleness`,
-    /// `volatileStaleness` and `pendingStaleness`).
-    pub endless: EndlessState,
-    // Teams, choices, gender.
-    /// Showdown's `pokemon.gender`, fixed when the battle is created: the
-    /// set's, else the species', else drawn at random. Forme changes and
-    /// Transform keep it.
-    pub gender: crate::team::Gender,
-
-    // Kept off the field (a benched or fainted Pokémon still has them).
-    /// The `effectOrder` of the Pokémon's `abilityState` (set when it
-    /// switches in or transforms), which breaks speed ties when redirection
-    /// handlers are sorted (`compareRedirectOrder`).
-    pub ability_order: u16,
-    /// The `effectOrder` of the Pokémon's `itemState` (0 without an item);
-    /// with `ability_order`, it identifies the state a handler was collected
-    /// with, as Showdown compares state objects.
-    pub item_order: u16,
     /// Showdown's `abilityState`: renewed on switching in and by
     /// `setAbility`. Kept when the Pokémon leaves the field (Showdown's
     /// `clearVolatile` keeps it), so a benched or fainted Pokémon still has
@@ -1446,20 +1462,6 @@ pub struct PokemonState {
     /// Pokémon still has its last one, with `item_order`, until it switches
     /// in again.
     pub item_state: ItemState,
-    /// Showdown's `apparentType` when it lags behind the real types (Reflect
-    /// Type on a foe); the end of the turn reveals them.
-    pub apparent_types: Option<TypeSet>,
-    /// `timesAttacked` under the Champions mod, whose `clearVolatile`
-    /// resets it (see [`MoveRecord::times_attacked`]).
-    pub times_attacked: u8,
-    /// Showdown's `attackedBy` entries of this turn with damage: bit
-    /// `6 * side + id` is set when that Pokémon's move damaged this one.
-    /// Cleared at the start of each turn.
-    pub damaged_by: u16,
-    /// Who is in Showdown's `attackedBy` (bits as
-    /// [`PokemonState::damaged_by`]): Pokémon whose moves hit this one,
-    /// kept while they stay on the field.
-    pub attacked_by: u16,
 }
 
 impl Default for PokemonState {
@@ -2008,10 +2010,10 @@ impl PokemonState {
     fn warm(&self) {
         use crate::util::warm;
         warm(&self.volatiles);
-        warm(&self.record.used_moves);
-        warm(&self.species);
         warm(&self.status);
-        warm(&self.nature);
+        warm(&self.record.used_moves);
+        warm(&self.ability_order);
+        warm(&self.item_state);
     }
 }
 

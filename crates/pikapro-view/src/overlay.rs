@@ -296,9 +296,11 @@ impl OwnOverlay {
             *gender = mon.gender;
             *hp = mon.hp;
             *max_hp = mon.max_hp();
-            // `0 fnt`: a fainted Pokémon's request shows no status.
-            let shown = StatusKind::of(mon.status);
-            *status = if mon.hp == 0 { StatusKind::None } else { shown };
+            // `0 fnt`: a fainted Pokémon's request shows no status. Who has
+            // fainted is hard to predict: a mask (`black_box`: the compiler
+            // would make it a jump over the read).
+            let alive = core::hint::black_box(u8::from(mon.hp != 0).wrapping_neg());
+            *status = StatusKind::ALL[usize::from(StatusKind::of(mon.status) as u8 & alive)];
             *active = i < n_active;
             let transformed = mon.volatiles.has(Volatiles::TRANSFORMED);
             // `baseStoredStats`: the current forme's (the one it
