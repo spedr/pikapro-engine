@@ -171,6 +171,10 @@ impl OwnTeam {
         let copied: [bool; MAX_ACTIVE] = core::array::from_fn(|slot| copied_moves(own, slot));
         for (i, m) in own.mons.iter().enumerate() {
             let id = m.id as usize;
+            // Nothing to learn: almost always.
+            if self.mons.get(id).is_some_and(|t| t.level != 0 && t.gender.is_some() && !t.moves.is_empty()) {
+                continue;
+            }
             if id >= MAX_TEAM {
                 continue;
             }

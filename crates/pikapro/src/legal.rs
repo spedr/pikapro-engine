@@ -828,10 +828,11 @@ fn bench_bits(s: &SideState) -> u8 {
     // Keep this tiny scan in the generator: `Iterator::fold` is otherwise
     // outlined when shared by the two gimmick specializations.
     let mut bits = 0;
-    for i in 0..s.team.len() as u8 {
-        if !s.is_active(i) && !s.team[i as usize].is_fainted() {
-            bits |= 1 << i;
-        }
+    for (i, m) in s.team.iter().enumerate() {
+        bits |= u8::from(!m.is_fainted()) << i;
+    }
+    for i in s.active.into_iter().flatten() {
+        bits &= !(1 << i);
     }
     bits
 }

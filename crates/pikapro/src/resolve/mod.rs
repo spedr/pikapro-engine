@@ -48,7 +48,7 @@ mod multiturn;
 // Substitute, trapping, residual volatiles.
 mod conditions;
 pub(crate) use conditions::{is_trapped, request_target};
-pub(crate) use volatiles::{request_shows_usable, request_shows_usable_moves};
+pub(crate) use volatiles::request_shows_usable;
 // `LegalActions::check` takes what `chooseMove` does.
 pub(crate) use targeting::valid_target_loc_in;
 

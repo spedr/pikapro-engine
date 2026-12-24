@@ -442,20 +442,22 @@ impl Battle {
         out: &mut StackVec<MoveRequest, MAX_MOVES>,
     ) -> bool {
         let dex = self.format.dex;
-        // `request_shows_usable` of each move, at once.
-        let usable = if alive { resolve::request_shows_usable_moves(self, pos) } else { 0 };
-        let (mut bit, mut any) = (1u8, false);
-        for m in mon.moves.iter() {
-            let disabled = if alive {
-                usable & bit == 0 || !last_active && m.disabled
-            } else {
-                self.fainted_move_disabled(&mon, m.id) || m.pp == 0
-            };
+        let mut any = false;
+        out.fill_from(&mon.moves, |i, m| {
+            // Every disable sets `m.disabled`; the request of the last
+            // active Pokémon shows the moves only Imprison disables as
+            // usable.
+            let disabled = m.pp == 0
+                || if alive {
+                    m.disabled && !(last_active && resolve::request_shows_usable(self, pos, i))
+                } else {
+                    self.fainted_move_disabled(&mon, m.id)
+                };
+            debug_assert!(!alive || m.disabled || resolve::request_shows_usable(self, pos, i) == (m.pp > 0));
             let target = resolve::request_target(&mon, m.id, m.target.unwrap_or_else(|| dex.move_(m.id).target));
-            bit <<= 1;
             any |= !disabled;
-            out.push(MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled });
-        }
+            MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled }
+        });
         any
     }
 

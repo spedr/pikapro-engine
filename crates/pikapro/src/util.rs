@@ -195,6 +195,16 @@ impl<T: Copy + Default, const N: usize> StackVec<T, N> {
         StackVec { items: self.items.map(f), len: self.len }
     }
 
+    /// Makes this `f` of each element of `from` (and its index), written
+    /// where it stays.
+    #[inline(always)]
+    pub(crate) fn fill_from<U: Copy + Default>(&mut self, from: &StackVec<U, N>, mut f: impl FnMut(usize, &U) -> T) {
+        for (i, (to, u)) in self.items.iter_mut().zip(from.iter()).enumerate() {
+            *to = f(i, u);
+        }
+        self.len = from.len;
+    }
+
     /// Keeps the elements `keep` accepts, in order.
     #[inline]
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {

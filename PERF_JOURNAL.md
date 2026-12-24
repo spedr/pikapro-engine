@@ -239,6 +239,27 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 31. The player's side of a step: nothing worked out twice: KEPT
+
+A request, an overlay and an own-team update per player and step cost 2,900
+instructions, beside the 1,075 of the legal actions.
+
+- `write_active_request` worked out again which moves are disabled, though the
+  end of the turn stored it: every disable sets `MoveSlot::disabled`, so only a
+  disabled move of the last active Pokémon needs a second look (Imprison's is
+  hidden from it). A debug build checks it against the full rule. The moves are
+  written in place, without a capacity check each. 1,344 to 963 per step.
+- `OwnTeam::observe` skips the Pokémon it knows everything about at once.
+- The bench of the legal actions is one pass over the team, without comparing
+  each position with the active slots.
+
+Instructions against main, before and after: vec-env-actions/championsvgc
+-19.69% to -20.58%, vec-env/gen9singles -15.86% to -17.13%, overlay -23.24% to
+-36.34%, legal -17.57% to -20.34%, battle/championsvgc -13.61% to -13.72%.
+Time against 30, 1 thread, n = 16 (best / med [quartiles]): championsvgc +1.4 /
++1.5 [-0.9, +3.5], gen9singles +1.1 / +1.0 [-0.1, +2.1]; battle/championsvgc
+-0.1 / -0.2 [-1.1, +0.7].
+
 ### 30. Volatile state only for the slots on the field: KEPT
 
 `Volatiles` (96 bytes) and `VolatileCounters` (226) were 322 of a

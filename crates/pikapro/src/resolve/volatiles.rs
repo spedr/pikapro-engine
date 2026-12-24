@@ -551,37 +551,17 @@ pub(crate) fn request_shows_usable(battle: &Battle, pos: Position, index: usize)
     mon.moves[index].pp > 0 && !visibly_disabled(battle, pos, index) && mon.effect_disabled & (1 << index) == 0
 }
 
-/// [`request_shows_usable`] of every move of the Pokémon at `pos`, bit `i`
-/// for move `i` (each move request: one per active slot).
-#[inline]
-pub(crate) fn request_shows_usable_moves(battle: &Battle, pos: Position) -> u8 {
-    let mon = battle.state.at(pos).expect("a request for an active Pokémon");
-    let usable = moves_where(battle, pos, |m, disabled| m.pp > 0 && !disabled) & !mon.effect_disabled;
-    debug_assert!(
-        (0..mon.moves.len()).all(|i| (usable & (1 << i) != 0) == request_shows_usable(battle, pos, i)),
-        "request_shows_usable_moves"
-    );
-    usable
-}
-
 /// [`visibly_disabled`] of every move of the Pokémon at `pos`, bit `i` for
-/// move `i`.
+/// move `i`: the Pokémon, its volatiles and Gravity are looked at once, not
+/// per move.
 fn visibly_disabled_moves(battle: &Battle, pos: Position) -> u8 {
-    moves_where(battle, pos, |_, disabled| disabled)
-}
-
-/// The moves of the Pokémon at `pos` that `test` accepts, given each with
-/// whether it is [`visibly_disabled`], bit `i` for move `i`: the Pokémon,
-/// its volatiles and Gravity are looked at once, not per move.
-#[inline(always)]
-fn moves_where(battle: &Battle, pos: Position, test: impl Fn(&crate::state::MoveSlot, bool) -> bool) -> u8 {
     let mon = battle.state.at(pos).expect("disabling moves of an active Pokémon");
     let short = !mon.volatiles.has(VISIBLE_DISABLES) && !field::gravity(battle);
     let mut moves = 0;
     for (i, m) in mon.moves.iter().enumerate() {
         let d = if short { own_or_twice_disabled(battle, &mon, m.id) } else { visibly_disabled_full(battle, pos, i) };
-        debug_assert_eq!(d, visibly_disabled(battle, pos, i), "moves_where");
-        moves |= u8::from(test(m, d)) << i;
+        debug_assert_eq!(d, visibly_disabled(battle, pos, i), "visibly_disabled_moves");
+        moves |= u8::from(d) << i;
     }
     moves
 }
