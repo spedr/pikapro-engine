@@ -379,7 +379,7 @@ fn speed_sort_in<T, const N: usize>(list: &mut [T], rng: &mut BattleRng, compare
 }
 
 /// The longest list [`speed_sort_by_key`] sorts.
-pub(crate) const KEYED: usize = 8;
+pub(crate) const KEYED: usize = 16;
 
 /// [`speed_sort`] of at most [`KEYED`] elements by `key`, which orders them
 /// as the comparison does (equal keys exactly when `Equal`): the same swaps
@@ -872,10 +872,10 @@ pub(crate) fn insert_choice(battle: &mut Battle, mut action: Action, mid_turn: b
 /// sort draws nothing for them (every group is one action): any sort that
 /// finds it is the same sort. Up to eight actions (a turn's queue) are
 /// sorted by a key that orders as [`Action::compare`] does
-/// ([`Action::sort_key`]: equal keys exactly when `Equal`): an insertion
-/// sort of the keys, which leaves equal keys next to each other; with
-/// none, the actions are put in that order (nothing moves when they
-/// already are), and with any, the list goes to `speed_sort` untouched.
+/// ([`Action::sort_key`]: equal keys exactly when `Equal`): with no two
+/// equal, each goes to the place that is the number of those before it (no
+/// branch on which comes first, which is hard to predict), and with any,
+/// the list goes to `speed_sort` untouched.
 /// Debug builds check every such sort against `speed_sort`.
 pub(crate) fn sort(battle: &mut Battle) {
     let list = battle.queue.as_mut_slice();
@@ -892,33 +892,28 @@ pub(crate) fn sort(battle: &mut Battle) {
         speed_sort(&mut copy[..len], &mut rng, Action::compare);
         (copy, rng)
     };
-    let mut keys = [(0u64, 0u8); 8];
-    for (i, a) in list.iter().enumerate() {
-        keys[i] = (a.sort_key(), i as u8);
-    }
+    let mut keys = [0u64; 8];
+    let mut rank = [0u8; 8];
     let mut tie = false;
-    let mut moved = false;
-    for i in 1..len {
-        let entry = keys[i];
-        let mut j = i;
-        while j > 0 && keys[j - 1].0 > entry.0 {
-            keys[j] = keys[j - 1];
-            j -= 1;
+    for i in 0..len {
+        let key = list[i].sort_key();
+        keys[i] = key;
+        for j in 0..i {
+            let before = u8::from(key < keys[j]);
+            tie |= key == keys[j];
+            rank[j] += before;
+            rank[i] += 1 - before;
         }
-        if j > 0 && keys[j - 1].0 == entry.0 {
-            tie = true;
-            break;
-        }
-        moved |= j != i;
-        keys[j] = entry;
     }
     if tie {
         speed_sort_by_key(list, &mut battle.rng, Action::sort_key);
-    } else if moved {
+    } else {
         let mut copy = [Action::default(); 8];
-        copy[..len].copy_from_slice(list);
-        for (action, &(_, i)) in list.iter_mut().zip(&keys[..len]) {
-            *action = copy[i as usize];
+        for (to, &a) in copy.iter_mut().zip(list.iter()) {
+            *to = a;
+        }
+        for (a, &rank) in copy[..len].iter().zip(&rank) {
+            list[rank as usize & 7] = *a;
         }
     }
     #[cfg(debug_assertions)]

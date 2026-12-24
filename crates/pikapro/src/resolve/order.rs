@@ -576,7 +576,7 @@ pub(crate) fn deduct_extra_pp(battle: &mut Battle, pos: Position, move_id: MoveI
 /// removes up to `amount` PP. Returns the PP removed.
 fn deduct_pp_of(battle: &mut Battle, pos: Position, move_id: MoveId, amount: u8) -> u8 {
     let Some(mut mon) = battle.state.at_mut(pos) else { return 0 };
-    let Some(index) = mon.moves.iter().position(|s| s.id == move_id) else { return 0 };
+    let Some(index) = mon.moves.find_all(|s| s.id == move_id) else { return 0 };
     mon.record.used_moves |= 1 << index;
     let slot = &mut mon.moves[index];
     let removed = amount.min(slot.pp);

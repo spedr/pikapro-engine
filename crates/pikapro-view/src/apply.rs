@@ -2552,7 +2552,7 @@ impl PublicTracker {
         };
         // Magic Room suppresses its `onHit` (`ignoringItem`). (The cheap checks
         // first: what follows only reads.)
-        if self.mon(target).is_none_or(|m| m.item != ItemState::Known(items::STICKY_BARB))
+        if self.mon(target).is_none_or(|m| !matches!(m.item, ItemState::Known(i) if i == items::STICKY_BARB))
             || self.field.magic_room.is_some()
         {
             return;

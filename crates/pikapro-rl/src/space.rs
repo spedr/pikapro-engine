@@ -546,12 +546,11 @@ impl ActionSpace {
                     *x = true;
                 }
             }
-            let mut switches = actions.switches();
-            while switches != 0 {
-                let p = switches.trailing_zeros() as u8;
-                switches &= switches - 1;
+            // (Every position is asked: which can come in is hard to predict.)
+            let switches = actions.switches();
+            for p in 0..MAX_TEAM as u8 {
                 if let Some(x) = switch_index(p).and_then(|k| out.get_mut(self.switch_base() + k)) {
-                    *x = true;
+                    *x |= switches >> p & 1 != 0;
                 }
             }
             if actions.passes() {

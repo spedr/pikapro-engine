@@ -239,6 +239,48 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 43. A third batch of hard-to-predict tests: KEPT
+
+Again from the top of the model's list (75.8 misses per env step at 41, 56.5
+here, 42 included):
+
+- `handlers::sort` sorts every list of handlers by `Handler::sort_key` when its
+  fields fit (they nearly always do): two by a table of two, up to sixteen by
+  the keyed sort of 37 (before: residual handlers only, 3 to 8). Debug builds
+  compare order and draws with `speed_sort` each time.
+- `queue::sort` and `sort_by_holder` (up to eight) put each entry at its rank.
+- `valid_target_loc` is a table by format, user's slot, target type and
+  location, made at compile time from the function it replaces.
+- `update_speed` keeps an empty slot's speed by a mask (`black_box`, see 40).
+- Nothing is asked when no handler for it is in the battle: Prankster's mark on
+  a move, `MaybeTrapPokemon` (it looked for Ghost types first).
+- The first two entries of `damaged_by` are always worked on; `deductPP` finds
+  the move by comparing all eight; `prefixed_quiet` asks every active Pokemon;
+  the action mask asks all six switch positions; a chosen target's index is
+  arithmetic.
+
+Instructions go up again (work done where it was skipped after a guess):
+vec-env-actions/championsvgc -18.43% to -17.58% against main,
+vec-env/gen9singles -16.99% to -16.59%, battle/championsvgc -12.41% to -11.34%,
+battle/gen9ou -16.91% to -16.36%. Time against 42:
+
+| | best | med | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +1.9% | +2.0% [+0.4, +3.7] | 919/1,132 |
+| battle/championsvgc, 1 thread | +2.6% | +2.6% [+1.5, +3.4] | 491/539 |
+| battle/gen9doubles, 1 thread | +1.4% | +1.7% [+0.5, +3.1] | 523/657 |
+| battle/gen9ou, 1 thread | +0.7% | +0.7% [-0.5, +1.9] | 398/610 |
+| gen9singles, 1 thread, n = 16 | +0.6% | +0.6% [-1.0, +2.3] | 1,080/1,726 |
+| championsvgc, 1 thread, n = 1024 | +2.2% | +0.6% [-2.0, +3.6] | 114/198 |
+| championsvgc, 4 threads, n = 16 | +1.7% | +1.5% [-0.2, +3.3] | 1,648/2,261 |
+| championsvgc, 4 threads, n = 1024 | +1.4% | +1.7% [-0.6, +3.8] | 291/419 |
+
+Checks on 42 and the docs commit after it: the full gate without the baseline
+comparison (769 Rust tests, 683 Python tests passed; only the known redirect
+test failed; the docs step failed at 42 because of links to `MoveId`, broken
+since 33 and fixed in the commit after it) and live Showdown conformance (60
+battles in each of six formats, 46,590 choice probes, channel check: 0 failed).
+
 ### 42. Encoder: one loop over all the moves the foes revealed: KEPT
 
 The encoder's two largest entries on the model's list. A foe row loops over the

@@ -440,6 +440,14 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
 /// status move. Moves the Pokémon calls (Sleep Talk, Metronome) inherit it
 /// (`useMove`); nobody else's move does.
 pub(crate) fn begin_move_action(battle: &mut Battle, user: Position, move_id: MoveId) {
+    // No Prankster has been in the battle (its `onModifyPriority` would be
+    // in the filter).
+    if events::filtered(battle, Event::ModifyPriority) {
+        debug_assert!(
+            !battle.state.sides.iter().any(|s| s.team.iter().any(|m| m.prankster_boosted || m.ability == a::PRANKSTER))
+        );
+        return;
+    }
     let boosted = battle.format.dex.moves.get(move_id.index()).is_some_and(|d| d.category == MoveCategory::Status)
         && has_ability(battle, user, a::PRANKSTER);
     // At most one Pokémon has it. (Found, not stored to all of them: that

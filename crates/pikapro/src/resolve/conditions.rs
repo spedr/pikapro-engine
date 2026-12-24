@@ -1702,6 +1702,9 @@ pub(crate) fn trap_pokemon_event(battle: &mut Battle, pos: Position) {
         sort_trap_pokemon(battle, pos);
     }
     // `runEvent('MaybeTrapPokemon')` unless the Pokémon is a known Ghost.
+    if super::events::filtered(battle, pikapro_data::Event::MaybeTrapPokemon) {
+        return;
+    }
     let m = mon(battle, pos);
     if m.type_unknown || !has_type(&m, Type::Ghost) {
         super::run_mon_event(battle, pikapro_data::Event::MaybeTrapPokemon, pos);

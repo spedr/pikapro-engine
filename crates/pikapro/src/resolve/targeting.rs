@@ -99,8 +99,55 @@ pub(super) fn adjacent_allies(battle: &Battle, user: Position) -> Targets {
 /// Showdown's `validTargetLoc`.
 #[inline]
 pub(crate) fn valid_target_loc(battle: &Battle, loc: Loc, user: Position, target_type: MoveTarget) -> bool {
-    valid_target_loc_in(battle.format.active_per_side() as i8, loc, user.slot, target_type)
+    // [`valid_target_loc_in`] for each target type, user's slot and number
+    // of slots, a bit per location from -2 to 2. (Looked up: a move's target
+    // and kind are hard to predict.)
+    const KINDS: usize = MoveTarget::Scripted as usize + 1;
+    static VALID: [[[u8; KINDS]; 2]; 2] = {
+        let mut valid = [[[0; KINDS]; 2]; 2];
+        let mut at = 0;
+        while at < 4 * KINDS * 5 {
+            let (loc, kind, slot, slots) = (at % 5, at / 5 % KINDS, at / 5 / KINDS % 2, at / 5 / KINDS / 2);
+            if valid_target_loc_in(slots as i8 + 1, loc as i8 - 2, slot as u8, TARGETS[kind]) {
+                valid[slots][slot][kind] |= 1 << loc;
+            }
+            at += 1;
+        }
+        valid
+    };
+    let slots = battle.format.active_per_side();
+    let valid = VALID[(slots - 1) & 1][user.slot as usize & 1][target_type as usize];
+    // (A location further off than these is bit 7, which none has.)
+    let valid = valid >> (loc.wrapping_add(2) as u8).min(7) & 1 != 0;
+    debug_assert_eq!(valid, valid_target_loc_in(slots as i8, loc, user.slot, target_type));
+    valid
 }
+
+/// Every [`MoveTarget`], in order.
+const TARGETS: [MoveTarget; 15] = [
+    MoveTarget::Normal,
+    MoveTarget::AdjacentFoe,
+    MoveTarget::AdjacentAlly,
+    MoveTarget::AdjacentAllyOrSelf,
+    MoveTarget::Any,
+    MoveTarget::AllAdjacentFoes,
+    MoveTarget::AllAdjacent,
+    MoveTarget::User,
+    MoveTarget::Allies,
+    MoveTarget::AllySide,
+    MoveTarget::FoeSide,
+    MoveTarget::All,
+    MoveTarget::RandomNormal,
+    MoveTarget::AllyTeam,
+    MoveTarget::Scripted,
+];
+const _: () = {
+    let mut i = 0;
+    while i < TARGETS.len() {
+        assert!(TARGETS[i] as usize == i);
+        i += 1;
+    }
+};
 
 /// [`valid_target_loc`] with `num_slots` active Pokémon per side, for a
 /// user in `user_slot` (a `const fn`: the legal actions' table of

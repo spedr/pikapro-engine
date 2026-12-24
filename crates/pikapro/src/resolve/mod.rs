@@ -615,7 +615,9 @@ fn update_speed(battle: &mut Battle) -> u8 {
                 // is worked out too, and what is there written back.)
                 let s = battle.state.side(side);
                 let (filled, mon) = (s.active[slot].is_some(), s.team.stored(slot));
-                let speed = if filled { stage_speed(battle, mon) } else { mon.speed };
+                // (Hidden from the compiler, which would branch on it.)
+                let write = core::hint::black_box(i32::from(filled).wrapping_neg());
+                let speed = mon.speed ^ (mon.speed ^ stage_speed(battle, mon)) & write;
                 fresh |= u8::from(filled) << (side.index() * 2 + slot);
                 battle.state.side_mut(side).team.stored_mut(slot).speed = speed;
             }

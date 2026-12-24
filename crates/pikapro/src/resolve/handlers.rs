@@ -182,25 +182,45 @@ impl Handler {
         order << 48 | (priority as u64) << 32 | (speed as u64) << 8 | u64::from(self.sub_order)
     }
 
-    /// Whether [`Handler::sort_key`] has room for its fields (as every
-    /// residual handler of a real battle).
+    /// Whether [`Handler::sort_key`] has room for its fields (as most have:
+    /// every residual handler of a real battle).
     #[inline(always)]
     fn fits_key(&self) -> bool {
         (self.priority.unsigned_abs() < 1 << 15) & (self.speed.unsigned_abs() < 1 << 23) & (self.effect_order == 0)
     }
 }
 
-/// [`speed_sort`] of the residual handlers.
+/// `speedSort(handlers)` (`comparePriority`): [`speed_sort`] by
+/// [`Handler::compare`], with a key where the handlers fit one.
 #[inline(always)]
-fn sort_residual(handlers: &mut [Handler], rng: &mut BattleRng) {
+pub(crate) fn sort(handlers: &mut [Handler], rng: &mut BattleRng) {
+    if handlers.len() < 2 {
+        return;
+    }
+    sort_some(handlers, rng);
+}
+
+/// [`sort`] of two handlers or more.
+#[inline(never)]
+fn sort_some(handlers: &mut [Handler], rng: &mut BattleRng) {
     #[cfg(debug_assertions)]
     let (mut check, mut check_rng) = {
         let mut copy = [Handler::EMPTY; super::queue::SORT_CAPACITY];
         copy[..handlers.len()].copy_from_slice(handlers);
         (copy, rng.clone())
     };
-    if (3..=super::queue::KEYED).contains(&handlers.len()) && handlers.iter().fold(true, |fits, h| fits & h.fits_key())
-    {
+    let fits = handlers.iter().fold(true, |fits, h| fits & h.fits_key());
+    if fits && let [a, b] = handlers {
+        let (first, second) = (a.sort_key(), b.sort_key());
+        if first == second {
+            rng.shuffle(handlers);
+        } else {
+            // (Which comes first is hard to predict: no branch.)
+            let both = [*a, *b];
+            let swap = usize::from(second < first);
+            (*a, *b) = (both[swap], both[swap ^ 1]);
+        }
+    } else if fits && handlers.len() <= super::queue::KEYED {
         super::queue::speed_sort_by_key(handlers, rng, Handler::sort_key);
     } else {
         speed_sort(handlers, rng, Handler::compare);
@@ -208,7 +228,7 @@ fn sort_residual(handlers: &mut [Handler], rng: &mut BattleRng) {
     #[cfg(debug_assertions)]
     {
         speed_sort(&mut check[..handlers.len()], &mut check_rng, Handler::compare);
-        assert!(check_rng == *rng, "speed_sort_by_key draws as speed_sort");
+        assert!(check_rng == *rng, "sorting by key draws as speed_sort");
         assert_eq!(format!("{:?}", &check[..handlers.len()]), format!("{handlers:?}"));
     }
 }
@@ -351,7 +371,7 @@ pub(crate) fn run_residual(battle: &mut Battle) {
         }
     }
     sort_by_holder(battle, &mut handlers);
-    sort_residual(&mut handlers, &mut battle.rng);
+    sort(&mut handlers, &mut battle.rng);
     for handler in handlers.iter() {
         // Handlers on a fainted Pokémon are skipped (slot conditions' are
         // held by the slot).
@@ -408,7 +428,7 @@ pub(crate) fn run_switch_in(battle: &mut Battle, switchers: &[Position], speed_o
             super::hazards::switch_in_handlers(battle, pos, speed, &mut handlers);
         }
     }
-    speed_sort(&mut handlers, &mut battle.rng, Handler::compare);
+    sort(&mut handlers, &mut battle.rng);
     for handler in handlers.iter() {
         if let Some(pos) = handler.holder.fainted_pokemon()
             && battle.state.side(pos.side).active[pos.slot as usize].is_none()
@@ -480,6 +500,8 @@ fn sort_by_holder(battle: &Battle, handlers: &mut [Handler]) {
     }
     if handlers.len() <= 4 {
         rank_sort_by_key::<4>(handlers, key);
+    } else if handlers.len() <= 8 {
+        rank_sort_by_key::<8>(handlers, key);
     } else if handlers.len() <= 16 {
         insertion_sort_by_key::<16>(handlers, key);
     } else {

@@ -102,15 +102,13 @@ impl SlotActions {
             SlotAction::Move { index, target, gimmick } if (index as usize) < MAX_MOVES => {
                 // (No branch per kind of target: which it is, is hard to
                 // predict.)
-                let (first, n) = match target {
-                    None => (0, 0),
-                    Some(Target::Foe(n)) => (1, n),
-                    Some(Target::Ally(n)) => (3, n ^ self.slot ^ 1),
-                };
+                let foe = usize::from(matches!(target, Some(Target::Foe(_))));
+                let ally = usize::from(matches!(target, Some(Target::Ally(_))));
+                let ((Some(Target::Foe(n) | Target::Ally(n)), _) | (None, n)) = (target, 0);
                 if n > 1 {
                     return (0, 0);
                 }
-                let target = first + n as usize;
+                let target = foe + 3 * ally + (n as usize ^ ally & usize::from(self.slot ^ 1));
                 let gimmick = match gimmick {
                     None => 0,
                     Some(Gimmick::Terastallize) => 1,

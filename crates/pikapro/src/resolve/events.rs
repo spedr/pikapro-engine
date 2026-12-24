@@ -56,7 +56,6 @@ use pikapro_data::{
 };
 
 use super::handlers::{Handler, HandlerFn, Holder, sub_order, vol};
-use super::queue::speed_sort;
 use super::{abilities, conditions, field, items, manipulation, multiturn, order, status};
 use crate::battle::Battle;
 use crate::state::{
@@ -1330,7 +1329,7 @@ fn run_located(battle: &mut Battle, ev: &mut EventCtx<'_>, own: Option<Spec>, at
     if matches!(ev.event, Event::TryHit | Event::DamagingHit | Event::Invulnerability) {
         sort_left_to_right(&mut list);
     } else {
-        speed_sort(&mut list, &mut battle.rng, Handler::compare);
+        super::handlers::sort(&mut list, &mut battle.rng);
     }
     run_handlers(battle, ev, &list, Exit::Falsy);
     ev.relay
@@ -1806,7 +1805,7 @@ fn run_event_multi_unfiltered(
         if matches!(event, Event::TryHit | Event::DamagingHit | Event::Invulnerability) {
             sort_left_to_right(&mut list);
         } else {
-            speed_sort(&mut list, &mut battle.rng, Handler::compare);
+            super::handlers::sort(&mut list, &mut battle.rng);
         }
     }
     let mut ev = EventCtx::new(event, first, source, effect, Relay::True);
@@ -3396,7 +3395,7 @@ fn active_quiet(battle: &Battle, pos: Position, mon: &PokemonState, event: Event
         let memo = &battle.masks_memo;
         // (An active slot is 0 or 1: `& 1` spares the bounds checks.)
         let i = pos.side.index() * 2 + (pos.slot as usize & 1);
-        if has(memo.masks.mons[i], event) || !memo.mons[i].holds_same(mon) {
+        if has(memo.masks.mons[i], event) | !memo.mons[i].holds_same(mon) {
             return false;
         }
     }
@@ -3412,21 +3411,19 @@ fn prefixed_quiet(battle: &Battle, event: Event) -> bool {
     let active = battle.format.active_per_side();
     let held = has(battle.event_filter, event);
     let dex = battle.format.dex;
+    // (Every one is asked: which of them has one is hard to predict.)
+    let mut quiet = true;
     for side in SideId::BOTH {
         let team = &battle.state.side(side).team;
         for mon in team.iter().take(active) {
-            if mon.volatiles.bits() & VOLATILE_PREFIXED_SOURCES[event as usize] != 0 {
-                return false;
-            }
-            if held
-                && (has(dex.ability(mon.ability).events_prefixed.0, event)
-                    | mon.item.is_some_and(|i| has(dex.item(i).events_prefixed.0, event)))
-            {
-                return false;
+            quiet &= mon.volatiles.bits() & VOLATILE_PREFIXED_SOURCES[event as usize] == 0;
+            if held {
+                quiet &= !has(dex.ability(mon.ability).events_prefixed.0, event);
+                quiet &= !mon.item.is_some_and(|i| has(dex.item(i).events_prefixed.0, event));
             }
         }
     }
-    true
+    quiet
 }
 
 /// No handler for `event` run on the Pokémon at `target` from `source`

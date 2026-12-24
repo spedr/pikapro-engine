@@ -935,14 +935,21 @@ pub(crate) fn end_turn(battle: &mut Battle) {
     let end = |own: &mut crate::state::SideState, foe: &crate::state::SideState| {
         for m in own.team.iter_mut().take(active_per_side) {
             let entries = &mut m.record.damaged_by;
-            if entries.is_empty() {
-                continue;
-            }
-            // Most often every attacker is still there.
+            // Most often every attacker is still there. (How many there are
+            // is hard to predict: two places are always done, and what a
+            // place past the length holds is never read.)
             let mut gone = false;
-            for d in entries.iter_mut() {
+            for i in 0..2 {
+                let there = i < entries.len();
+                let d = entries.stored_mut(i);
                 d.this_turn = false;
-                gone |= !on_field(foe, d.id);
+                gone |= there & !on_field(foe, d.id);
+            }
+            if entries.len() > 2 {
+                for d in entries[2..].iter_mut() {
+                    d.this_turn = false;
+                    gone |= !on_field(foe, d.id);
+                }
             }
             if gone {
                 entries.retain(|d| on_field(foe, d.id));

@@ -19,6 +19,7 @@
 //! The committed fixture is 151,361 bytes (about 148 KiB) for 2,400 cases.
 use super::*;
 use crate::format::{Clauses, TeamPreview};
+use crate::resolve::queue::speed_sort;
 use crate::{BattleOptions, BattleRng, Format, Investment, PokemonSet, Seed, Team};
 use pikapro_data::gen9::{abilities as a, items as i, moves as m, species as s};
 use std::fmt::Write as _;
