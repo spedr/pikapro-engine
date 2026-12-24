@@ -239,6 +239,28 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 42. Encoder: one loop over all the moves the foes revealed: KEPT
+
+The encoder's two largest entries on the model's list. A foe row loops over the
+moves that Pokemon has shown, 0 to 4, and no one can predict how many (4.2
+misses per env step). `Basic` now leaves those out of the rows and writes them
+after, in one loop over a bit set of all the foes' revealed moves: one loop end
+per player to guess, not one per foe. Rows with a team sheet are as before. And
+a foe whose HP was never shown gets its 100/100 by addition, not by a branch
+(2.0 misses; tried alone in 38, where the compiler kept the branch).
+
+The columns and values are the same. Instructions against main:
+vec-env-actions/championsvgc -19.18% to -18.43%, vec-env/gen9singles -17.71% to
+-16.99% (+447 per step, all in the encoder). Time against 41:
+
+| | best | med | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +1.6% | +1.5% [-0.3, +3.4] | 799/1,104 |
+| gen9singles, 1 thread, n = 16 | +1.1% | +1.1% [-1.0, +3.1] | 1,040/1,625 |
+| championsvgc, 1 thread, n = 1024 | +1.2% | +1.3% [-3.9, +6.5] | 108/194 |
+| championsvgc, 4 threads, n = 16 | +1.1% | +1.1% [-0.4, +2.5] | 1,605/2,294 |
+| championsvgc, 4 threads, n = 1024 | +1.7% | +1.5% [+0.2, +3.2] | 343/435 |
+
 ### 41. A second batch of hard-to-predict tests: KEPT
 
 The next places on the model's list (93 misses per env step before, 76 after):

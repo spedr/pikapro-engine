@@ -206,7 +206,12 @@ impl<'a> MonRef<'a> {
         match (self.own_mon, self.left_out(), self.public) {
             (Some(o), _, _) => (o.hp, o.max_hp),
             (None, Some(t), _) => (t.stats[0], t.stats[0]),
-            (None, None, Some(p)) if p.hp.is_known() => (p.hp.hp, p.hp.max),
+            // (Added, not chosen: whether it was shown is hard to predict.)
+            (None, None, Some(p)) => {
+                debug_assert!(p.hp.is_known() || p.hp.hp == 0, "HP of no maximum: {:?}", p.hp);
+                let full = u16::from(!p.hp.is_known()) * FULL_HP;
+                (p.hp.hp + full, p.hp.max + full)
+            }
             _ if self.present() => (FULL_HP, FULL_HP),
             _ => (0, 0),
         }
@@ -459,11 +464,7 @@ impl<'a> MonRef<'a> {
     /// caller that knows which source the row has, the others fold away.
     #[inline(always)]
     pub(crate) fn each_known_move(&self, tables: &Tables, mut f: impl FnMut(usize, MoveId, f32, bool)) {
-        // PP left estimated from what the log shows spent.
-        let shown = |id: MoveId, spent: u8| {
-            let max = tables.move_facts(id).max_pp;
-            if max == 0 { 0.0 } else { f32::from(max.saturating_sub(spent)) / f32::from(max) }
-        };
+        let shown = |id: MoveId, spent: u8| shown_pp(tables, id, spent);
         let own = self.own_mon.map(|o| &o.moves).or(self.left_out().map(|t| &t.moves));
         if let Some(own) = own {
             let request: &[OwnMove] = match self.request.map(|r| &r.moves) {
@@ -493,6 +494,13 @@ impl<'a> MonRef<'a> {
                 f(i, r.id, shown(r.id, r.pp_spent), false);
             }
         }
+    }
+
+    /// Whether all that is known of its moves is what the log shows (a
+    /// foe's, with no team sheet): [`revealed_moves`] has them.
+    #[inline(always)]
+    pub(crate) fn only_revealed(&self) -> bool {
+        !self.own && self.sheet.is_none()
     }
 
     /// Move slot `i`'s PP left, from every source: for
@@ -708,6 +716,36 @@ pub(crate) fn each_row<'a>(view: &PlayerView<'a>, tables: &Tables, out: &mut imp
         let row = left.trailing_zeros() as usize;
         left &= left - 1;
         out.row(foe(row, &mons[row]));
+    }
+}
+
+/// PP left estimated from what the log shows spent ([`MoveInfo::pp_frac`]).
+#[inline(always)]
+fn shown_pp(tables: &Tables, id: MoveId, spent: u8) -> f32 {
+    let max = tables.move_facts(id).max_pp;
+    if max == 0 { 0.0 } else { f32::from(max.saturating_sub(spent)) / f32::from(max) }
+}
+
+/// Calls `f(row, i, move, pp)` with every move slot of the foe rows that
+/// [`MonRef::only_revealed`], as [`MonRef::each_known_move`] does row by row,
+/// in one loop.
+#[inline(always)]
+pub(crate) fn revealed_moves(view: &PlayerView<'_>, tables: &Tables, mut f: impl FnMut(usize, usize, MoveId, f32)) {
+    const _: () = assert!(ROWS * MAX_MOVES <= 32);
+    let sheet = view.public.ots[view.me.foe().index()].as_ref();
+    let mons = &view.foe_side().mons;
+    // A bit per move slot, `MAX_MOVES` per row.
+    let mut known = 0u32;
+    for (row, p) in mons.iter().enumerate().take(ROWS) {
+        let n = if sheet.is_some_and(|s| s.mons.get(row).is_some()) { 0 } else { p.moves.len().min(MAX_MOVES) };
+        known |= ((1 << n) - 1) << (row * MAX_MOVES);
+    }
+    while known != 0 {
+        let at = known.trailing_zeros() as usize;
+        known &= known - 1;
+        let (row, i) = (at / MAX_MOVES, at % MAX_MOVES);
+        let r = &mons[row].moves[i];
+        f(row, i, r.id, shown_pp(tables, r.id, r.pp_spent));
     }
 }
 

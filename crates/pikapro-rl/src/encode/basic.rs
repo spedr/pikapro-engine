@@ -16,10 +16,10 @@
 
 use pikapro::MAX_MOVES;
 use pikapro::state::{SideCondition, Terrain, Weather};
-use pikapro_data::Type;
+use pikapro_data::{MoveId, Type};
 use pikapro_view::{OwnRequest, PlayerView, PublicSide};
 
-use super::ctx::{MonRef, ROWS, Rows, each_row};
+use super::ctx::{MonRef, ROWS, Rows, each_row, revealed_moves};
 use super::{Encoder, flag, one_hot};
 use crate::tables::Tables;
 
@@ -178,16 +178,39 @@ fn mon_row(m: &MonRef<'_>, tables: &Tables, o: &mut [f32; MON]) {
     }
     let at = at + TYPES;
     o[at] = flag(m.terastallized() | m.is_mega());
+    // What a foe revealed is written after all the rows ([`foe_moves`]).
+    if m.only_revealed() {
+        return;
+    }
     let (moves, _) = o[at + 1..].as_chunks_mut::<MOVE>();
     m.each_known_move(tables, |i, id, pp, disabled| {
-        let Some(o) = moves.get_mut(i) else { return };
-        let facts = tables.move_facts(id);
-        o[0] = 1.0;
-        o[1] = f32::from(facts.base_power) / 200.0;
-        one_hot(&mut o[2..2 + TYPES], usize::from(facts.ty));
-        one_hot(&mut o[2 + TYPES..2 + TYPES + CATEGORIES.len()], usize::from(facts.category));
-        o[MOVE - 2] = pp;
-        o[MOVE - 1] = flag(disabled);
+        if let Some(o) = moves.get_mut(i) {
+            move_slot(tables, o, id, pp, disabled);
+        }
+    });
+}
+
+/// A known move slot (`o`: zero).
+#[inline(always)]
+fn move_slot(tables: &Tables, o: &mut [f32; MOVE], id: MoveId, pp: f32, disabled: bool) {
+    let facts = tables.move_facts(id);
+    o[0] = 1.0;
+    o[1] = f32::from(facts.base_power) / 200.0;
+    one_hot(&mut o[2..2 + TYPES], usize::from(facts.ty));
+    one_hot(&mut o[2 + TYPES..2 + TYPES + CATEGORIES.len()], usize::from(facts.category));
+    o[MOVE - 2] = pp;
+    o[MOVE - 1] = flag(disabled);
+}
+
+/// The move slots of the foe rows `rows` that [`mon_row`] leaves. How many
+/// moves a foe has revealed is hard to predict, so there is one loop over
+/// all of them, not one per row.
+fn foe_moves(view: &PlayerView<'_>, tables: &Tables, rows: &mut [[f32; MON]]) {
+    const FIRST: usize = MON - MAX_MOVES * MOVE;
+    revealed_moves(view, tables, |row, i, id, pp| {
+        if let Some(o) = rows.get_mut(row).and_then(|o| o[FIRST..].as_chunks_mut::<MOVE>().0.get_mut(i)) {
+            move_slot(tables, o, id, pp, false);
+        }
     });
 }
 
@@ -261,7 +284,9 @@ impl Encoder for Basic {
     fn encode(&self, view: &PlayerView<'_>, tables: &Tables, out: &mut [f32]) {
         out.fill(0.0);
         let (rows, rest) = out.split_at_mut(2 * ROWS * MON);
-        each_row(view, tables, &mut MonRows { tables, out: rows.as_chunks_mut::<MON>().0 });
+        let rows = rows.as_chunks_mut::<MON>().0;
+        each_row(view, tables, &mut MonRows { tables, out: rows });
+        foe_moves(view, tables, &mut rows[ROWS..]);
         side_row(view.my_side(), &mut rest[..SIDE]);
         side_row(view.foe_side(), &mut rest[SIDE..2 * SIDE]);
         field_row(view, &mut rest[2 * SIDE..]);
