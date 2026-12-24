@@ -205,6 +205,48 @@ battle-sets only).
 
 **What would need a decision:** see "Proposals" below.
 
+## The last five ideas, side by side
+
+54 to 58 were tried one after the other on the last kept code change (`74826a9`)
+and first timed on different sets of workloads. This is all five on the same ones:
+binaries taking turns, median of the pairs, every run listed. "Control" is the
+unchanged source built a second time, so it shows what the bench can't tell from 0.
+
+| workload | threads | 54 | 55 | 56 | 57 | 58 | control |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| VecEnv championsvgc, n = 16 | 1 | +0.21% | -0.31% | -0.35% | -0.10% | +0.53% | |
+| VecEnv championsvgc, n = 1024 | 1 | +0.12, -1.02, -2.17% | -0.98, -2.42, -0.02% | -1.19, -3.37, +0.94% | -0.11, -2.02, -1.31% | -1.52, -0.29, -0.25% | -0.79% |
+| VecEnv gen9singles, n = 16 | 1 | -0.29% | +0.13% | -0.60% | -0.03% | -0.10% | |
+| VecEnv championsvgc, n = 64 | 4 | -0.39% | -0.24% | +0.23% | +0.15% | +0.08% | |
+| VecEnv championsvgc, n = 1024 | 4 | -0.39% | -0.87% | -0.45% | +0.58% | +0.14% | |
+| VecEnv championsvgc, n = 4096 | 4 | +0.82% | +0.66% | -0.50% | -0.16% | -0.04% | |
+| VecEnv gen9singles, n = 4096 | 4 | | | +0.08, +0.63% | | | +0.30, -0.17% |
+| battle/championsvgc | 1 | +0.09% | +0.12% | +0.43% | +0.03, +0.51, -0.27% | -0.11% | +0.49, +0.08% |
+| battle/championsvgc | 4 | -0.28% | +0.70% | -0.08% | -0.35% | +0.09% | |
+| battle/gen9vgc | 1 | -0.01% | +0.09% | +0.31% | +0.71% | +0.14% | |
+| battle/gen9ou | 1 | -0.44% | +0.30% | -0.14% | +0.94, +0.28, +0.71% | +0.89, +0.06, +0.18% | |
+| battle/gen9doubles | 1 | -0.13% | +0.12% | +0.42% | +0.64% | +0.16% | |
+| battle/gen9singles | 1 | -0.22% | -0.09% | +0.17% | +0.68% | +0.42% | |
+| battle-sets/championsvgc | 1 | +0.31% | -0.08% | +0.14% | -0.58% | -0.13% | |
+| `Battle::fork` | 1 | -0.48, -0.19% | -0.92, +0.79% | +0.57, -0.26% | -3.57, -0.93% | -0.84, -0.83% | -0.95% |
+| `Battle::new` | 1 | +1.27, +3.03% | +0.61% | +1.10, +1.63% | -0.26% | +0.74% | +1.03% |
+
+Instructions of player view, basic encoder, legal actions and fork: +0.00% for all
+five, so those have nothing to gain (58 changes how the environment writes its
+masks, not `legal/*`: that phase takes 5 to 6% less at n = 16 and 10 to 19% less at
+n = 1024, which is 0.1% and 0.3 to 0.7% of a step).
+
+**`Battle::new` needed a closer look**, being over 1% for 54 and 56. Turned round,
+against the second build of the same source, 56 is at -0.64% and 54 at +2.39%, still
+over. But 54 runs the same instructions there (+0.00%, +0.01% in two formats): what
+it skips is in the hit loop, which a new battle doesn't reach. So both sides were
+built in three other placements of the code (all functions aligned to 32 bytes, to
+64, and blocks to 32), two runs each: +0.99, +0.96%; +0.00, +1.01%; +0.03,
++0.14%. That is 0.5% on average: the 3% was where the linker put that one binary's
+code. **Learned:** on something as short as `Battle::new` (0.8 us) placement
+alone is worth up to 3%, so a gain below that needs the same comparison in several
+placements. The gains credited there to 16 and 19 (+7% and +14%) are well above it.
+
 ## Proposals (measured, not made)
 
 - **`unsafe` in the pool** (own lasting workers that borrow the caller's buffers;
