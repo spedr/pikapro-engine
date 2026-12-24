@@ -558,6 +558,17 @@ fn visibly_disabled_moves(battle: &Battle, pos: Position) -> u8 {
     let mon = battle.state.at(pos).expect("disabling moves of an active Pokémon");
     let short = !mon.volatiles.has(VISIBLE_DISABLES) && !field::gravity(battle);
     let mut moves = 0;
+    // Nor does it often have a move that disables itself, or used one last
+    // that can't be used twice: asked for all its moves at once.
+    let twice =
+        |m: MoveId| battle.format.dex.moves.get(m.index()).is_some_and(|m| m.flags.contains(MoveFlags::CANT_USE_TWICE));
+    if short
+        && !mon.moves.iter().fold(false, |own, m| own | super::itemmoves::has_own_disable(m.id))
+        && !mon.last_move.is_some_and(twice)
+    {
+        debug_assert!((0..mon.moves.len()).all(|i| !visibly_disabled(battle, pos, i)), "visibly_disabled_moves");
+        return 0;
+    }
     for (i, m) in mon.moves.iter().enumerate() {
         let d = if short { own_or_twice_disabled(battle, &mon, m.id) } else { visibly_disabled_full(battle, pos, i) };
         debug_assert_eq!(d, visibly_disabled(battle, pos, i), "visibly_disabled_moves");

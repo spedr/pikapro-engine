@@ -301,19 +301,32 @@ pub(crate) fn draw_target(battle: &mut Battle, user: Position, move_id: MoveId, 
         get_target(&mut copy, user, move_id, target_type, loc, None);
         copy.rng
     };
-    let draws = battle.format.active_per_side() > 1
-        && match target_type {
-            MoveTarget::User
-            | MoveTarget::All
-            | MoveTarget::AllySide
-            | MoveTarget::AllyTeam
-            | MoveTarget::AdjacentAllyOrSelf => false,
-            MoveTarget::Normal | MoveTarget::Any | MoveTarget::AdjacentFoe if loc > 0 => {
-                !targeting::at_loc(battle, user, loc)
-                    .is_some_and(|p| !targeting::is_fainted(battle, p) && !targeting::commanding_skipped(battle, p))
-            }
-            _ => true,
-        };
+    // Neither the kind of target nor whether the foe aimed at still stands
+    // is easy to predict: all of it is worked out, and only the answer is a
+    // branch.
+    const fn set(targets: &[MoveTarget]) -> u32 {
+        let (mut bits, mut i) = (0, 0);
+        while i < targets.len() {
+            bits |= 1 << targets[i] as u32;
+            i += 1;
+        }
+        bits
+    }
+    const FIXED: u32 = set(&[
+        MoveTarget::User,
+        MoveTarget::All,
+        MoveTarget::AllySide,
+        MoveTarget::AllyTeam,
+        MoveTarget::AdjacentAllyOrSelf,
+    ]);
+    const AIMED: u32 = set(&[MoveTarget::Normal, MoveTarget::Any, MoveTarget::AdjacentFoe]);
+    let draws = battle.format.active_per_side() > 1 && {
+        let kind = 1 << target_type as u32;
+        // The foe at `loc`, if that is 1 or 2.
+        let foe = Position::new(user.side.foe(), (loc as u8).wrapping_sub(1) & 1);
+        let stands = targeting::alive(battle, foe) && !targeting::commanding_skipped(battle, foe);
+        (kind & FIXED == 0) & !((kind & AIMED != 0) & (loc > 0) & stands)
+    };
     if draws {
         get_target(battle, user, move_id, target_type, loc, None);
     }

@@ -1492,11 +1492,12 @@ fn next_turn(battle: &mut Battle) {
     // Pokémon transformed into a Terastallized one), then
     // `runEvent('TrapPokemon')`. Their draws and messages interleave by
     // Pokémon.
+    let on_field = manipulation::on_field(battle);
     for side in SideId::BOTH {
         for slot in 0..battle.format.active_per_side() {
             let pos = Position::new(side, slot as u8);
             volatiles::disable_moves(battle, pos);
-            manipulation::end_turn(battle, pos);
+            manipulation::end_turn(battle, pos, on_field);
             order::end_turn(battle, pos);
             if battle.state.at(pos).is_some() {
                 conditions::trap_pokemon_event(battle, pos);

@@ -926,6 +926,10 @@ pub(crate) fn damaged(battle: &mut Battle, target: Position, user: Position, dat
 /// Pokémon that has left the field is forgotten.
 pub(crate) fn end_turn(battle: &mut Battle) {
     let active_per_side = battle.format.active_per_side();
+    let on_field = |side: &crate::state::SideState, id: u8| {
+        (0..active_per_side.min(crate::MAX_ACTIVE))
+            .fold(false, |on, p| on | (side.active[p].is_some() & (side.team.stored(p).id == id)))
+    };
     // Each side's entries are changed in place, its foe's side read: p1's,
     // then p2's.
     let end = |own: &mut crate::state::SideState, foe: &crate::state::SideState| {
@@ -934,10 +938,15 @@ pub(crate) fn end_turn(battle: &mut Battle) {
             if entries.is_empty() {
                 continue;
             }
-            entries.retain_mut(|d| {
+            // Most often every attacker is still there.
+            let mut gone = false;
+            for d in entries.iter_mut() {
                 d.this_turn = false;
-                (0..active_per_side).any(|p| foe.active[p].is_some() && foe.team[p].id == d.id)
-            });
+                gone |= !on_field(foe, d.id);
+            }
+            if gone {
+                entries.retain(|d| on_field(foe, d.id));
+            }
         }
     };
     let [p1, p2] = &mut battle.state.sides;

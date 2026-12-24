@@ -1405,14 +1405,16 @@ pub(crate) fn quiet_update(battle: &mut Battle) -> bool {
     let held = has(battle.event_filter, EVENT);
     // The speed of the Pokémon in slot `i` (`2 * side + slot`), and as
     // [`active_quiet`] whether it could find a handler (bit `i`). An empty
-    // slot has neither: a speed of its own, which no Pokémon has.
+    // slot has neither: a bit past the speed's makes it one of its own.
+    // (Added, not chosen: a choice compiles to a branch, and which slots
+    // are empty is hard to predict.)
     let look = |i: usize| {
         let side = &battle.state.sides[i >> 1];
         let mon = side.team.stored(i & 1);
         let own = has(memo.masks.mons[i], EVENT) | !memo.mons[i].holds_same(mon);
         let could = (mon.volatiles.bits() & VOLATILE_SOURCES[EVENT as usize] != 0) | held & own;
         let filled = side.active[i & 1].is_some();
-        (if filled { mon.speed } else { i32::MIN + i as i32 }, u8::from(filled & could) << i)
+        (u64::from(mon.speed as u32) | u64::from(!filled) << (32 + i), u8::from(filled & could) << i)
     };
     let ((a, busy_a), (c, busy_c)) = (look(0), look(2));
     let mut could = busy_a | busy_c;

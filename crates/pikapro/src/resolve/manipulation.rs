@@ -1377,33 +1377,33 @@ fn lock_on_residual(battle: &mut Battle, handler: &Handler) -> bool {
     true
 }
 
-/// `endTurn`, for each active Pokémon: `statsRaisedThisTurn` resets (not
-/// before turn 1), and Gen 7+ reveals types that changed unseen
-/// (`apparentType`).
-pub(crate) fn end_turn(battle: &mut Battle, pos: Position) {
-    let first = battle.state.turn == 1;
-    let (side, slot) = (pos.side, pos.slot as usize);
-    // The Pokémon on the field, for pruning `attackedBy`.
-    let mut active = 0u16;
-    if battle.state.side(side).active(slot).is_some_and(|m| m.attacked_by != 0) {
-        for side in SideId::BOTH {
-            for slot in 0..battle.format.active_per_side() {
-                if let Some(m) = battle.state.side(side).active(slot) {
-                    active |= super::power::attacker_bit(side, m.id);
-                }
-            }
+/// The Pokémon in a slot, a bit each ([`super::power::attacker_bit`]).
+pub(crate) fn on_field(battle: &Battle) -> u16 {
+    let mut bits = 0;
+    for side in SideId::BOTH {
+        let s = battle.state.side(side);
+        for slot in 0..battle.format.active_per_side().min(crate::MAX_ACTIVE) {
+            let bit = super::power::attacker_bit(side, s.team.stored(slot).id);
+            bits |= bit * u16::from(s.active[slot].is_some());
         }
     }
+    bits
+}
+
+/// `endTurn`, for each active Pokémon: `statsRaisedThisTurn` resets (not
+/// before turn 1), and Gen 7+ reveals types that changed unseen
+/// (`apparentType`). `on_field`: [`on_field`], for pruning `attackedBy`.
+pub(crate) fn end_turn(battle: &mut Battle, pos: Position, on_field: u16) {
+    let first = battle.state.turn == 1;
+    let (side, slot) = (pos.side, pos.slot as usize);
     let Some(mut mon) = battle.state.side_mut(side).active_mut(slot) else { return };
     if !first {
         mon.volatile_counters.stats_raised_this_turn = false;
     }
     // `if (pokemon.getLastAttackedBy()) pokemon.knownType = true`,
     // then attackers that left the field drop out of `attackedBy`.
-    if mon.attacked_by != 0 {
-        mon.type_unknown = false;
-    }
-    mon.attacked_by &= active;
+    mon.type_unknown &= mon.attacked_by == 0;
+    mon.attacked_by &= on_field;
     // An Illusion shows the types of the Pokémon it looks
     // like (`pokemon.illusion || pokemon`).
     if mon.illusion.is_some() {

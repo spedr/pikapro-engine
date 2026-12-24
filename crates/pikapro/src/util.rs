@@ -224,19 +224,6 @@ impl<T: Copy + Default, const N: usize> StackVec<T, N> {
         }
         self.len = w as u8;
     }
-
-    /// [`StackVec::retain`] with a `keep` that may change the element.
-    #[inline]
-    pub(crate) fn retain_mut(&mut self, mut keep: impl FnMut(&mut T) -> bool) {
-        let mut w = 0;
-        for r in 0..self.len as usize {
-            if keep(&mut self.items[r]) {
-                self.items[w] = self.items[r];
-                w += 1;
-            }
-        }
-        self.len = w as u8;
-    }
 }
 
 impl<T: Copy + Default, const N: usize> Default for StackVec<T, N> {

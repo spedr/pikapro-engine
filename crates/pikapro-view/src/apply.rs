@@ -2449,7 +2449,9 @@ impl PublicTracker {
     /// (`deductPP`'s floor; Pressure against a move out of PP).
     fn spend(&mut self, user: Actor, move_id: MoveId, uses: u8, pp: u8) {
         let Some(mon) = self.mon_mut(user) else { return };
-        let spent = match mon.moves.iter().position(|m| m.id == move_id) {
+        // (All compared: which one it is, is hard to predict.)
+        let same = mon.moves.iter().enumerate().fold(0u32, |same, (i, m)| same | u32::from(m.id == move_id) << i);
+        let spent = match (same != 0).then(|| same.trailing_zeros() as usize) {
             Some(i) => {
                 let m = &mut mon.moves[i];
                 m.uses = m.uses.saturating_add(uses);

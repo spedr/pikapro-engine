@@ -313,7 +313,7 @@ fn on_modify_move(battle: &mut Battle, user: Position, move_id: MoveId, data: &m
 /// Grassy Glide's `onModifyPriority`: the change to the move's priority.
 pub(crate) fn modify_priority(battle: &Battle, user: Position, move_id: MoveId) -> i8 {
     let grassy = battle.state.field.terrain == Some(Terrain::Grassy);
-    i8::from(move_id == ids::GRASSY_GLIDE && grassy && field::is_grounded(battle, user))
+    i8::from((move_id == ids::GRASSY_GLIDE) & grassy && field::is_grounded(battle, user))
 }
 
 /// Beat Up's `move.allies`: the user, and every team member that has not

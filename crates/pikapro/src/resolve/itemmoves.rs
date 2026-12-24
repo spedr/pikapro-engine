@@ -65,6 +65,13 @@ fn item_of(battle: &Battle, pos: Position) -> Option<ItemId> {
     battle.state.side(pos.side).team.get(pos.slot as usize).and_then(|m| m.item)
 }
 
+/// Whether `move_id` has an `onDisableMove` of its own
+/// ([`own_disable_move`]).
+#[inline(always)]
+pub(crate) fn has_own_disable(move_id: MoveId) -> bool {
+    own::has(move_id, own::OWN_DISABLE)
+}
+
 /// Whether `move_id`'s own `onDisableMove` disables it for `mon`: Belch
 /// until a berry was eaten, Stuff Cheeks without a berry. The Champions
 /// mod removes both (the moves just fail) and gives Fake Out and First

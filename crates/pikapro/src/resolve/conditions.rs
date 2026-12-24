@@ -1132,6 +1132,16 @@ pub(crate) fn is_visibly_trapped(battle: &Battle, pos: Position) -> bool {
 #[inline(always)]
 fn trapped(battle: &Battle, pos: Position, hidden: bool) -> bool {
     let Some(m) = battle.state.at(pos) else { return false };
+    // Most often nothing below traps it, and its types don't matter.
+    const TRAPS: u128 = Volatiles::COMMANDING
+        | Volatiles::COMMANDED
+        | Volatiles::TRAPPED
+        | Volatiles::INGRAIN
+        | Volatiles::PARTIALLY_TRAPPED
+        | Volatiles::OCTOLOCK;
+    if !(m.volatiles.has(TRAPS) | (hidden & m.trapped) | (battle.state.field.fairy_lock_turns > 0)) {
+        return false;
+    }
     // Commander's volatiles trap (priority -11, after Shed
     // Shell, without `tryTrap`).
     if m.volatiles.has(Volatiles::COMMANDING | Volatiles::COMMANDED) {

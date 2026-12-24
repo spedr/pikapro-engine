@@ -239,6 +239,40 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 39. Ten hard-to-predict tests of the engine made straight-line: KEPT
+
+Taken from the list of the predictor model made for 38 (119 misses per step of
+vec-env-actions/championsvgc before, 100 after):
+
+- `quiet_update` (36): the compiler had made branches of its choice of a speed
+  for an empty slot; now added as a bit.
+- `next_turn`: `attackedBy` is pruned with one mask of the Pokemon on the field
+  for the whole turn; a Pokemon with no move that disables itself, and none
+  last used that can't be used twice, is told with one test, not per move.
+- `trapped` first asks whether anything could trap at all.
+- `draw_target` works out the kind of target and whether the foe still stands,
+  and branches on the answer only.
+- `run_switch_in` looks up each slot's place in the speed order.
+- `TypeSet::contains`, Grassy Glide's priority, the last attackers still on the
+  field and the tracker's move slot are compared without stopping early.
+
+Instructions go up a little: battle/championsvgc -15.16% to -14.47% against
+main, vec-env-actions/championsvgc -21.04% to -20.60%, vec-env/gen9singles
+-17.85% to -17.76%; battle/gen9ou -16.31% to -16.41%. Time against 38:
+
+| | best | med | wins |
+|---|--:|--:|--:|
+| battle/championsvgc, 1 thread | +3.5% | +4.1% [+1.7, +7.1] | 274/331 |
+| battle/gen9ou, 1 thread | +5.6% | +3.0% [-0.1, +8.5] | 275/370 |
+| battle/gen9doubles, 1 thread | +4.6% | +4.1% [+2.2, +6.1] | 383/443 |
+| championsvgc, 1 thread, n = 16 | +2.9% | +2.9% [+0.3, +6.3] | 529/688 |
+| gen9singles, 1 thread, n = 16 | +1.7% | +1.9% [-0.2, +4.3] | 859/1,187 |
+| championsvgc, 1 thread, n = 1024 | +3.5% | +1.2% [-2.2, +3.7] | 79/127 |
+| championsvgc, 4 threads, n = 1024 | +3.0% | +2.0% [-5.6, +8.6] | 144/256 |
+
+The first of these alone gave +0.6% on env steps and +1.5% on battles. In all
+about 0.15% of an env step per miss removed.
+
 ### 38. The encoder's flags are looked up: KEPT
 
 **The tool.** The simulated predictor of callgrind misses many branches a real

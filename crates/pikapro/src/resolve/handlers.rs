@@ -381,6 +381,14 @@ pub(crate) fn run_residual(battle: &mut Battle) {
 pub(crate) fn run_switch_in(battle: &mut Battle, switchers: &[Position], speed_order: &[Position]) {
     let mut handlers = Handlers::new();
     let per_half = battle.format.active_per_side() as i32;
+    // By slot (`2 * side + slot`): its place in `speed_order` (0 if it has
+    // none), and whether it is one of the `switchers`.
+    let slot_of = |p: &Position| (p.side.index() * 2 + p.slot as usize) & 3;
+    let mut places = [0; 4];
+    for (i, p) in speed_order.iter().enumerate() {
+        places[slot_of(p)] = i as i32;
+    }
+    let came_in = switchers.iter().fold(0, |bits, p| bits | 1u32 << slot_of(p));
     for side in SideId::BOTH {
         let team_len = battle.state.side(side).team.len();
         for slot in 0..battle.format.active_per_side().min(team_len) {
@@ -388,10 +396,11 @@ pub(crate) fn run_switch_in(battle: &mut Battle, switchers: &[Position], speed_o
             // in the other slot as well (`OrderState::stale_active`), whose
             // handlers are collected twice.
             let pos = Position::new(side, super::field_index(battle, side, slot) as u8);
-            let index = speed_order.iter().position(|&p| p == pos).unwrap_or(0) as i32;
+            let index = places[slot_of(&pos)];
+            debug_assert_eq!(index as usize, speed_order.iter().position(|&p| p == pos).unwrap_or(0));
             let speed = battle.state.side(side).team[pos.slot as usize].speed * 4 - index * 2 / per_half;
             events::field_event_handlers(battle, Event::SwitchIn, pos, EventPrefix::Any, speed, &mut handlers);
-            if !switchers.contains(&pos) {
+            if came_in & 1 << slot_of(&pos) == 0 {
                 continue;
             }
             events::field_event_handlers(battle, Event::SwitchIn, pos, EventPrefix::On, speed, &mut handlers);

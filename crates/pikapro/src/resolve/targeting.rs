@@ -54,7 +54,7 @@ pub(crate) fn is_fainted(battle: &Battle, pos: Position) -> bool {
         || battle.order.stale_slots & 1 << (pos.side.index() * 2 + pos.slot as usize) != 0
 }
 
-fn alive(battle: &Battle, pos: Position) -> bool {
+pub(crate) fn alive(battle: &Battle, pos: Position) -> bool {
     held(battle, pos) && !is_fainted(battle, pos)
 }
 
