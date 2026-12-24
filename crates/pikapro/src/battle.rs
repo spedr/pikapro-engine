@@ -189,9 +189,12 @@ impl Battle {
         for team in &teams {
             team.validate(&format)?;
         }
-        let mut battle = Battle::blank(format, options);
-        battle.set_up([&teams[0], &teams[1]]);
-        Ok(battle)
+        // Set up where it is returned, in the `Result`: no copy into it.
+        let mut battle = Ok(Battle::blank(format, options));
+        if let Ok(battle) = &mut battle {
+            battle.set_up([&teams[0], &teams[1]]);
+        }
+        battle
     }
 
     /// Starts a new battle in this one's place, in its format: afterwards
@@ -218,7 +221,7 @@ impl Battle {
         Battle {
             rng: options.rng(),
             seed: options.seed,
-            state: BattleState::default(),
+            state: BattleState::blank(),
             requests: [Request::Wait; 2],
             pending: [None; 2],
             log: EventLog::new(options.log_events),

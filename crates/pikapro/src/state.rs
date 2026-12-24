@@ -2269,7 +2269,17 @@ impl Default for BattleState {
     }
 }
 
+/// [`BattleState::default`], made once: a copy of it is one `memcpy`, where
+/// making it copies each Pokémon and each side several times.
+static BLANK: std::sync::LazyLock<BattleState> = std::sync::LazyLock::new(BattleState::default);
+
 impl BattleState {
+    /// [`BattleState::default`], for a new battle.
+    #[inline(always)]
+    pub(crate) fn blank() -> BattleState {
+        *BLANK
+    }
+
     /// `*self = BattleState::default()`, written in place.
     pub(crate) fn reset(&mut self) {
         // Every field, by name: a new one must be reset here.
