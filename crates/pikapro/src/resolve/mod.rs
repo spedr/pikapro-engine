@@ -452,15 +452,7 @@ fn run_action(battle: &mut Battle, action: Action) {
             // Pokémon whose speed `update_speed` computed without sorting
             // handlers takes the speed it stored.
             let fresh = update_speed(battle);
-            with_fresh_speeds(battle, fresh, |battle| {
-                for i in 0..battle.queue.as_slice().len() {
-                    let queued = battle.queue.as_slice()[i];
-                    if queued.mon.is_some() {
-                        let speed = queue::get_action_speed(battle, &queued);
-                        battle.queue.as_mut_slice()[i].set_speed(speed);
-                    }
-                }
-            });
+            with_fresh_speeds(battle, fresh, queue::refresh_speeds);
         });
         queue::sort(battle);
     }

@@ -757,6 +757,34 @@ pub(crate) fn targets_self(battle: &Battle, move_id: MoveId, mon: Option<MonRef>
 /// A Pokémon whose slot is in `Battle::fresh_speeds` takes the speed it
 /// stored: computing it again gives the same speed and draws nothing.
 pub(crate) fn get_action_speed(battle: &mut Battle, action: &Action) -> ActionSpeed {
+    let quiet = super::events::filtered(battle, pikapro_data::Event::ModifyPriority);
+    action_speed(battle, action, quiet, order::standing)
+}
+
+/// [`get_action_speed`] of every queued action, stored in each: Gen 8+'s
+/// refresh before a move. Nothing in here changes what stands on the field
+/// or which events have handlers: both are worked out once.
+pub(crate) fn refresh_speeds(battle: &mut Battle) {
+    let quiet = super::events::filtered(battle, pikapro_data::Event::ModifyPriority);
+    let standing = SideId::BOTH.map(|side| order::standing(battle, side));
+    for i in 0..battle.queue.as_slice().len() {
+        let queued = battle.queue.as_slice()[i];
+        if queued.mon.is_some() {
+            let speed = action_speed(battle, &queued, quiet, |_, side| standing[side.index()]);
+            battle.queue.as_mut_slice()[i].set_speed(speed);
+        }
+    }
+}
+
+/// [`get_action_speed`]. `quiet`: nothing handles `ModifyPriority`;
+/// `standing`: [`order::standing`].
+#[inline(always)]
+fn action_speed(
+    battle: &mut Battle,
+    action: &Action,
+    quiet: bool,
+    standing: impl Fn(&Battle, SideId) -> u32,
+) -> ActionSpeed {
     let pos = action.mon.and_then(|m| position_of_mon(battle, m));
     let mut priority = action.priority;
     if let (ActionKind::Move { move_id, target_loc, .. }, Some(_)) = (action.kind, action.mon) {
@@ -767,8 +795,9 @@ pub(crate) fn get_action_speed(battle: &mut Battle, action: &Action) -> ActionSp
             // `runEvent('ModifyPriority', pokemon, target, move, priority)`
             // (Prankster, Gale Wings, Triage), the target's only reader.
             let event = pikapro_data::Event::ModifyPriority;
-            if super::events::filtered(battle, event) {
-                order::draw_target(battle, user, move_id, target_type, target_loc);
+            if quiet {
+                let foes = standing(battle, user.side.foe());
+                order::draw_target(battle, foes, user, move_id, target_type, target_loc);
                 priority += super::power::modify_priority(battle, user, move_id);
             } else {
                 let target = order::get_target(battle, user, move_id, target_type, target_loc, None);
@@ -894,10 +923,21 @@ pub(crate) fn sort(battle: &mut Battle) {
     };
     let mut keys = [0u64; 8];
     let mut rank = [0u8; 8];
+    // Already in order, no two equal (as most often when the actions left
+    // only had their speeds refreshed): nothing moves.
+    let mut ordered = true;
+    for i in 0..len {
+        keys[i] = list[i].sort_key();
+        ordered &= i == 0 || keys[i - 1] < keys[i];
+    }
+    if ordered {
+        #[cfg(debug_assertions)]
+        assert!(check[..len] == *list && check_rng == battle.rng, "a queue in order is left as it is");
+        return;
+    }
     let mut tie = false;
     for i in 0..len {
-        let key = list[i].sort_key();
-        keys[i] = key;
+        let key = keys[i];
         for j in 0..i {
             let before = u8::from(key < keys[j]);
             tie |= key == keys[j];

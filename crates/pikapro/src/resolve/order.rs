@@ -294,11 +294,32 @@ pub(crate) fn get_target(
     targeting::get_target(battle, user, target_type, loc)
 }
 
+/// The active Pokémon of `side` that stand, a bit per slot, for
+/// [`draw_target`].
+#[inline(always)]
+pub(crate) fn standing(battle: &Battle, side: SideId) -> u32 {
+    let stands = |slot: u8| {
+        let pos = Position::new(side, slot);
+        u32::from(targeting::alive(battle, pos) & !targeting::commanding_skipped(battle, pos)) << slot
+    };
+    stands(0) | stands(1)
+}
+
 /// The draws of [`get_target`] without an original target, for a caller
 /// that never reads the target. Most queued moves draw nothing (singles, a
 /// target that still stands, a move on its user) and are told apart here.
-#[inline]
-pub(crate) fn draw_target(battle: &mut Battle, user: Position, move_id: MoveId, target_type: MoveTarget, loc: Loc) {
+///
+/// `foes`: [`standing`] of the user's foes.
+#[inline(always)]
+pub(crate) fn draw_target(
+    battle: &mut Battle,
+    foes: u32,
+    user: Position,
+    move_id: MoveId,
+    target_type: MoveTarget,
+    loc: Loc,
+) {
+    debug_assert_eq!(foes, standing(battle, user.side.foe()));
     #[cfg(debug_assertions)]
     let expected = {
         let mut copy = battle.clone();
@@ -330,12 +351,6 @@ pub(crate) fn draw_target(battle: &mut Battle, user: Position, move_id: MoveId, 
     const AT_ALLY: u32 = set(&[MoveTarget::Normal, MoveTarget::Any, MoveTarget::AdjacentAlly, MoveTarget::Scripted]);
     if battle.format.active_per_side() > 1 {
         let kind = 1 << target_type as u32;
-        // The foes that stand, a bit each.
-        let stands = |slot: u8| {
-            let foe = Position::new(user.side.foe(), slot);
-            u32::from(targeting::alive(battle, foe) & !targeting::commanding_skipped(battle, foe)) << slot
-        };
-        let foes = stands(0) | stands(1);
         let aimed = kind & AIMED != 0;
         // (`loc` 1 or 2 is a foe's slot.)
         let there = (loc > 0) & (foes >> ((loc as u8).wrapping_sub(1) & 1) & 1 != 0);

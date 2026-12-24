@@ -239,6 +239,41 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 45. The queue's refresh works out once what its actions share: KEPT (small)
+
+Before each move Gen 8+ refreshes every queued action's speed and priority and
+sorts again. Each action worked out for itself which foes stand and whether
+anything handles `ModifyPriority`, though nothing changes in between: both are
+now worked out once (`queue::refresh_speeds`). And `queue::sort` leaves a queue
+whose keys already rise strictly: no two are equal, so the sort would draw
+nothing (debug builds check that against `speed_sort`).
+
+Instructions against main: vec-env-actions/championsvgc -17.58% to -18.33%,
+battle/championsvgc -11.34% to -12.60%, battle/gen9ou -16.36% to -16.75%,
+vec-env/gen9singles -16.59% to -16.94%. Time against 43, on a machine noisier
+than before, so the quartiles include 0; the wins are far from chance and every
+workload agrees with the instructions:
+
+| | best | med | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +0.4% | +0.8% [-3.0, +4.8] | 915/1,583 |
+| battle/championsvgc, 1 thread | -2.9% | +0.7% [-2.6, +4.1] | 451/763 |
+| gen9singles, 1 thread, n = 16 | +0.6% | +0.6% [-1.2, +2.6] | 1,018/1,700 |
+| battle/gen9doubles, 1 thread | +2.6% | +0.2% [-2.7, +3.0] | 339/632 |
+| battle/gen9ou, 1 thread | +3.1% | -0.4% [-3.1, +2.9] | 248/562 |
+| championsvgc, 4 threads, n = 1024 | +0.2% | +0.2% [-4.6, +4.1] | 203/394 |
+
+### 44. The encoder's divisions from tables: DROPPED
+
+A fresh profile (`samp.py`, 2026-12-24) puts samples on the lines after the
+encoder's divisions: base power / 200 and PP / max PP, some 40 per encoded
+player. Tables made at compile time with the same division (a test compared all
+65,536 PP pairs bit for bit) replaced them. championsvgc n = 16 +0.6% best,
+-0.5% med; gen9singles -0.3% / -0.3%; n = 1024 -0.3% / -0.5%, and 0.4% to 0.6%
+more instructions. The divisions don't depend on each other and the core
+already runs them behind everything else: samples after a division show where it
+is waited for at retirement, not time that goes away with it.
+
 ### 43. A third batch of hard-to-predict tests: KEPT
 
 Again from the top of the model's list (75.8 misses per env step at 41, 56.5
