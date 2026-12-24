@@ -141,7 +141,9 @@ impl Tables {
     /// A move's packed facts.
     #[inline]
     pub fn move_facts(&self, id: MoveId) -> MoveFacts {
-        self.data.move_facts.get(id.index()).copied().unwrap_or_default()
+        // (Chosen as a reference: one value, not one per field.)
+        static NONE: MoveFacts = MoveFacts { base_power: 0, ty: 0, category: 0, accuracy: 0, max_pp: 0, priority: 0 };
+        *self.data.move_facts.get(id.index()).unwrap_or(&NONE)
     }
 
     /// The types known of a Pokémon whose forme team preview hid, shown as

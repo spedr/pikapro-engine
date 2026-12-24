@@ -71,7 +71,10 @@ pub fn one_hot(out: &mut [f32], k: usize) {
 /// `1.0` or `0.0`.
 #[inline]
 pub fn flag(b: bool) -> f32 {
-    f32::from(u8::from(b))
+    // Looked up: x86-64 makes a conversion of a `bool` (or a choice between
+    // two floats) a branch, and most flags are hard to predict.
+    static FLAGS: [f32; 2] = [0.0, 1.0];
+    FLAGS[usize::from(b)]
 }
 
 #[cfg(test)]

@@ -239,6 +239,47 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 38. The encoder's flags are looked up: KEPT
+
+**The tool.** The simulated predictor of callgrind misses many branches a real
+one learns (see 20), so a better model was made: the superblock trace of
+valgrind's lackey, run through a predictor shaped like a recent Intel core's
+(path history of 194 taken branches, three tagged tables). Its table sizes were
+fitted to changes whose time was known: with 6,000 entries it says 37 is worse
+than 36, with 200,000 it gives 36 and 37 the same time per miss removed (about
+0.3% of an env step). By that model a step of vec-env-actions/championsvgc
+runs 6,675 branches and misses 136 of them.
+
+**What it showed.** On baseline x86-64 `f32::from(u8::from(b))` compiles to a
+branch (SSE has no conditional move), so every flag of an observation was one,
+and so were the arithmetic versions tried first: the compiler sees through
+them. A two-entry table stays a load.
+
+Kept: `encode::flag` reads a table; a side whose conditions are all 0 is
+skipped; a missing second type, weather or terrain writes a place that is
+written again afterwards; `Tables::move_facts` picks a reference, not each
+field. The observation is the same, bit for bit.
+
+Instructions, before and after: vec-env-actions/championsvgc -20.87% to -21.04%
+against main, vec-env/gen9singles -17.88% to -17.85%. Battles do not use it.
+Time against 37:
+
+| | best | med | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +1.7% | +1.4% [-1.0, +3.8] | 493/744 |
+| gen9singles, 1 thread, n = 16 | +2.7% | +2.5% [-2.8, +8.5] | 717/1,092 |
+| championsvgc, 1 thread, n = 1024 | +2.7% | +1.8% [-0.2, +4.1] | 139/194 |
+| championsvgc, 4 threads, n = 1024 | +1.5% | +1.6% [-2.8, +7.3] | 245/383 |
+
+The machine was noisy; a build that differs by one line (the HP) gave +1.4% to
++1.5% and +2.3% to +2.5% at n = 16 on a second run, 602/900 and 1,006/1,405
+pairs. The first n = 1024 run (1 thread) gave +0.5% / -0.4%, 55/112 pairs.
+
+Tried and left out: always writing four move slots for a foe, known or not
+(4 misses fewer, but 1,700 instructions more, 600 with a cheaper lookup: no
+clear gain), a table of the side conditions' values, and the shown HP without
+a branch.
+
 ### 37. Residual handlers and tied actions sorted without guessing: KEPT
 
 `speed_sort` compares field by field, and which of two handlers comes first is

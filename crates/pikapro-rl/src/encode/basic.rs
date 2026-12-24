@@ -167,12 +167,13 @@ fn mon_row(m: &MonRef<'_>, tables: &Tables, o: &mut [f32; MON]) {
     let at = at + BOOSTS.len();
     if let Some(t) = m.types_inline(tables) {
         // The row is zero: only its types are written (Stellar and `???`
-        // are past the one-hot, and write nothing). With one type, twice.
-        let types = &mut o[at..at + TYPES];
-        one_hot(types, t.set.primary as usize);
-        one_hot(types, t.set.secondary.unwrap_or(t.set.primary) as usize);
+        // are past the one-hot, and write nothing). A second type it
+        // doesn't have takes the place after the types, which the gimmick
+        // then takes.
+        one_hot(&mut o[at..at + TYPES], t.set.primary as usize);
+        one_hot(&mut o[at..=at + TYPES], t.set.secondary.map_or(TYPES, |t| t as usize).min(TYPES));
         if let Some(a) = t.added {
-            one_hot(types, a as usize);
+            one_hot(&mut o[at..at + TYPES], a as usize);
         }
     }
     let at = at + TYPES;
@@ -217,26 +218,27 @@ fn side_row(s: &PublicSide, o: &mut [f32]) {
     let mut at = 0;
     push(o, &mut at, f32::from(size) / 6.0);
     push(o, &mut at, if size > 0 { f32::from(s.fainted.min(size)) / f32::from(size) } else { 0.0 });
-    push(o, &mut at, flag(s.tera_used || s.mega_used));
-    for c in SideCondition::ALL {
-        // A condition the side doesn't have is 0, as the row is.
+    push(o, &mut at, flag(s.tera_used | s.mega_used));
+    // A condition the side doesn't have is 0, as the row is; most have none.
+    if s.conditions.iter().fold(0, |up, c| up | c.layers) == 0 {
+        return;
+    }
+    for (o, c) in o[at..].iter_mut().zip(SideCondition::ALL) {
         let layers = s.conditions[c as usize].layers;
         if layers > 0 {
-            o[at] = f32::from(layers.min(max_layers(c))) / f32::from(max_layers(c));
+            *o = f32::from(layers.min(max_layers(c))) / f32::from(max_layers(c));
         }
-        at += 1;
     }
 }
 
 fn field_row(view: &PlayerView<'_>, o: &mut [f32]) {
     let f = view.field();
-    if let Some(w) = f.weather {
-        one_hot(&mut o[..WEATHERS.len()], weather_index(w));
-    }
+    // No weather and no terrain take the place after theirs, which is then
+    // written.
     let mut at = WEATHERS.len();
-    if let Some(t) = f.terrain {
-        one_hot(&mut o[at..at + TERRAINS.len()], terrain_index(t));
-    }
+    one_hot(&mut o[..=at], f.weather.map_or(WEATHERS.len(), weather_index));
+    o[at] = 0.0;
+    one_hot(&mut o[at..=at + TERRAINS.len()], f.terrain.map_or(TERRAINS.len(), terrain_index));
     at += TERRAINS.len();
     for on in [f.trick_room, f.gravity, f.magic_room, f.wonder_room].map(|t| t.is_some()) {
         push(o, &mut at, flag(on));

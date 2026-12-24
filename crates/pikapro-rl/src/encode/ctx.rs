@@ -288,7 +288,7 @@ impl<'a> MonRef<'a> {
 
     pub fn is_fainted(&self) -> bool {
         match self.own_mon {
-            Some(o) => o.hp == 0 && o.max_hp > 0,
+            Some(o) => (o.hp == 0) & (o.max_hp > 0),
             None if self.left_out().is_some() => false,
             None => self.flag(MonFlags::FAINTED),
         }
