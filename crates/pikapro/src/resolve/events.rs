@@ -1389,6 +1389,53 @@ pub(crate) fn each_event_run(battle: &mut Battle, event: Event, effect: Effect, 
     each_event_handlers(battle, event, effect, order, at, relevant);
 }
 
+/// `eachEvent('Update')` when no handler would run, or only ones that do
+/// nothing now ([`update_idle`]): makes its sort's draws, for equal speeds,
+/// and returns true. Told with one test for all the Pokémon together; else
+/// it does nothing and returns false, and [`each_event_run`] decides.
+#[inline(always)]
+pub(crate) fn quiet_update(battle: &mut Battle) -> bool {
+    const EVENT: Event = Event::Update;
+    const _: () = assert!(!prefixed(EVENT) && crate::MAX_ACTIVE == 2);
+    const _: () = assert!(!has(STATUS_EVENTS | SIDE_EVENTS | SLOT_EVENTS | FIELD_EVENTS, EVENT));
+    if battle.order.revived_in_slot {
+        return false;
+    }
+    let memo = &battle.masks_memo;
+    let held = has(battle.event_filter, EVENT);
+    // The speed of the Pokémon in slot `i` (`2 * side + slot`), and as
+    // [`active_quiet`] whether it could find a handler (bit `i`). An empty
+    // slot has neither: a speed of its own, which no Pokémon has.
+    let look = |i: usize| {
+        let side = &battle.state.sides[i >> 1];
+        let mon = side.team.stored(i & 1);
+        let own = has(memo.masks.mons[i], EVENT) | !memo.mons[i].holds_same(mon);
+        let could = (mon.volatiles.bits() & VOLATILE_SOURCES[EVENT as usize] != 0) | held & own;
+        let filled = side.active[i & 1].is_some();
+        (if filled { mon.speed } else { i32::MIN + i as i32 }, u8::from(filled & could) << i)
+    };
+    let ((a, busy_a), (c, busy_c)) = (look(0), look(2));
+    let mut could = busy_a | busy_c;
+    // The pairs with equal speeds.
+    let mut pairs = u32::from(a == c);
+    if battle.format.active_per_side() > 1 {
+        let ((b, busy_b), (d, busy_d)) = (look(1), look(3));
+        could |= busy_b | busy_d;
+        pairs += u32::from(b == a) + u32::from(b == c) + u32::from(d == a) + u32::from(d == b) + u32::from(d == c);
+    }
+    while could != 0 {
+        let i = could.trailing_zeros() as usize;
+        if !update_idle(battle, Position::new(SideId::BOTH[i >> 1 & 1], i as u8 & 1)) {
+            return false;
+        }
+        could &= could - 1;
+    }
+    if pairs != 0 {
+        super::queue::draw_ties(pairs, &mut battle.rng);
+    }
+    true
+}
+
 /// Whether `event`, one that no side, slot or field condition handles and
 /// that has no prefixed handlers, would run no handler on any active
 /// Pokémon (or one that does nothing now, [`update_idle`]). It looks at the

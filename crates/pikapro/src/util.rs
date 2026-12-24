@@ -75,6 +75,13 @@ impl<T: Copy + Default, const N: usize> StackVec<T, N> {
         &self.items[index]
     }
 
+    /// The element at `index`, or past the length what the list's storage
+    /// holds there (a default element, or one that was removed).
+    #[inline(always)]
+    pub(crate) fn stored(&self, index: usize) -> &T {
+        &self.items[index]
+    }
+
     /// [`StackVec::in_capacity`], mutably.
     #[inline(always)]
     pub(crate) fn in_capacity_mut(&mut self, index: usize) -> &mut T {

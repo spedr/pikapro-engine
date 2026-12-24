@@ -725,6 +725,22 @@ fn active_order(battle: &Battle, order: &mut [(Position, i32); 2 * MAX_ACTIVE]) 
 /// copy of [`each_event`], with the event's tests folded: it runs after
 /// every action and every hit, and almost never finds a handler.
 pub(crate) fn each_update(battle: &mut Battle) {
+    #[cfg(debug_assertions)]
+    let before = battle.clone();
+    if !events::quiet_update(battle) {
+        return each_update_run(battle);
+    }
+    #[cfg(debug_assertions)]
+    {
+        let mut copy = before;
+        each_update_run(&mut copy);
+        assert!(copy.state == battle.state && copy.rng == battle.rng, "an `Update` was found quiet, but isn't");
+    }
+}
+
+/// [`each_update`] when it may do something.
+#[inline(never)]
+fn each_update_run(battle: &mut Battle) {
     let mut order = [(Position::default(), 0); 2 * MAX_ACTIVE];
     let n = active_order(battle, &mut order);
     events::each_event_run(battle, pikapro_data::Event::Update, events::Effect::None, &mut order[..n]);

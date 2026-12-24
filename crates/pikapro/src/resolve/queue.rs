@@ -441,12 +441,26 @@ fn speed_sort_by_speed_draws_long(list: &[(Position, i32)], rng: &mut BattleRng)
     assert!((3..=4).contains(&len), "speed_sort_by_speed_draws: {len} Pokémon");
     #[cfg(debug_assertions)]
     let mut check_rng = rng.clone();
-    let eq = |a: &(Position, i32), b: &(Position, i32)| usize::from(a.1 == b.1);
+    let eq = |a: &(Position, i32), b: &(Position, i32)| u32::from(a.1 == b.1);
     let pairs = match list {
         [a, b, c] => eq(a, b) + eq(a, c) + eq(b, c),
         [a, b, c, d] => eq(a, b) + eq(a, c) + eq(a, d) + eq(b, c) + eq(b, d) + eq(c, d),
         _ => unreachable!("checked above"),
     };
+    draw_ties(pairs, rng);
+    #[cfg(debug_assertions)]
+    {
+        let mut copy = [(Position::default(), 0); 4];
+        copy[..len].copy_from_slice(list);
+        speed_sort(&mut copy[..len], &mut check_rng, |a, b| b.1.cmp(&a.1));
+        debug_assert!(check_rng == *rng, "speed_sort_by_speed_draws draws as speed_sort");
+    }
+}
+
+/// The draws of a speed sort of up to four Pokémon, `pairs` pairs of which
+/// have equal speeds ([`speed_sort_by_speed_draws_long`]).
+#[inline]
+pub(crate) fn draw_ties(pairs: u32, rng: &mut BattleRng) {
     match pairs {
         0 => {}
         1 => rng.shuffle(&mut [(); 2]),
@@ -456,13 +470,6 @@ fn speed_sort_by_speed_draws_long(list: &[(Position, i32)], rng: &mut BattleRng)
         }
         3 => rng.shuffle(&mut [(); 3]),
         _ => rng.shuffle(&mut [(); 4]),
-    }
-    #[cfg(debug_assertions)]
-    {
-        let mut copy = [(Position::default(), 0); 4];
-        copy[..len].copy_from_slice(list);
-        speed_sort(&mut copy[..len], &mut check_rng, |a, b| b.1.cmp(&a.1));
-        debug_assert!(check_rng == *rng, "speed_sort_by_speed_draws draws as speed_sort");
     }
 }
 

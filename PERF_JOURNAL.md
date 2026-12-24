@@ -239,6 +239,50 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 36. `eachEvent('Update')` is one test, not four in turn: KEPT
+
+It runs 13.7 times per step of battle/championsvgc and nearly always does
+nothing. It listed the active Pokemon and their speeds, asked each in turn
+whether it could find a handler, then compared the speeds pair by pair, all
+with branches that depend on the battle: which slots are empty, who holds a
+berry, which speeds are tied (in 7 of the 13.7 calls, the sides playing the
+same team). `events::quiet_update` works out the four answers and the number of
+tied pairs without a branch, then makes the ties' draws. Only 0.3 calls a step
+now reach the general code. Debug builds run that too, on a copy, and compare.
+
+Two versions on the way: one that gave up on a tie or an empty slot was no
+better than before (+0.9% instructions; three calls in four gave up), one that
+gave up on an empty slot only gained half as much.
+
+The instructions are the same (battle/championsvgc -15.39% to -15.52% against
+main, vec-env-actions -21.01% to -21.09%, gen9singles -17.97% to -18.20%): the
+gain is in mispredicted branches. Time against 34 (best / med [quartiles]):
+
+| | best | med | wins |
+|---|--:|--:|--:|
+| battle/championsvgc, 1 thread | +3.1% | +2.1% [+1.4, +2.9] | 315/335 |
+| battle/gen9ou, 1 thread | +1.7% | +1.8% [+1.1, +2.5] | 393/420 |
+| battle/gen9doubles, 1 thread | +2.1% | +2.1% [+1.4, +2.9] | 423/450 |
+| championsvgc, 1 thread, n = 16 | +2.3% | +2.0% [+1.0, +3.1] | 655/721 |
+| gen9singles, 1 thread, n = 16 | +0.9% | +1.4% [+0.1, +2.7] | 949/1,222 |
+| championsvgc, 1 thread, n = 1024 | +2.6% | +2.1% [-1.2, +4.8] | 104/156 |
+| championsvgc, 4 threads, n = 1024 | +1.8% | +1.5% [-0.2, +3.5] | 216/300 |
+
+How it was found: a function's share of the sampled time against its share of
+the instructions. Where the first is larger, something other than the number
+of instructions costs. That list, not the instruction profile, is now the one
+to work from.
+
+### 35. One borrow for the Python step's buffers: DROPPED (not written)
+
+A Python `VecEnv.step` was timed in parts. The call around the Rust step takes
+2.9 us at n = 16 (3.2% of the call), 7 us at 64, 19 us at 256 and 36 us at 1024
+(0.5%): it grows because the interpreter's own memory is no longer in the cache
+after a large step. Of that, borrowing and releasing the 13 arrays is 1.3, 2.3,
+4.3 and 5.4 us; `step`'s argument checks are 0.16 us. One array per dtype with
+views into it would save about 60% of the borrows: at most 1% of a call at
+n = 64 on 4 threads, 0.3% at n = 256, and `bind_buffers` would need both ways.
+
 ### 34. The event tracker asks less per line: KEPT
 
 The tracker behind both players' views takes about 7% of a step, and `view/*`
