@@ -30,6 +30,31 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   which had the same fields and variants. Code that uses them compiles as
   before, except a trait implemented for both of a pair (drop one). Their
   `Debug` output shows the engine's names.
+- The order, durations and data of a Pokémon's volatile conditions are
+  kept per active slot, not per Pokémon: `SideState::volatile_counters`
+  replaces `PokemonState::volatile_counters`. `BattleState::at` and
+  `SideState::active` (and their `_mut`) return a `Mon` or a `MonMut`, a
+  Pokémon with its slot's counters, instead of a reference to its
+  `PokemonState`. A battle is a fifth smaller (6.7 KB) and forks 17%
+  faster. To migrate:
+  - Fields and methods of `PokemonState` are reached through a `Mon` as
+    before, and so is `volatile_counters`. Where a `&PokemonState` is
+    asked for, pass `&mon`; to copy it, `*mon`. A binding that is changed
+    through needs `let mut`.
+  - From a team position, `side.team[i].volatile_counters` is
+    `side.mon(i).volatile_counters` (new counters for a benched Pokémon);
+    `SideState::in_slot`, `in_slot_mut`, `get` and `mons` are new too.
+  - `volatiles.set(mask)` and `volatiles.clear(mask)` are
+    `mon.set_volatiles(mask)` and `mon.clear_volatiles(mask)` on a
+    `MonMut`; `volatiles.in_order()` is `volatile_counters.order.iter()`.
+  - Moved from `VolatileCounters` to `PokemonState`, under the same name:
+    `ability_order`, `item_order`, `ability_state`, `item_state`,
+    `added_type`, `type_unknown`, `apparent_types`, `times_attacked`,
+    `damaged_by` and `attacked_by`. `VolatileCounters::types` is
+    `PokemonState::changed_types`. `TransformBase::species` and
+    `own_species` are `PokemonState::transformed_into` and `own_species`,
+    meaningful while `Volatiles::TRANSFORMED` is set.
+  - `pikapro_view::check::check_row` takes a `Mon`.
 - `pikapro_rl::env::EnvConfig` has a new public field, `step_threads`: what
   runs a `VecEnv` call that writes straight into the caller's buffers. To
   migrate a struct literal that lists every field, add

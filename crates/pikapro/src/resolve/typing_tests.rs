@@ -139,7 +139,7 @@ fn move_types_match_the_pipeline() {
         while !b.is_over() && decisions < 400 {
             for side in SideId::BOTH {
                 for slot in 0..format.active_per_side() {
-                    let Some(mon) = b.state().side(side).active(slot).copied() else { continue };
+                    let Some(mon) = b.state().side(side).active(slot).map(|m| *m) else { continue };
                     if mon.is_fainted() {
                         continue;
                     }

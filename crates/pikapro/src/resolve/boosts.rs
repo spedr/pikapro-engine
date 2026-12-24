@@ -60,7 +60,7 @@ pub(crate) fn steal_positive_boosts(battle: &mut Battle, user: Position, target:
     let effect = battle.order.source_effect.filter(|&m| super::order::calls_moves(battle.format.dex, m));
     let effect = effect.map_or(Effect::Condition(events::Condition::Other), Effect::Move);
     boost_from(battle, user, stolen, Some(user), effect, false, false);
-    if let Some(mon) = battle.state.at_mut(target) {
+    if let Some(mut mon) = battle.state.at_mut(target) {
         for (id, &n) in BoostId::ALL.iter().zip(&stolen.stages) {
             if n > 0 {
                 *stage_mut(&mut mon.boosts, *id) = 0;
@@ -101,7 +101,7 @@ pub(crate) fn boost_from(
     let mut success = false;
     let mut boosted = is_secondary;
     for (id, requested) in relay.iter() {
-        let Some(mon) = battle.state.at_mut(target) else { break };
+        let Some(mut mon) = battle.state.at_mut(target) else { break };
         let stage = stage_mut(&mut mon.boosts, id);
         // `boostBy`.
         let delta = (*stage + requested).clamp(-6, 6) - *stage;

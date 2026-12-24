@@ -47,17 +47,14 @@ impl PokemonState {
         // to its target's: a Pokémon that Mega Evolves after transforming
         // weighs what the Mega forme weighs (`weighthg`), and species
         // checks see it.
-        if self.volatiles.has(Volatiles::TRANSFORMED)
-            && let Some(base) = &mut self.volatile_counters.transform
-        {
-            base.own_species = species;
-            base.species = species;
+        if self.volatiles.has(Volatiles::TRANSFORMED) {
+            self.own_species = species;
+            self.transformed_into = species;
         }
-        let c = &mut self.volatile_counters;
-        c.types = Some(data.types);
-        c.added_type = None;
-        c.apparent_types = None;
-        c.type_unknown = false;
+        self.changed_types = Some(data.types);
+        self.added_type = None;
+        self.type_unknown = false;
+        self.apparent_types = None;
         manipulation::refresh_types(self);
         for stat in [Stat::Atk, Stat::Def, Stat::SpA, Stat::SpD, Stat::Spe] {
             self.stats[stat] =
@@ -167,9 +164,9 @@ pub(crate) fn forme_change(
         // `Battle::event_filter` either way.
         events::note_held(battle, Some(ability), None);
     }
-    let mon = &mut battle.state.side_mut(pos.side).team[pos.slot as usize];
+    let mut mon = battle.state.side_mut(pos.side).in_slot_mut(pos.slot as usize);
     if mon.terastallized {
-        mon.volatile_counters.type_unknown = false;
+        mon.type_unknown = false;
         // `apparentType = terastallized` (Transform copies it).
         mon.volatile_counters.tera_apparent = true;
     }

@@ -393,7 +393,7 @@ fn sort_by_holder(battle: &Battle, handlers: &mut [Handler]) {
             Holder::Pokemon(pos) if h.volatile() != 0 => battle
                 .state
                 .at(pos)
-                .and_then(|m| m.volatiles.in_order().position(|v| v == h.volatile()))
+                .and_then(|m| m.volatile_counters.order.iter().position(|v| v == h.volatile()))
                 .map_or(usize::MAX - 6, |i| i + 1),
             Holder::Pokemon(_) if matches!(h.effect, Effect::Ability(_)) => usize::MAX - 5,
             Holder::Pokemon(_) if matches!(h.effect, Effect::Item(_)) => usize::MAX - 4,

@@ -294,20 +294,14 @@ impl OwnOverlay {
             let transformed = mon.volatiles.has(Volatiles::TRANSFORMED);
             // `baseStoredStats`: the current forme's (the one it
             // transformed in, if it did), from the set.
-            *stats = match mon.volatile_counters.transform {
-                None if !transformed && mon.species == mon.base_species => {
-                    let st = mon.set_stats;
-                    [st[Stat::Atk], st[Stat::Def], st[Stat::SpA], st[Stat::SpD], st[Stat::Spe]]
-                }
-                t => {
-                    let species = match t {
-                        Some(base) if transformed => base.own_species,
-                        _ => mon.species,
-                    };
-                    let base = format.dex.species(species).base_stats;
-                    [Stat::Atk, Stat::Def, Stat::SpA, Stat::SpD, Stat::Spe]
-                        .map(|st| calc_stat(st, base[st], mon.ivs[st], mon.evs[st], mon.level, mon.nature))
-                }
+            let forme = if transformed { mon.own_species } else { mon.species };
+            *stats = if forme == mon.base_species {
+                let st = mon.set_stats;
+                [st[Stat::Atk], st[Stat::Def], st[Stat::SpA], st[Stat::SpD], st[Stat::Spe]]
+            } else {
+                let base = format.dex.species(forme).base_stats;
+                [Stat::Atk, Stat::Def, Stat::SpA, Stat::SpD, Stat::Spe]
+                    .map(|st| calc_stat(st, base[st], mon.ivs[st], mon.evs[st], mon.level, mon.nature))
             };
             *moves = mon.moves.map_capacity(|m| m.id);
             *item = mon.item;

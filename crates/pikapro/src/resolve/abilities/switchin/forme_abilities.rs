@@ -152,7 +152,7 @@ pub(super) fn run(
         }
         (a::SHIELDS_DOWN, Event::SetStatus, On) => {
             let m = mon(battle, holder);
-            if m.species != s::MINIOR_METEOR || transformed(m) {
+            if m.species != s::MINIOR_METEOR || transformed(&m) {
                 return Some(None);
             }
             if abilities::effect_has_status(battle, ev.effect) {
@@ -162,7 +162,7 @@ pub(super) fn run(
         }
         (a::SHIELDS_DOWN, Event::TryAddVolatile, On) => {
             let m = mon(battle, holder);
-            if m.species != s::MINIOR_METEOR || transformed(m) || ev.relay != Relay::Id(RelayId::Yawn) {
+            if m.species != s::MINIOR_METEOR || transformed(&m) || ev.relay != Relay::Id(RelayId::Yawn) {
                 return Some(None);
             }
             immune(battle, holder, a::SHIELDS_DOWN);
@@ -221,7 +221,7 @@ pub(super) fn run(
         (a::POWER_CONSTRUCT, Event::Residual, On) => {
             let m = mon(battle, holder);
             if base_of(battle, m.base_species) == s::ZYGARDE
-                && !transformed(m)
+                && !transformed(&m)
                 && m.hp > 0
                 && m.species != s::ZYGARDE_COMPLETE
                 && u32::from(m.hp) * 2 <= u32::from(m.max_hp())
@@ -252,7 +252,7 @@ pub(super) fn run(
             let m = mon(battle, holder);
             if ev.effect.move_id() == Some(m::WATER_SHURIKEN)
                 && m.species == s::GRENINJA_ASH
-                && !transformed(m)
+                && !transformed(&m)
                 && let Some(data) = ev.move_mut()
             {
                 data.multihit = Some((3, 3));
@@ -392,7 +392,7 @@ fn move_immunity(battle: &mut Battle, pos: Position, move_id: Option<MoveId>, da
 /// Forme to attack and its Shield Forme for King's Shield.
 fn stance_change(battle: &mut Battle, ev: &EventCtx<'_>, holder: Position) {
     let m = mon(battle, holder);
-    if base_of(battle, m.species) != s::AEGISLASH || transformed(m) {
+    if base_of(battle, m.species) != s::AEGISLASH || transformed(&m) {
         return;
     }
     let (Some(move_id), Some(data)) = (ev.effect.move_id(), ev.move_data()) else { return };
@@ -439,7 +439,7 @@ fn ice_face_restore(battle: &mut Battle, holder: Position) {
 /// above half HP, in its Core form at half or below.
 fn shields_down(battle: &mut Battle, holder: Position, residual: bool) {
     let m = mon(battle, holder);
-    if base_of(battle, m.base_species) != s::MINIOR || transformed(m) || residual && m.hp == 0 {
+    if base_of(battle, m.base_species) != s::MINIOR || transformed(&m) || residual && m.hp == 0 {
         return;
     }
     let meteor = battle.format.dex.species(m.species).forme == "Meteor";
@@ -459,7 +459,7 @@ fn shields_down(battle: &mut Battle, holder: Position, residual: bool) {
 /// in its School Form above a quarter of its HP.
 fn schooling(battle: &mut Battle, holder: Position, residual: bool) {
     let m = mon(battle, holder);
-    if base_of(battle, m.base_species) != s::WISHIWASHI || m.level < 20 || transformed(m) || residual && m.hp == 0 {
+    if base_of(battle, m.base_species) != s::WISHIWASHI || m.level < 20 || transformed(&m) || residual && m.hp == 0 {
         return;
     }
     let effect = implicit_source(battle, a::SCHOOLING);
@@ -485,7 +485,7 @@ fn standard_forme(species: SpeciesId) -> Option<SpeciesId> {
 /// the `zenmode` volatile (its `onStart` takes the Zen forme); above half
 /// in its Zen forme, the volatile ends (its `onEnd` reverts).
 fn zen_mode_residual(battle: &mut Battle, holder: Position) {
-    let m = *mon(battle, holder);
+    let m = mon(battle, holder).copied();
     if base_of(battle, m.base_species) != s::DARMANITAN || transformed(&m) {
         return;
     }
@@ -545,7 +545,7 @@ fn zen_mode_end(battle: &mut Battle, holder: Position) {
 /// follows its `effectiveWeather()`.
 fn forecast(battle: &mut Battle, holder: Position) {
     let m = mon(battle, holder);
-    if base_of(battle, m.base_species) != s::CASTFORM || transformed(m) {
+    if base_of(battle, m.base_species) != s::CASTFORM || transformed(&m) {
         return;
     }
     let species = m.species;
@@ -566,7 +566,7 @@ fn flower_gift(battle: &mut Battle, holder: Position) {
     let m = mon(battle, holder);
     if !events::is_active(battle, holder)
         || base_of(battle, m.base_species) != s::CHERRIM
-        || transformed(m)
+        || transformed(&m)
         || m.hp == 0
     {
         return;
@@ -587,7 +587,7 @@ fn flower_gift(battle: &mut Battle, holder: Position) {
 /// terrain's type, or its base species' types without one.
 fn mimicry(battle: &mut Battle, holder: Position) {
     let terrain = battle.state.field.terrain;
-    let m = *mon(battle, holder);
+    let m = mon(battle, holder).copied();
     let types = match terrain {
         Some(Terrain::Electric) => TypeSet::mono(Type::Electric),
         Some(Terrain::Grassy) => TypeSet::mono(Type::Grass),
@@ -634,7 +634,7 @@ fn battle_bond(battle: &mut Battle, ev: &EventCtx<'_>, holder: Position) {
         let foe = battle.state.side(holder.side.foe());
         (0..foe.team.len()).any(|i| !foe.team[i].is_fainted() || foe.is_active(i as u8))
     };
-    if m.species == s::GRENINJA_BOND && m.hp > 0 && !transformed(m) && foes_left {
+    if m.species == s::GRENINJA_BOND && m.hp > 0 && !transformed(&m) && foes_left {
         let changes = StatBoosts::new([1, 0, 1, 0, 1, 0, 0]);
         boosts::boost_from(battle, holder, changes, Some(holder), Effect::Ability(a::BATTLE_BOND), false, false);
         abilities::activate(battle, holder, a::BATTLE_BOND);
@@ -672,7 +672,7 @@ fn gulp_missile_hit(battle: &mut Battle, ev: &EventCtx<'_>, holder: Position) {
 /// catches prey.
 pub(crate) fn gulp_missile_dive(battle: &mut Battle, user: Position) {
     let m = mon(battle, user);
-    if abilities::has_ability(battle, user, a::GULP_MISSILE) && m.species == s::CRAMORANT && !transformed(m) {
+    if abilities::has_ability(battle, user, a::GULP_MISSILE) && m.species == s::CRAMORANT && !transformed(&m) {
         let forme =
             if u32::from(m.hp) * 2 <= u32::from(m.max_hp()) { s::CRAMORANT_GORGING } else { s::CRAMORANT_GULPING };
         forme::forme_change(battle, user, forme, Effect::Move(m::DIVE), false, false);
@@ -683,7 +683,7 @@ pub(crate) fn gulp_missile_dive(battle: &mut Battle, user: Position) {
 /// takes a damaging hit as resisted (`-activate`), and the rest of the
 /// move's hits too. `total` is the effectiveness so far.
 pub(crate) fn tera_shell(battle: &mut Battle, target: Position, move_id: MoveId, data: &MoveData, total: i8) -> i8 {
-    let m = *mon(battle, target);
+    let m = mon(battle, target).copied();
     // `this.species` (a Pokémon transformed into Terapagos-Terastal).
     if crate::resolve::tera::species_of(&m) != s::TERAPAGOS_TERASTAL
         || !abilities::has_ability(battle, target, a::TERA_SHELL)

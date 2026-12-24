@@ -46,8 +46,8 @@ pub(crate) fn hit_step_accuracy(
         data.accuracy.map(u32::from)
     } else if data.ohko {
         let ice = move_id == ids::SHEER_COLD;
-        let mut acc = if ice && !has_type(attacker, Type::Ice) { 20 } else { 30 };
-        if attacker.level >= defender.level && !(ice && has_type(defender, Type::Ice)) {
+        let mut acc = if ice && !has_type(&attacker, Type::Ice) { 20 } else { 30 };
+        if attacker.level >= defender.level && !(ice && has_type(&defender, Type::Ice)) {
             acc += (attacker.level - defender.level) as u32;
         } else {
             let target_actor = actor(battle, target);

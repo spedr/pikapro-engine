@@ -60,7 +60,8 @@ use super::queue::speed_sort;
 use super::{abilities, conditions, field, items, manipulation, multiturn, order, status};
 use crate::battle::Battle;
 use crate::state::{
-    PokemonState, Position, PseudoWeather, SideCondition, SideId, SlotCondition, Status, Terrain, Volatiles, Weather,
+    Mon, MonMut, PokemonState, Position, PseudoWeather, SideCondition, SideId, SlotCondition, Status, Terrain,
+    Volatiles, Weather,
 };
 use crate::util::StackVec;
 
@@ -840,7 +841,7 @@ pub(crate) fn pokemon_handlers(
     sink: &mut impl Sink,
 ) {
     let side = battle.state.side(pos.side);
-    let Some(mon) = side.team.get(pos.slot as usize) else { return };
+    let Some(mon) = side.get(pos.slot as usize) else { return };
     let holder = Holder::Pokemon(pos);
     let speed = mon.speed;
     if let Some(spec) = status_spec(mon.status, event, prefix) {
@@ -848,14 +849,14 @@ pub(crate) fn pokemon_handlers(
         sink.add(Handler { index, ..h });
     }
     if mon.volatiles.bits() != 0 {
-        for flag in mon.volatiles.in_order() {
+        for flag in mon.volatile_counters.order.iter() {
             if let Some(spec) = volatile_spec(mon, flag, event, prefix) {
                 let h = spec_handler(spec, holder, speed, sub_order::CONDITION, Effect::volatile(flag));
                 sink.add(Handler { volatile_bit: vol(flag), index, ..h });
             }
         }
     }
-    held_handlers(battle, mon, event, prefix, holder, speed, index, sink);
+    held_handlers(battle, &mon, event, prefix, holder, speed, index, sink);
     // `side.slotConditions[pokemon.position]` (none off the field).
     let slot_conditions = side.conditions.slots.get(pos.slot as usize).map_or(&[][..], |s| &s.order[..]);
     for &condition in slot_conditions {
@@ -883,7 +884,7 @@ pub(crate) fn held_handlers(
     if has(ability.events.0, event)
         && let Some(h) = pikapro_data::find_handler(ability.handlers, event, prefix)
     {
-        let (sub, state) = (ability_sub_order(mon.ability), mon.volatile_counters.ability_order);
+        let (sub, state) = (ability_sub_order(mon.ability), mon.ability_order);
         // `resolvePriority`: Magic Bounce's `onAllyTryHitSide` sorts by
         // `pokemon.getStat('spe', true, true)` rather than `pokemon.speed`.
         let bounce = mon.ability == pikapro_data::gen9::abilities::MAGIC_BOUNCE
@@ -898,7 +899,7 @@ pub(crate) fn held_handlers(
         if has(data.events.0, event)
             && let Some(h) = pikapro_data::find_handler(data.handlers, event, prefix)
         {
-            let state = mon.volatile_counters.item_order;
+            let state = mon.item_order;
             let h = held_handler(h, holder, speed, sub_order::ITEM, Effect::Item(item), state);
             sink.add(Handler { index, ..h });
         }
@@ -1136,9 +1137,7 @@ fn sort_left_to_right(list: &mut [Handler]) {
 /// then the holders' `abilityState.effectOrder`; stable, no draws.
 fn sort_redirect(battle: &Battle, list: &mut [Handler]) {
     let ability_order = |h: &Handler| match h.holder {
-        Holder::Pokemon(p) => {
-            battle.state.side(p.side).team.get(p.slot as usize).map(|m| m.volatile_counters.ability_order)
-        }
+        Holder::Pokemon(p) => battle.state.side(p.side).team.get(p.slot as usize).map(|m| m.ability_order),
         _ => None,
     };
     stable_sort(list, |a, b| {
@@ -1820,8 +1819,8 @@ pub(crate) fn add_volatile_flag(
     if !run_event(battle, &mut ev, None).is_truthy() {
         return false;
     }
-    if let Some(mon) = battle.state.at_mut(pos) {
-        mon.volatiles.add(flag);
+    if let Some(mut mon) = battle.state.at_mut(pos) {
+        mon.add_volatile(flag);
     }
     true
 }
@@ -1833,9 +1832,9 @@ pub(crate) fn add_volatile_flag(
 /// Showdown's `delete pokemon.volatiles[id]` has no such check
 /// ([`delete_volatile_flag`]).
 pub(crate) fn remove_volatile_flag(battle: &mut Battle, pos: Position, flag: u128) -> bool {
-    match battle.state.side_mut(pos.side).team.get_mut(pos.slot as usize) {
-        Some(mon) if mon.hp > 0 && mon.volatiles.has(flag) => {
-            mon.volatiles.clear(flag);
+    match battle.state.side_mut(pos.side).in_slot_or_none_mut(pos.slot) {
+        Some(mut mon) if mon.hp > 0 && mon.volatiles.has(flag) => {
+            mon.clear_volatiles(flag);
             true
         }
         _ => false,
@@ -1845,9 +1844,9 @@ pub(crate) fn remove_volatile_flag(battle: &mut Battle, pos: Position, flag: u12
 /// Showdown's `delete pokemon.volatiles[id]`: removes the flag whatever the
 /// Pokémon's HP (Protosynthesis', Quark Drive's and Zen Mode's `onEnd`).
 pub(crate) fn delete_volatile_flag(battle: &mut Battle, pos: Position, flag: u128) -> bool {
-    match battle.state.side_mut(pos.side).team.get_mut(pos.slot as usize) {
-        Some(mon) if mon.volatiles.has(flag) => {
-            mon.volatiles.clear(flag);
+    match battle.state.side_mut(pos.side).in_slot_or_none_mut(pos.slot) {
+        Some(mut mon) if mon.volatiles.has(flag) => {
+            mon.clear_volatiles(flag);
             true
         }
         _ => false,
@@ -1857,7 +1856,7 @@ pub(crate) fn delete_volatile_flag(battle: &mut Battle, pos: Position, flag: u12
 /// Showdown's `pokemon.disableMove(moveid)`: the move can't be chosen (from
 /// a `DisableMove` handler).
 pub(crate) fn disable_move(battle: &mut Battle, pos: Position, move_id: MoveId) {
-    if let Some(mon) = battle.state.at_mut(pos) {
+    if let Some(MonMut { state: mon, .. }) = battle.state.at_mut(pos) {
         for (i, slot) in mon.moves.iter_mut().enumerate() {
             if slot.id == move_id {
                 slot.disabled = true;
@@ -1873,10 +1872,10 @@ pub(crate) fn disable_move(battle: &mut Battle, pos: Position, move_id: MoveId) 
 /// trapped.
 pub(crate) fn try_trap(battle: &mut Battle, pos: Position) -> bool {
     let Some(mon) = battle.state.at(pos) else { return false };
-    if super::conditions::trapping_immune(mon) {
+    if super::conditions::trapping_immune(&mon) {
         return false;
     }
-    if let Some(mon) = battle.state.at_mut(pos) {
+    if let Some(mut mon) = battle.state.at_mut(pos) {
         mon.trapped = true;
     }
     true
@@ -1885,7 +1884,7 @@ pub(crate) fn try_trap(battle: &mut Battle, pos: Position) -> bool {
 /// `pokemon.trapped = pokemon.maybeTrapped = false` from a `TrapPokemon`
 /// handler (Shed Shell, priority -10): nothing traps the Pokémon this turn.
 pub(crate) fn release_trap(battle: &mut Battle, pos: Position) {
-    if let Some(mon) = battle.state.at_mut(pos) {
+    if let Some(mut mon) = battle.state.at_mut(pos) {
         mon.trapped = false;
         mon.trap_released = true;
     }
@@ -2197,12 +2196,8 @@ pub(crate) fn run_field_handler(battle: &mut Battle, event: Event, handler: &Han
     let Holder::Pokemon(pos) = handler.holder else { return run_plain(battle) };
     let Some(mon) = battle.state.side(pos.side).team.get(pos.slot as usize) else { return false };
     let current = match (handler.callback, handler.effect) {
-        (Callback::Held { state, .. }, Effect::Ability(a)) => {
-            mon.ability == a && mon.volatile_counters.ability_order == state
-        }
-        (Callback::Held { state, .. }, Effect::Item(i)) => {
-            mon.item == Some(i) && mon.volatile_counters.item_order == state
-        }
+        (Callback::Held { state, .. }, Effect::Ability(a)) => mon.ability == a && mon.ability_order == state,
+        (Callback::Held { state, .. }, Effect::Item(i)) => mon.item == Some(i) && mon.item_order == state,
         (_, Effect::Status(s)) => status::kind(mon.status) == Some(s),
         _ => handler.volatile() == 0 || mon.volatiles.has(handler.volatile()),
     };
@@ -2771,9 +2766,8 @@ impl Masks {
         battle
             .state
             .side(pos.side)
-            .team
             .get(pos.slot as usize)
-            .is_some_and(|m| has(mon_events(battle.format.dex, m), event))
+            .is_some_and(|m| has(mon_events(battle.format.dex, &m), event))
     }
 
     /// Whether some active Pokémon has an `Ally`, `Foe`, `Any` or `Source`
@@ -3479,8 +3473,8 @@ fn cache(battle: &mut Battle, at: MasksAt) {
 /// from that slot.
 #[inline]
 fn slot_masks(dex: &Dex, side: &crate::state::SideState, slot: usize) -> (u128, u128) {
-    let mon = &side.team[slot];
-    let mut mask = mon_events(dex, mon);
+    let mon = side.in_slot(slot);
+    let mut mask = mon_events(dex, &mon);
     for &c in side.conditions.slots[slot].order.iter() {
         mask |= slot_events(c);
     }
@@ -3504,7 +3498,7 @@ fn mon_events(dex: &Dex, mon: &PokemonState) -> u128 {
 
 /// The events of `mon`'s `Ally`, `Foe`, `Any` and `Source` handlers (a
 /// superset: every event of the volatiles of bit 64 and up).
-fn mon_events_prefixed(dex: &Dex, mon: &PokemonState) -> u128 {
+fn mon_events_prefixed(dex: &Dex, mon: Mon<'_>) -> u128 {
     let mut events = dex.ability(mon.ability).events_prefixed.0;
     if let Some(item) = mon.item {
         events |= dex.item(item).events_prefixed.0;
@@ -3538,7 +3532,7 @@ const _: () = {
 /// rare: a superset such as all its events would make every Pokémon's
 /// event with an `On` handler of it, say Protosynthesis's `ModifySpe`,
 /// look worth collecting for.)
-fn module_volatile_events_prefixed(mon: &PokemonState, flag: u128) -> u128 {
+fn module_volatile_events_prefixed(mon: Mon<'_>, flag: u128) -> u128 {
     let all = volatile_events(flag);
     let mut m = 0;
     let mut bits = all;
@@ -3743,7 +3737,7 @@ pub(crate) fn status_spec(s: Status, event: Event, prefix: EventPrefix) -> Optio
 
 /// A volatile's handler for `event` with `prefix`. The volatiles of bits 64
 /// and up are looked up in the ability and item modules.
-pub(crate) fn volatile_spec(mon: &PokemonState, flag: u128, event: Event, prefix: EventPrefix) -> Option<Spec> {
+pub(crate) fn volatile_spec(mon: Mon<'_>, flag: u128, event: Event, prefix: EventPrefix) -> Option<Spec> {
     match volatile_owner(flag) {
         VolatileOwner::Here => {}
         VolatileOwner::Held => return items::held::volatile_spec(flag, event, prefix),
@@ -3878,20 +3872,17 @@ mod tests {
     /// and the [`Masks`] never skip a handler.
     #[test]
     fn event_masks_cover_the_registries() {
+        use crate::state::VolatileCounters;
         use pikapro_data::gen9::moves as m;
         let mut statuses = STATUSES;
         statuses[4] = Status::Sleep { turns: 1 };
         // The events of the prefixed handlers of volatiles of bit 64 and up.
         let mut high_prefixed = 0;
         // States a volatile's handlers depend on (the charging move).
-        let mons: Vec<PokemonState> = [m::FLY, m::DIG, m::DIVE, m::BOUNCE, m::PHANTOM_FORCE, m::SOLAR_BEAM]
-            .iter()
-            .map(|&mv| {
-                let mut mon = PokemonState::default();
-                mon.volatile_counters.charge_move = mv;
-                mon
-            })
-            .collect();
+        let state = PokemonState::default();
+        let charging = [m::FLY, m::DIG, m::DIVE, m::BOUNCE, m::PHANTOM_FORCE, m::SOLAR_BEAM]
+            .map(|charge_move| VolatileCounters { charge_move, ..VolatileCounters::default() });
+        let mons = charging.each_ref().map(|volatile_counters| Mon { state: &state, volatile_counters });
         for event in Event::ALL {
             for prefix in PREFIXES {
                 for s in statuses {
@@ -3901,7 +3892,7 @@ mod tests {
                 }
                 for bit in 0..128 {
                     let flag = 1u128 << bit;
-                    for mon in &mons {
+                    for mon in mons {
                         if volatile_spec(mon, flag, event, prefix).is_some() {
                             assert!(volatile_events(flag) & event.bit() != 0, "volatile bit {bit} {event:?}");
                             if prefix != EventPrefix::On {
@@ -4131,7 +4122,7 @@ mod tests {
             let calls = b.handler_calls;
             crate::resolve::each_update(&mut b);
             assert_eq!(b.handler_calls, calls);
-            b.state.at_mut(P2).unwrap().volatiles.add(flag);
+            b.state.at_mut(P2).unwrap().add_volatile(flag);
             crate::resolve::each_update(&mut b);
             assert_ne!(b.handler_calls, calls);
             assert!(!b.state.at(P2).unwrap().volatiles.has(flag));

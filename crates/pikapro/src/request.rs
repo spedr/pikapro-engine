@@ -12,7 +12,7 @@ use crate::battle::Battle;
 use crate::format::{Gimmick, Mechanics};
 use crate::resolve;
 use crate::state::{
-    MAX_ACTIVE, MAX_MOVES, MAX_TEAM, PokemonState, Position, SideId, SideState, SlotCondition, Status, Volatiles,
+    MAX_ACTIVE, MAX_MOVES, MAX_TEAM, Mon, PokemonState, Position, SideId, SideState, SlotCondition, Status, Volatiles,
 };
 use crate::util::StackVec;
 
@@ -268,7 +268,7 @@ impl Battle {
 
     /// `getSwitchRequestData` for `side.team[index]`.
     fn pokemon_request(&self, s: &SideState, index: usize) -> PokemonRequest {
-        let mon = &s.team[index];
+        let mon = s.mon(index);
         let active = index < self.format.active_per_side();
         let on_field = active && s.active(index).is_some();
         PokemonRequest {
@@ -281,7 +281,7 @@ impl Battle {
             // status shows (its status stays until `checkFainted`).
             status: if mon.hp == 0 { Status::None } else { mon.status },
             active,
-            stats: self.base_stored_stats(mon),
+            stats: self.base_stored_stats(&mon),
             moves: mon.moves.iter().map(|m| m.id).collect(),
             base_ability: mon.base_ability,
             item: mon.item,
@@ -290,7 +290,7 @@ impl Battle {
             commanding: mon.volatiles.has(Volatiles::COMMANDING) && !mon.is_fainted(),
             // `this.isActive && !!side.slotConditions[position]['revivalblessing']`.
             reviving: on_field && s.conditions.slots[index].has(SlotCondition::RevivalBlessing),
-            tera_type: self.shown_tera_type(mon),
+            tera_type: self.shown_tera_type(&mon),
             terastallized: mon.terastallized.then_some(mon.tera_type),
             gender: mon.gender,
         }
@@ -315,10 +315,7 @@ impl Battle {
     fn base_stored_stats(&self, mon: &PokemonState) -> Stats<u16> {
         // A transformed Pokémon keeps the forme it transformed in (a
         // temporary one included: Minior-Meteor).
-        let species = match mon.volatile_counters.transform {
-            Some(base) if mon.volatiles.has(Volatiles::TRANSFORMED) => base.own_species,
-            _ => mon.species,
-        };
+        let species = if mon.volatiles.has(Volatiles::TRANSFORMED) { mon.own_species } else { mon.species };
         let base = self.format.dex.species(species).base_stats;
         let mut stats = mon.set_stats;
         for stat in [Stat::Atk, Stat::Def, Stat::SpA, Stat::SpD, Stat::Spe] {
@@ -356,7 +353,10 @@ impl Battle {
             return;
         }
         let s = self.state.side(side);
-        let Some(mon) = s.team.get(slot) else { return };
+        if slot >= s.team.len() {
+            return;
+        }
+        let mon = s.in_slot(slot);
         // The request, field by field where it goes.
         const EMPTY: ActiveRequest = ActiveRequest {
             moves: MoveChoices::Moves(StackVec::empty_of(MoveRequest::EMPTY)),
@@ -423,7 +423,7 @@ impl Battle {
             // supplied Past Mega Stone in a Gen 9 format.
             data.can_mega_evo = mon.can_mega_evo.is_some();
             let tera = self.format.gimmicks.contains(Gimmick::Terastallize)
-                && resolve::tera::can_terastallize(&self.format, s, mon);
+                && resolve::tera::can_terastallize(&self.format, s, &mon);
             data.can_terastallize = tera.then_some(mon.tera_type);
         }
     }
@@ -436,7 +436,7 @@ impl Battle {
     fn move_choices(
         &self,
         pos: Position,
-        mon: &PokemonState,
+        mon: Mon<'_>,
         alive: bool,
         last_active: bool,
         out: &mut StackVec<MoveRequest, MAX_MOVES>,
@@ -449,9 +449,9 @@ impl Battle {
             let disabled = if alive {
                 usable & bit == 0 || !last_active && m.disabled
             } else {
-                self.fainted_move_disabled(mon, m.id) || m.pp == 0
+                self.fainted_move_disabled(&mon, m.id) || m.pp == 0
             };
-            let target = resolve::request_target(mon, m.id, m.target.unwrap_or_else(|| dex.move_(m.id).target));
+            let target = resolve::request_target(&mon, m.id, m.target.unwrap_or_else(|| dex.move_(m.id).target));
             bit <<= 1;
             any |= !disabled;
             out.push(MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled });
@@ -474,7 +474,7 @@ impl Battle {
     }
 
     /// The foes of `pos` that have not fainted (`pokemon.foes()`).
-    fn foes(&self, pos: Position) -> impl Iterator<Item = &PokemonState> + '_ {
+    fn foes(&self, pos: Position) -> impl Iterator<Item = Mon<'_>> + '_ {
         let foes = self.state.side(pos.side.foe());
         (0..self.format.active_per_side()).filter_map(move |i| foes.active(i))
     }
@@ -494,8 +494,8 @@ impl Battle {
     /// this only reads the outcome.
     fn maybe_trapped(&self, pos: Position) -> bool {
         let Some(mon) = self.state.at(pos) else { return false };
-        let known = !mon.volatile_counters.type_unknown;
-        let ghost = resolve::manipulation::has_type(mon, Type::Ghost);
+        let known = !mon.type_unknown;
+        let ghost = resolve::manipulation::has_type(&mon, Type::Ghost);
         // The foes standing: an index loop (a filtered range iterator
         // cost more).
         let foe_side = pos.side.foe();
@@ -539,10 +539,10 @@ impl Battle {
             for i in 0..active {
                 let foe = Position::new(foe_side, i);
                 let Some(source) = self.state.at(foe) else { continue };
-                let shown = source.illusion.and_then(|id| self.state.side(foe.side).team.iter().find(|m| m.id == id));
+                let shown = source.illusion.and_then(|id| self.state.side(foe.side).mons().find(|m| m.id == id));
                 // `(source.illusion || source).species`: the species it
                 // transformed into, if it did.
-                let slots = self.format.dex.species(resolve::tera::species_of(shown.unwrap_or(source))).abilities;
+                let slots = self.format.dex.species(resolve::tera::species_of(&shown.unwrap_or(source))).abilities;
                 for ability in [Some(slots.primary), slots.secondary, slots.hidden, slots.special].into_iter().flatten()
                 {
                     // `if (ruleTable.has('-ability:' + ability.id)) continue;`
@@ -569,11 +569,11 @@ impl Battle {
             return false;
         }
         let Some(mon) = self.state.at(pos) else { return false };
-        let unknown = mon.volatile_counters.type_unknown;
+        let unknown = mon.type_unknown;
         match ability {
             // `pokemon.isGrounded(!pokemon.knownType)`.
             a::ARENA_TRAP => resolve::grounded(self, pos, unknown) == Some(true),
-            a::MAGNET_PULL => unknown || resolve::manipulation::has_type(mon, Type::Steel),
+            a::MAGNET_PULL => unknown || resolve::manipulation::has_type(&mon, Type::Steel),
             a::SHADOW_TAG => !resolve::abilities::has_ability(self, pos, a::SHADOW_TAG),
             _ => false,
         }

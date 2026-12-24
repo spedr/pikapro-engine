@@ -59,7 +59,7 @@ fn substitute_costs_a_quarter_and_takes_the_hits() {
     let hp = battle.state().side(SideId::P1).team[0].hp;
     act(&mut battle, SideId::P1, use_move(1));
     act(&mut battle, SideId::P2, use_move(0));
-    let mon = &battle.state().side(SideId::P1).team[0];
+    let mon = battle.state().side(SideId::P1).in_slot(0);
     assert!(mon.volatiles.has(Volatiles::SUBSTITUTE));
     assert!(hp < max && mon.hp == hp, "the substitute took the second Tackle");
     assert!(
@@ -74,7 +74,7 @@ fn substitute_costs_a_quarter_and_takes_the_hits() {
 
 /// The substitute's HP in half points, if it has one.
 fn substitute(battle: &Battle, side: SideId) -> Option<u16> {
-    let mon = &battle.state().side(side).team[0];
+    let mon = battle.state().side(side).in_slot(0);
     let halves = mon.volatile_counters.substitute_hp_halves;
     assert_eq!(halves > 0, mon.volatiles.has(Volatiles::SUBSTITUTE), "no HP without a substitute");
     mon.volatiles.has(Volatiles::SUBSTITUTE).then_some(halves)

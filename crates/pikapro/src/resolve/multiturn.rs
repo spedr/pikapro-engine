@@ -42,7 +42,8 @@ use super::{
 use crate::battle::Battle;
 use crate::event::{Actor, BattleEvent};
 use crate::state::{
-    DamagedBy, FutureMove, MAX_ACTIVE, PokemonState, Position, SideId, SlotCondition, Status, Volatiles, Weather,
+    DamagedBy, FutureMove, MAX_ACTIVE, Mon, MonMut, PokemonState, Position, SideId, SlotCondition, Status,
+    VolatileCounters, Volatiles, Weather,
 };
 
 /// Stands for the `lockedmove` condition as the effect adding confusion
@@ -55,11 +56,11 @@ pub(crate) fn handles(move_id: MoveId) -> bool {
     move_id == ids::CHILLY_RECEPTION
 }
 
-fn mon(battle: &Battle, pos: Position) -> Option<&PokemonState> {
+fn mon(battle: &Battle, pos: Position) -> Option<Mon<'_>> {
     battle.state.at(pos)
 }
 
-fn mon_mut(battle: &mut Battle, pos: Position) -> &mut PokemonState {
+fn mon_mut(battle: &mut Battle, pos: Position) -> MonMut<'_> {
     battle.state.at_mut(pos).expect("volatile holder is active")
 }
 
@@ -133,7 +134,7 @@ pub(crate) fn try_move(
     }
     // `attacker.removeVolatile(move.id)`: the second turn.
     if charging(battle, user) == Some(move_id) {
-        mon_mut(battle, user).volatiles.clear(Volatiles::CHARGING);
+        mon_mut(battle, user).clear_volatiles(Volatiles::CHARGING);
         return true;
     }
     // Dive's Gulp Missile forme change.
@@ -214,15 +215,15 @@ fn add_two_turn_move(battle: &mut Battle, user: Position, move_id: MoveId, data:
         }
         super::targeting::loc_of(user, defender)
     });
-    let m = mon_mut(battle, user);
-    m.volatiles.add(Volatiles::TWO_TURN_MOVE);
+    let mut m = mon_mut(battle, user);
+    m.add_volatile(Volatiles::TWO_TURN_MOVE);
     let c = &mut m.volatile_counters;
     c.two_turn = 2;
     c.charge_move = move_id;
     // The move's own volatile.
     c.charging = if semi_invulnerable_move(move_id) { 2 } else { 0 };
-    c.charge_target_loc = called_loc.unwrap_or(m.last_move_target_loc);
-    m.volatiles.add(Volatiles::CHARGING);
+    c.charge_target_loc = called_loc.unwrap_or(m.state.last_move_target_loc);
+    m.add_volatile(Volatiles::CHARGING);
     still(battle);
     // `runEvent('PrepareHit', attacker, defender, effect)`, `effect` being
     // the active move, with its modified type (Protean, Libero: Electrify
@@ -234,11 +235,11 @@ fn add_two_turn_move(battle: &mut Battle, user: Position, move_id: MoveId, data:
 /// `removeVolatile('twoturnmove')`, whose `onEnd` removes the move's own
 /// volatile too. Nothing happens to a Pokémon at 0 HP.
 fn remove_two_turn_move(battle: &mut Battle, pos: Position) {
-    let Some(m) = battle.state.at_mut(pos) else { return };
+    let Some(mut m) = battle.state.at_mut(pos) else { return };
     if m.is_fainted() || !m.volatiles.has(Volatiles::TWO_TURN_MOVE) {
         return;
     }
-    m.volatiles.clear(Volatiles::TWO_TURN_MOVE | Volatiles::CHARGING);
+    m.clear_volatiles(Volatiles::TWO_TURN_MOVE | Volatiles::CHARGING);
 }
 
 /// Smack Down knocking a Fly or Bounce user down:
@@ -311,7 +312,7 @@ fn invulnerability_from(
     // Gen 8+: Toxic from a Poison type always hits.
     if !commanding
         && move_id == ids::TOXIC
-        && mon(battle, user).is_some_and(|m| super::manipulation::has_type(m, Type::Poison))
+        && mon(battle, user).is_some_and(|m| super::manipulation::has_type(&m, Type::Poison))
     {
         return true;
     }
@@ -426,7 +427,7 @@ pub(crate) fn semi_invulnerable_source_damage(
     h: &Handler,
 ) -> Option<super::events::Relay> {
     let Holder::Pokemon(pos) = h.holder else { return None };
-    let charge = battle.state.side(pos.side).team[pos.slot as usize].volatile_counters.charge_move;
+    let charge = battle.state.side(pos.side).mon(pos.slot as usize).volatile_counters.charge_move;
     match (charge, ev.effect.move_id()?) {
         (ids::FLY, ids::GUST | ids::TWISTER)
         | (ids::DIG, ids::EARTHQUAKE | ids::MAGNITUDE)
@@ -453,12 +454,12 @@ pub(crate) fn dig_immunity(
 /// handlers without changing their order, so with two (a two-turn move
 /// charged while Instruct's Raging Fury locks it) the volatile added first
 /// answers.
-fn locked_move_of(m: &PokemonState) -> Option<MoveId> {
+fn locked_move_of(m: Mon<'_>) -> Option<MoveId> {
     let (v, c) = (m.volatiles, &m.volatile_counters);
     if !v.has(Volatiles::LOCKING) {
         return None;
     }
-    v.in_order().find_map(|flag| match flag {
+    c.order.iter().find_map(|flag| match flag {
         Volatiles::TWO_TURN_MOVE => Some(c.charge_move),
         Volatiles::LOCKED_MOVE => Some(c.locked_move_id),
         Volatiles::UPROAR => Some(ids::UPROAR),
@@ -493,7 +494,7 @@ pub(crate) fn add_volatile(battle: &mut Battle, target: Position, id: &str) -> O
         "uproar" => Volatiles::UPROAR,
         _ => return None,
     };
-    let m = mon_mut(battle, target);
+    let mut m = mon_mut(battle, target);
     if m.volatiles.has(flag) {
         // `lockedmove`'s `onRestart`: another turn while the true duration
         // lasts. Uproar has no `onRestart`.
@@ -510,7 +511,7 @@ pub(crate) fn add_volatile(battle: &mut Battle, target: Position, id: &str) -> O
     // `runEvent('TryAddVolatile')` (whose tied handlers draw) ran once
     // already, in the caller `volatiles::add_volatile_from`, with the real
     // source and effect: they don't run again here.
-    m.volatiles.add(flag);
+    m.add_volatile(flag);
     if flag == Volatiles::LOCKED_MOVE {
         // `onStart`: the true duration is drawn; the move is the one
         // being used (`effect.id`).
@@ -531,11 +532,11 @@ pub(crate) fn add_volatile(battle: &mut Battle, target: Position, id: &str) -> O
 /// `removeVolatile('lockedmove')` and its `onEnd`: a lock-in that ran its
 /// course confuses the Pokémon (`[fatigue]`).
 fn remove_locked_move(battle: &mut Battle, pos: Position) {
-    let Some(m) = battle.state.at_mut(pos) else { return };
+    let Some(mut m) = battle.state.at_mut(pos) else { return };
     if m.is_fainted() || !m.volatiles.has(Volatiles::LOCKED_MOVE) {
         return;
     }
-    m.volatiles.clear(Volatiles::LOCKED_MOVE);
+    m.clear_volatiles(Volatiles::LOCKED_MOVE);
     if m.volatile_counters.locked_true_duration > 1 {
         return;
     }
@@ -551,9 +552,9 @@ fn remove_locked_move(battle: &mut Battle, pos: Position) {
 /// Quick Guard): a `lockedmove` started this turn (`duration === 2`; a
 /// Dancer's Petal Dance) is deleted, without its `onEnd`.
 pub(crate) fn protected_locked_move(battle: &mut Battle, source: Position) {
-    let Some(m) = battle.state.at_mut(source) else { return };
+    let Some(mut m) = battle.state.at_mut(source) else { return };
     if m.volatiles.has(Volatiles::LOCKED_MOVE) && m.volatile_counters.locked_move == 2 {
-        m.volatiles.clear(Volatiles::LOCKED_MOVE);
+        m.clear_volatiles(Volatiles::LOCKED_MOVE);
     }
 }
 
@@ -573,8 +574,8 @@ pub(crate) fn modify_move(battle: &mut Battle, user: Position, move_id: MoveId, 
     }
     // `addVolatile('rollout')`: `TryAddVolatile`'s ties draw.
     super::events::try_add_volatile(battle, user, "rollout");
-    let m = mon_mut(battle, user);
-    m.volatiles.add(Volatiles::ROLLOUT);
+    let mut m = mon_mut(battle, user);
+    m.add_volatile(Volatiles::ROLLOUT);
     m.volatile_counters.rollout = 1;
     m.volatile_counters.rollout_hits = 0;
     if called {
@@ -588,14 +589,14 @@ pub(crate) fn base_power(battle: &mut Battle, user: Position, move_id: MoveId, b
     if move_id != ids::ROLLOUT {
         return base_power;
     }
-    let m = mon_mut(battle, user);
+    let mut m = mon_mut(battle, user);
     let mut bp = base_power;
     if m.volatiles.has(Volatiles::ROLLOUT) {
         let c = &mut m.volatile_counters;
         if c.rollout_hits > 0 {
             bp <<= c.rollout_hits;
         }
-        if !matches!(m.status, Status::Sleep { .. }) {
+        if !matches!(m.state.status, Status::Sleep { .. }) {
             c.rollout_hits += 1;
             if c.rollout_hits < 5 {
                 c.rollout = 2;
@@ -703,8 +704,8 @@ pub(crate) fn before_turn_move(battle: &mut Battle, user: Position, move_id: Mov
     // one while the other is up.
     if !mon_mut(battle, user).volatiles.has(flag) {
         super::events::try_add_volatile(battle, user, id);
-        let m = mon_mut(battle, user);
-        m.volatiles.add(flag);
+        let mut m = mon_mut(battle, user);
+        m.add_volatile(flag);
         let c = &mut m.volatile_counters;
         if flag == Volatiles::COUNTER {
             (c.counter_slot, c.counter_damage) = (None, 0);
@@ -717,7 +718,7 @@ pub(crate) fn before_turn_move(battle: &mut Battle, user: Position, move_id: Mov
 
 /// The `slot` and `damage` of `move_id`'s volatile (Counter's or Mirror
 /// Coat's), if it is up.
-fn counter_state(m: &PokemonState, move_id: MoveId) -> Option<(Option<Position>, u16)> {
+fn counter_state(m: Mon<'_>, move_id: MoveId) -> Option<(Option<Position>, u16)> {
     let c = &m.volatile_counters;
     match move_id {
         ids::COUNTER if m.volatiles.has(Volatiles::COUNTER) => Some((c.counter_slot, c.counter_damage)),
@@ -734,8 +735,8 @@ pub(crate) fn priority_charge_move(battle: &mut Battle, user: Position, move_id:
     }
     // `addVolatile`: `TryAddVolatile`'s ties draw.
     super::events::try_add_volatile(battle, user, "prioritycharge");
-    let m = mon_mut(battle, user);
-    m.volatiles.add(Volatiles::PRIORITY_CHARGE);
+    let mut m = mon_mut(battle, user);
+    m.add_volatile(Volatiles::PRIORITY_CHARGE);
     m.volatile_counters.priority_charge = move_id;
     m.volatile_counters.lost_focus = false;
     if matches!(move_id, ids::FOCUS_PUNCH | ids::BEAK_BLAST) {
@@ -807,12 +808,12 @@ fn charged_on_hit(battle: &mut Battle, target: Position, user: Option<Position>,
 /// then the user's volatiles' (`lockedmove` ends after its last turn).
 pub(crate) fn after_move(battle: &mut Battle, user: Position, move_id: MoveId) {
     // `removeVolatile` does nothing to a Pokémon at 0 HP.
-    let Some(m) = battle.state.at_mut(user).filter(|m| !m.is_fainted()) else { return };
+    let Some(mut m) = battle.state.at_mut(user).filter(|m| !m.is_fainted()) else { return };
     if move_id == ids::BEAK_BLAST
         && m.volatiles.has(Volatiles::PRIORITY_CHARGE)
         && m.volatile_counters.priority_charge == ids::BEAK_BLAST
     {
-        m.volatiles.clear(Volatiles::PRIORITY_CHARGE);
+        m.clear_volatiles(Volatiles::PRIORITY_CHARGE);
     }
     // (Rollout's `rolloutstorage` needs a Max Move: no Dynamax in Gen 9 or
     // Champions.)
@@ -888,19 +889,19 @@ fn record_damage(
     if source_pos == Some(target) || source.side == target.side {
         return;
     }
-    let Some(m) = battle.state.at_mut(target) else { return };
-    remember_damage(m, source, source_pos, dealt);
+    let Some(mut m) = battle.state.at_mut(target) else { return };
+    remember_damage(&mut m, source, source_pos, dealt);
     // `counter` / `mirrorcoat`'s `onDamagingHit`. `DamagingHit` handlers
     // sort left to right without drawing, and this one only records, so it
     // runs here rather than in that sort. (A future attack from a Pokémon
     // off the field records a slot with no one in it, which nothing can
     // read: the volatile ends in the same residual, and `endTurn` forgets
     // the attack for Metal Burst.)
-    let c = &mut m.volatile_counters;
-    if category == MoveCategory::Physical && m.volatiles.has(Volatiles::COUNTER) {
+    let c = &mut *m.volatile_counters;
+    if category == MoveCategory::Physical && m.state.volatiles.has(Volatiles::COUNTER) {
         (c.counter_slot, c.counter_damage) = (source_pos, 2 * dealt);
     }
-    if category == MoveCategory::Special && m.volatiles.has(Volatiles::MIRROR_COAT) {
+    if category == MoveCategory::Special && m.state.volatiles.has(Volatiles::MIRROR_COAT) {
         (c.mirror_coat_slot, c.mirror_coat_damage) = (source_pos, 2 * dealt);
     }
 }
@@ -928,13 +929,15 @@ pub(crate) fn end_turn(battle: &mut Battle) {
     // Each side's entries are changed in place, its foe's side read: p1's,
     // then p2's.
     let end = |own: &mut crate::state::SideState, foe: &crate::state::SideState| {
-        for slot in 0..active_per_side.min(own.team.len()) {
-            let entries = &mut own.team[slot].record.damaged_by;
+        for m in own.team.iter_mut().take(active_per_side) {
+            let entries = &mut m.record.damaged_by;
             if entries.is_empty() {
                 continue;
             }
-            entries.retain(|d| foe.position_of(d.id).is_some_and(|p| p < active_per_side && foe.active[p].is_some()));
-            entries.iter_mut().for_each(|d| d.this_turn = false);
+            entries.retain_mut(|d| {
+                d.this_turn = false;
+                (0..active_per_side).any(|p| foe.active[p].is_some() && foe.team[p].id == d.id)
+            });
         }
     };
     let [p1, p2] = &mut battle.state.sides;
@@ -1123,18 +1126,18 @@ fn holder(handler: &Handler) -> Position {
 /// Counts down the duration of `handler`'s volatile: `Some(true)` if it is
 /// still up (its `onResidual` runs), `Some(false)` if it has just ended
 /// (the caller removes it), `None` if it was already gone.
-fn tick(battle: &mut Battle, handler: &Handler, counter: fn(&mut PokemonState) -> &mut u8) -> Option<bool> {
+fn tick(battle: &mut Battle, handler: &Handler, counter: fn(&mut VolatileCounters) -> &mut u8) -> Option<bool> {
     let m = battle.state.at_mut(holder(handler))?;
     if !m.volatiles.has(handler.volatile()) {
         return None;
     }
-    let turns = counter(m);
+    let turns = counter(m.volatile_counters);
     *turns = turns.saturating_sub(1);
     Some(*turns > 0)
 }
 
 fn tick_two_turn_move(battle: &mut Battle, handler: &Handler) -> bool {
-    if tick(battle, handler, |m| &mut m.volatile_counters.two_turn) == Some(false) {
+    if tick(battle, handler, |c| &mut c.two_turn) == Some(false) {
         remove_two_turn_move(battle, holder(handler));
         // Ran out: no `faintMessages` after it.
         return false;
@@ -1143,8 +1146,8 @@ fn tick_two_turn_move(battle: &mut Battle, handler: &Handler) -> bool {
 }
 
 fn tick_charging(battle: &mut Battle, handler: &Handler) -> bool {
-    if tick(battle, handler, |m| &mut m.volatile_counters.charging) == Some(false) {
-        mon_mut(battle, holder(handler)).volatiles.clear(Volatiles::CHARGING);
+    if tick(battle, handler, |c| &mut c.charging) == Some(false) {
+        mon_mut(battle, holder(handler)).clear_volatiles(Volatiles::CHARGING);
         return false;
     }
     true
@@ -1153,8 +1156,8 @@ fn tick_charging(battle: &mut Battle, handler: &Handler) -> bool {
 /// Priority-charge and Counter volatiles last until the end of the turn.
 /// A one-turn volatile's duration runs out (no `faintMessages` after it).
 fn end_one_turn(battle: &mut Battle, handler: &Handler) -> bool {
-    if let Some(m) = battle.state.at_mut(holder(handler)) {
-        m.volatiles.clear(handler.volatile());
+    if let Some(mut m) = battle.state.at_mut(holder(handler)) {
+        m.clear_volatiles(handler.volatile());
     }
     false
 }
@@ -1163,15 +1166,15 @@ fn end_one_turn(battle: &mut Battle, handler: &Handler) -> bool {
 /// Pokémon stops (silently); the true duration goes down.
 fn residual_locked_move(battle: &mut Battle, handler: &Handler) -> bool {
     let pos = holder(handler);
-    match tick(battle, handler, |m| &mut m.volatile_counters.locked_move) {
+    match tick(battle, handler, |c| &mut c.locked_move) {
         Some(false) => {
             remove_locked_move(battle, pos);
             return false;
         }
         Some(true) => {
-            let m = mon_mut(battle, pos);
+            let mut m = mon_mut(battle, pos);
             if matches!(m.status, Status::Sleep { .. }) {
-                m.volatiles.clear(Volatiles::LOCKED_MOVE);
+                m.clear_volatiles(Volatiles::LOCKED_MOVE);
             }
             let c = &mut m.volatile_counters;
             c.locked_true_duration = c.locked_true_duration.saturating_sub(1);
@@ -1186,12 +1189,12 @@ fn residual_locked_move(battle: &mut Battle, handler: &Handler) -> bool {
 /// struggled).
 fn residual_uproar(battle: &mut Battle, handler: &Handler) -> bool {
     let pos = holder(handler);
-    match tick(battle, handler, |m| &mut m.volatile_counters.uproar) {
+    match tick(battle, handler, |c| &mut c.uproar) {
         Some(false) => {
             // `removeVolatile` does nothing on a Pokémon at 0 HP (knocked
             // out by an earlier handler, its faint not yet reported).
             if mon_mut(battle, pos).hp > 0 {
-                mon_mut(battle, pos).volatiles.clear(Volatiles::UPROAR);
+                mon_mut(battle, pos).clear_volatiles(Volatiles::UPROAR);
                 let a = actor(battle, pos);
                 battle.emit(BattleEvent::UproarEnd { actor: a });
             }
@@ -1200,14 +1203,14 @@ fn residual_uproar(battle: &mut Battle, handler: &Handler) -> bool {
         Some(true) => {
             // Throat Chop ends it.
             if mon_mut(battle, pos).volatiles.has(Volatiles::THROAT_CHOP) {
-                mon_mut(battle, pos).volatiles.clear(Volatiles::UPROAR);
+                mon_mut(battle, pos).clear_volatiles(Volatiles::UPROAR);
                 let a = actor(battle, pos);
                 battle.emit(BattleEvent::UproarEnd { actor: a });
                 return true;
             }
-            let m = mon_mut(battle, pos);
+            let mut m = mon_mut(battle, pos);
             if m.last_move == Some(ids::STRUGGLE) {
-                m.volatiles.clear(Volatiles::UPROAR);
+                m.clear_volatiles(Volatiles::UPROAR);
             }
             let a = actor(battle, pos);
             battle.emit(BattleEvent::UproarStart { actor: a, upkeep: true });
@@ -1221,15 +1224,15 @@ fn residual_uproar(battle: &mut Battle, handler: &Handler) -> bool {
 /// silently if the user last struggled.
 fn residual_rollout(battle: &mut Battle, handler: &Handler) -> bool {
     let pos = holder(handler);
-    match tick(battle, handler, |m| &mut m.volatile_counters.rollout) {
+    match tick(battle, handler, |c| &mut c.rollout) {
         Some(false) => {
-            mon_mut(battle, pos).volatiles.clear(Volatiles::ROLLOUT);
+            mon_mut(battle, pos).clear_volatiles(Volatiles::ROLLOUT);
             return false;
         }
         Some(true) => {
-            let m = mon_mut(battle, pos);
+            let mut m = mon_mut(battle, pos);
             if m.last_move == Some(ids::STRUGGLE) {
-                m.volatiles.clear(Volatiles::ROLLOUT);
+                m.clear_volatiles(Volatiles::ROLLOUT);
             }
         }
         None => {}

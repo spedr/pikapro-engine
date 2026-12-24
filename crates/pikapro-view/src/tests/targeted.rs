@@ -927,7 +927,7 @@ fn slow_start_counts_from_the_first_turn_its_holder_starts_in() {
             // The engine's counter (Showdown's `effectState.counter`) agrees.
             for (side, want) in [(SideId::P1, one), (SideId::P2, two)] {
                 let m = b.state().side(side).active(0).unwrap();
-                let left = (m.ability == a::SLOW_START).then_some(m.volatile_counters.ability_state.slow_start);
+                let left = (m.ability == a::SLOW_START).then_some(m.ability_state.slow_start);
                 assert_eq!(want.map(|n| 5 - n), left.filter(|&n| n > 0), "turn {} {side:?}", b.turn());
             }
             checked += 1;

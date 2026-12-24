@@ -38,7 +38,7 @@ use super::{conditions, field};
 use crate::battle::Battle;
 use crate::event::{BattleEvent, CantReason, Volatile};
 use crate::format::Mechanics;
-use crate::state::{Position, SideId, Volatiles};
+use crate::state::{MonMut, Position, SideId, Volatiles};
 
 /// Showdown's `recharge` pseudo-move: what a Pokémon with `mustrecharge` is
 /// locked into (`onLockMove: 'recharge'`). It has no data; the request
@@ -299,7 +299,7 @@ pub(crate) fn add_volatile_from(
         _ => conditions::start(battle, target, flag, source, from_ability)?,
     };
     if started {
-        mon_mut(battle, target).volatiles.add(flag);
+        mon_mut(battle, target).add_volatile(flag);
     }
     Some(started)
 }
@@ -307,11 +307,11 @@ pub(crate) fn add_volatile_from(
 /// Showdown's `removeVolatile`: removes the volatile and runs its `onEnd`
 /// (the `-end` message). Returns whether it was present.
 pub(crate) fn remove_volatile(battle: &mut Battle, pos: Position, flag: u128) -> bool {
-    let Some(mon) = battle.state.at_mut(pos) else { return false };
+    let Some(mut mon) = battle.state.at_mut(pos) else { return false };
     if mon.is_fainted() || !mon.volatiles.has(flag) {
         return false;
     }
-    mon.volatiles.clear(flag);
+    mon.clear_volatiles(flag);
     let volatile = match flag {
         Volatiles::CONFUSION => Some(Volatile::Confusion),
         Volatiles::TAUNT => Some(Volatile::Taunt),
@@ -326,7 +326,7 @@ pub(crate) fn remove_volatile(battle: &mut Battle, pos: Position, flag: u128) ->
     true
 }
 
-fn mon_mut(battle: &mut Battle, pos: Position) -> &mut crate::state::PokemonState {
+fn mon_mut(battle: &mut Battle, pos: Position) -> MonMut<'_> {
     battle.state.at_mut(pos).expect("volatile holder is active")
 }
 
@@ -424,7 +424,7 @@ pub(crate) fn disable_moves(battle: &mut Battle, pos: Position) {
             copy
         };
         let disabled = visibly_disabled_moves(battle, pos);
-        let mon = battle.state.at_mut(pos).expect("checked above");
+        let mut mon = battle.state.at_mut(pos).expect("checked above");
         for (i, m) in mon.moves.iter_mut().enumerate() {
             m.disabled = disabled & (1 << i) != 0;
         }
@@ -450,7 +450,7 @@ fn run_disable_move(battle: &mut Battle, pos: Position) {
     // handlers only disable moves, so their order changes neither the
     // result nor the number of draws.
     let mut handlers = super::handlers::MonHandlers::new();
-    for v in mon.volatiles.in_order().filter(|&v| v & DISABLE_MOVE != 0) {
+    for v in mon.volatile_counters.order.iter().filter(|&v| v & DISABLE_MOVE != 0) {
         let (speed, holder) = (mon.speed, Holder::Pokemon(pos));
         handlers.push(Handler {
             volatile_bit: vol(v),
@@ -474,7 +474,7 @@ fn run_disable_move(battle: &mut Battle, pos: Position) {
     for (i, d) in disabled.iter_mut().enumerate().take(count) {
         *d = visible & (1 << i) != 0 || imprison && conditions::imprisoned(battle, pos, i);
     }
-    let mon = battle.state.at_mut(pos).expect("checked above");
+    let mut mon = battle.state.at_mut(pos).expect("checked above");
     for (m, &d) in mon.moves.iter_mut().zip(&disabled) {
         m.disabled = d;
     }
@@ -497,7 +497,7 @@ fn run_disable_move(battle: &mut Battle, pos: Position) {
 fn visibly_disabled(battle: &Battle, pos: Position, index: usize) -> bool {
     let mon = battle.state.at(pos).expect("disabling moves of an active Pokémon");
     if !mon.volatiles.has(VISIBLE_DISABLES) && !field::gravity(battle) {
-        let disabled = own_or_twice_disabled(battle, mon, mon.moves[index].id);
+        let disabled = own_or_twice_disabled(battle, &mon, mon.moves[index].id);
         debug_assert_eq!(disabled, visibly_disabled_full(battle, pos, index), "visibly_disabled's short path");
         return disabled;
     }
@@ -536,7 +536,7 @@ fn visibly_disabled_full(battle: &Battle, pos: Position, index: usize) -> bool {
         || conditions::disabled_by(battle, pos, m.id)
         // Belch, Stuff Cheeks; the Champions mod's Fake Out, First
         // Impression and Last Resort.
-        || super::itemmoves::own_disable_move(&battle.format, mon, m.id)
+        || super::itemmoves::own_disable_move(&battle.format, &mon, m.id)
         || data.flags.contains(MoveFlags::CANT_USE_TWICE) && mon.last_move == Some(m.id)
         // Gravity's `onDisableMove` (`field::end_turn`).
         || field::gravity(battle) && data.flags.contains(MoveFlags::GRAVITY)
@@ -579,7 +579,7 @@ fn moves_where(battle: &Battle, pos: Position, test: impl Fn(&crate::state::Move
     let short = !mon.volatiles.has(VISIBLE_DISABLES) && !field::gravity(battle);
     let mut moves = 0;
     for (i, m) in mon.moves.iter().enumerate() {
-        let d = if short { own_or_twice_disabled(battle, mon, m.id) } else { visibly_disabled_full(battle, pos, i) };
+        let d = if short { own_or_twice_disabled(battle, &mon, m.id) } else { visibly_disabled_full(battle, pos, i) };
         debug_assert_eq!(d, visibly_disabled(battle, pos, i), "moves_where");
         moves |= u8::from(test(m, d)) << i;
     }
@@ -836,7 +836,7 @@ fn tick(
     if !mon.volatiles.has(flag) {
         return false;
     }
-    let turns = counter(&mut mon.volatile_counters);
+    let turns = counter(mon.volatile_counters);
     *turns = turns.saturating_sub(1);
     if *turns == 0 {
         remove_volatile(battle, pos, flag);

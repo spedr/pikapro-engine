@@ -22,7 +22,7 @@ use crate::resolve::events::{self, Condition, Effect, EventCtx, Relay, RelayId, 
 use crate::resolve::handlers::Handler;
 use crate::resolve::manipulation::has_type;
 use crate::resolve::{actor, damage_by, heal_by, hp_fraction, queue};
-use crate::state::{MoveResult, PokemonState, Position, Volatiles, Weather};
+use crate::state::{Mon, MoveResult, PokemonState, Position, Volatiles, Weather};
 
 /// `return this.chainModify([modifier, 4096])`.
 fn chain(ev: &mut EventCtx<'_>, modifier: u32) -> Option<Relay> {
@@ -36,8 +36,8 @@ fn move_type(ev: &EventCtx<'_>) -> Option<Type> {
 }
 
 /// The holder, by its team position (on the field or not).
-fn mon(battle: &Battle, pos: Position) -> Option<&PokemonState> {
-    battle.state.side(pos.side).team.get(pos.slot as usize)
+fn mon(battle: &Battle, pos: Position) -> Option<Mon<'_>> {
+    battle.state.side(pos.side).get(pos.slot as usize)
 }
 
 /// The holder's `baseSpecies` (Showdown's `pokemon.baseSpecies`).
@@ -140,7 +140,7 @@ pub(super) fn update_idle(battle: &Battle, holder: Position, item: ItemId) -> bo
 /// Utility Umbrella's `onUpdate` does nothing: it didn't end while
 /// ignored.
 fn umbrella_update_idle(mon: &PokemonState) -> bool {
-    !mon.volatile_counters.item_state.umbrella_inactive
+    !mon.item_state.umbrella_inactive
 }
 
 /// Runs `item`'s callback for `ev.event` / `ev.prefix` on its holder.
@@ -158,7 +158,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         (i::BLACK_SLUDGE, Event::Residual, On) => {
             let m = mon(battle, holder)?;
             let max_hp = m.max_hp() as u32;
-            if has_type(m, Type::Poison) {
+            if has_type(&m, Type::Poison) {
                 heal_by(battle, holder, hp_fraction(max_hp, 1, 16), None, Effect::Item(item));
             } else {
                 damage_by(battle, holder, hp_fraction(max_hp, 1, 8), None, Effect::Item(item));
@@ -451,7 +451,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             if m.volatiles.has(Volatiles::INGRAIN | Volatiles::SMACK_DOWN) || crate::resolve::gravity(battle) {
                 return None;
             }
-            if move_type(ev) == Some(Type::Ground) && has_type(m, Type::Flying) { Some(Relay::Num(0)) } else { None }
+            if move_type(ev) == Some(Type::Ground) && has_type(&m, Type::Flying) { Some(Relay::Num(0)) } else { None }
         }
         // Rocky Helmet (`onDamagingHit` order 2): a contact move's user
         // loses 1/6 of its max HP.
@@ -530,7 +530,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             let target = ev.target_pos()?;
             let move_id = ev.effect.move_id()?;
             let powder = ev.move_data()?.flags.contains(MoveFlags::POWDER);
-            if powder && ev.source != Some(target) && !has_type(mon(battle, target)?, Type::Grass) {
+            if powder && ev.source != Some(target) && !has_type(&*mon(battle, target)?, Type::Grass) {
                 let actor = actor(battle, target);
                 let effect = EffectName::Item(item);
                 let args = [Some(LineArg::Move(move_id)), None];
@@ -564,7 +564,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             if umbrella_update_idle(m) {
                 return None;
             }
-            m.volatile_counters.item_state.umbrella_inactive = false;
+            m.item_state.umbrella_inactive = false;
             umbrella_weather_change(battle, holder);
             None
         }
@@ -573,7 +573,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             // The state is replaced when the item is gone.
             let m = battle.state.side_mut(holder.side).team.get_mut(holder.slot as usize)?;
             if m.item == Some(item) {
-                m.volatile_counters.item_state.umbrella_inactive = true;
+                m.item_state.umbrella_inactive = true;
             }
             None
         }
@@ -677,11 +677,11 @@ fn metronome_try_move(battle: &mut Battle, ev: &mut EventCtx<'_>, h: &Handler) -
         return None;
     }
     let m = battle.state.at_mut(pos)?;
-    let c = &mut m.volatile_counters;
+    let c = &mut *m.volatile_counters;
     let same = c.metronome_move == Some(move_id);
     if same && c.move_last_turn == MoveResult::Succeeded {
         c.metronome_count = c.metronome_count.saturating_add(1);
-    } else if m.volatiles.has(Volatiles::TWO_TURN_MOVE) {
+    } else if m.state.volatiles.has(Volatiles::TWO_TURN_MOVE) {
         c.metronome_count = if same { c.metronome_count.saturating_add(1) } else { 1 };
     } else {
         c.metronome_count = 0;
@@ -715,18 +715,17 @@ pub(crate) fn battle_start(battle: &mut Battle) {
                 (species::ZAMAZENTA, Some(i::RUSTED_SHIELD)) => (species::ZAMAZENTA_CROWNED, moves::BEHEMOTH_BASH),
                 _ => continue,
             };
-            let pos = Position::new(side, index as u8);
-            crate::resolve::forme::set_species(battle, pos, crowned);
             let dex = battle.format.dex;
             let data = dex.species(crowned);
             let pp = crate::battle::boosted_pp(battle.format.mechanics, dex.move_(blade).pp);
             let m = &mut battle.state.side_mut(side).team[index];
+            m.change_species(dex, crowned);
             m.base_species = crowned;
             m.base_types = data.types;
             // `setSpecies`: `apparentType` is the crowned forme's types.
             m.species_types = data.types;
-            m.volatile_counters.apparent_types = None;
-            m.volatile_counters.types = None;
+            m.apparent_types = None;
+            m.changed_types = None;
             crate::resolve::manipulation::refresh_types(m);
             m.set_stats = m.stats;
             m.ability = data.abilities.primary;

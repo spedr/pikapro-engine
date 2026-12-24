@@ -31,7 +31,7 @@ use super::{DamageSource, actor, apply_damage};
 use crate::battle::Battle;
 use crate::event::BattleEvent;
 use crate::format::Mechanics;
-use crate::state::{PokemonState, Position, SideId, Status};
+use crate::state::{Mon, PokemonState, Position, SideId, Status};
 
 /// Moves whose status effect needs code beyond their data: Thunder Wave's
 /// `ignoreImmunity: false` (the move pipeline checks its type immunity).
@@ -41,7 +41,7 @@ pub(crate) const fn handles(move_id: MoveId) -> bool {
 
 /// Gen 8+: Toxic used by a Poison type cannot miss (`hitStepAccuracy`).
 pub(crate) fn always_hits(battle: &Battle, user: Position, move_id: MoveId) -> bool {
-    move_id == ids::TOXIC && battle.state.at(user).is_some_and(|m| has_type(m, Type::Poison))
+    move_id == ids::TOXIC && battle.state.at(user).is_some_and(|m| has_type(&m, Type::Poison))
 }
 
 /// Which status a [`Status`] is, ignoring its counters.
@@ -139,8 +139,8 @@ pub(crate) fn set_status_from(
             StatusId::Poison | StatusId::Toxic => "psn",
             StatusId::Sleep => "slp",
         };
-        let immune =
-            immune.iter().any(|&t| has_type(mon, t)) || super::events::immunity_event(battle, target, id) != Some(true);
+        let immune = immune.iter().any(|&t| has_type(&mon, t))
+            || super::events::immunity_event(battle, target, id) != Some(true);
         if immune {
             if !is_secondary {
                 battle.emit(BattleEvent::Immune { target: actor(battle, target) });
@@ -208,9 +208,9 @@ pub(crate) fn set_status_from(
     // `frz`'s `onStart`: Shaymin-Sky reverts to Land Forme
     // (`target.species.name === 'Shaymin-Sky' && target.baseSpecies.baseSpecies
     // === 'Shaymin'`: the species it transformed into, its own base species).
-    let shaymin = |m: &crate::state::PokemonState| {
+    let shaymin = |m: Mon<'_>| {
         use pikapro_data::gen9::species as s;
-        super::tera::species_of(m) == s::SHAYMIN_SKY
+        super::tera::species_of(&m) == s::SHAYMIN_SKY
             && battle.format.dex.species(m.base_species).base_species == s::SHAYMIN
     };
     if status == StatusId::Freeze && battle.state.at(target).is_some_and(shaymin) {
@@ -326,7 +326,7 @@ fn slp_before_move(battle: &mut Battle, handler: &Handler) -> bool {
     let Some(pos) = holder_with(battle, handler, StatusId::Sleep) else { return true };
     // Early Bird counts down twice.
     let extra = super::abilities::misc::early_bird(battle, pos);
-    let mon = battle.state.at_mut(pos).expect("holder is active");
+    let mut mon = battle.state.at_mut(pos).expect("holder is active");
     let Status::Sleep { turns } = &mut mon.status else { unreachable!("checked by holder_with") };
     *turns = turns.saturating_sub(1 + extra);
     if *turns == 0 {
@@ -346,14 +346,14 @@ fn frz_before_move(battle: &mut Battle, handler: &Handler) -> bool {
         let data = battle.format.dex.move_(move_id);
         let user = battle.state.at(pos).expect("holder is active");
         // Burn Up only defrosts a Fire-type user.
-        if data.flags.contains(MoveFlags::DEFROST) && (move_id != ids::BURN_UP || has_type(user, Type::Fire)) {
+        if data.flags.contains(MoveFlags::DEFROST) && (move_id != ids::BURN_UP || has_type(&user, Type::Fire)) {
             return true;
         }
     }
     let thawed = match battle.format.mechanics {
         Mechanics::ScarletViolet => battle.rng.chance(1, 5),
         Mechanics::Champions => {
-            let mon = battle.state.at_mut(pos).expect("holder is active");
+            let mut mon = battle.state.at_mut(pos).expect("holder is active");
             let Status::Freeze { turns } = &mut mon.status else { unreachable!("checked by holder_with") };
             *turns = turns.saturating_sub(1);
             *turns == 0 || battle.rng.chance(1, 4)
@@ -464,7 +464,7 @@ fn psn_residual(battle: &mut Battle, handler: &Handler) -> bool {
 /// `tox`: the counter goes up (to 15 at most), then `counter/16` max HP.
 fn tox_residual(battle: &mut Battle, handler: &Handler) -> bool {
     if let Some(pos) = holder_with(battle, handler, StatusId::Toxic) {
-        let mon = battle.state.at_mut(pos).expect("holder is active");
+        let mut mon = battle.state.at_mut(pos).expect("holder is active");
         let Status::Toxic { counter } = &mut mon.status else { unreachable!("checked by holder_with") };
         *counter = (*counter + 1).min(15);
         let stage = *counter as u32;
@@ -630,7 +630,7 @@ mod tests {
         tox_residual(&mut b, &handler);
         assert_eq!(b.state.at(P2).unwrap().hp, max - 3 * (max / 16));
         assert_eq!(status(&b, P2), Status::Toxic { counter: 2 });
-        switch_in(b.state.at_mut(P2).unwrap());
+        switch_in(&mut b.state.at_mut(P2).unwrap());
         assert_eq!(status(&b, P2), Status::Toxic { counter: 0 });
 
         let mut b = singles();

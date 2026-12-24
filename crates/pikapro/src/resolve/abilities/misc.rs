@@ -332,7 +332,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // `onFoeTrapPokemon`: adjacent Steel-type foes.
         (a::MAGNET_PULL, Event::TrapPokemon, Foe) => {
             let foe = ev.target_pos()?;
-            let steel = battle.state.at(foe).is_some_and(|m| manipulation::has_type(m, Type::Steel));
+            let steel = battle.state.at(foe).is_some_and(|m| manipulation::has_type(&m, Type::Steel));
             if steel && adjacent(battle, foe, holder) {
                 events::try_trap(battle, foe);
             }
@@ -397,12 +397,9 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
                 return None;
             }
             let boost = ev.boosts()?;
-            let mon = battle.state.at_mut(holder)?;
-            let mut stored = mon
-                .volatile_counters
-                .ability_state
-                .opportunist
-                .unwrap_or(StatBoosts { stages: [0; 7], order: BoostId::ALL });
+            let mut mon = battle.state.at_mut(holder)?;
+            let mut stored =
+                mon.ability_state.opportunist.unwrap_or(StatBoosts { stages: [0; 7], order: BoostId::ALL });
             let mut known = Boosts { changes: stored, keys: stored_keys(&stored) };
             for (id, n) in boost.iter() {
                 if n > 0 {
@@ -411,20 +408,20 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
                 }
             }
             stored = known.changes;
-            mon.volatile_counters.ability_state.opportunist = Some(stored);
+            mon.ability_state.opportunist = Some(stored);
             None
         }
         // `onAnySwitchIn` (priority -3), `onAnyAfterMega`, `onAnyAfterMove`,
         // `onAnyAfterTerastallization`, `onResidual` (order 29): copies them.
         (a::OPPORTUNIST, Event::SwitchIn | Event::AfterMega | Event::AfterMove | Event::AfterTerastallization, Any)
         | (a::OPPORTUNIST, Event::Residual, On) => {
-            let stored = battle.state.at_mut(holder)?.volatile_counters.ability_state.opportunist.take()?;
+            let stored = battle.state.at_mut(holder)?.ability_state.opportunist.take()?;
             boosts::boost_from(battle, holder, stored, ev.source, Effect::Ability(ability), false, false);
             None
         }
         (a::OPPORTUNIST, Event::End, On) => {
             if let Some(mon) = battle.state.side_mut(holder.side).team.get_mut(holder.slot as usize) {
-                mon.volatile_counters.ability_state.opportunist = None;
+                mon.ability_state.opportunist = None;
             }
             None
         }
@@ -452,7 +449,7 @@ pub(crate) fn begin_move_action(battle: &mut Battle, user: Position, move_id: Mo
             mon.prankster_boosted = false;
         }
     }
-    if let Some(mon) = battle.state.at_mut(user) {
+    if let Some(mut mon) = battle.state.at_mut(user) {
         mon.prankster_boosted = boosted;
     }
 }
@@ -482,7 +479,7 @@ pub(crate) fn prankster_immunity(
             StatusId::Poison | StatusId::Toxic => &[Type::Poison, Type::Steel],
             StatusId::Sleep => &[],
         };
-        types.iter().any(|&t| manipulation::has_type(m, t))
+        types.iter().any(|&t| manipulation::has_type(&m, t))
     });
     if m.illusion.is_some() || !status_immune {
         battle.hint(crate::event::Hint::DarkPrankster);
@@ -519,7 +516,7 @@ pub(crate) fn dancer(battle: &mut Battle, user: Position, did_something: bool) {
         if p != user && has_ability(battle, p, a::DANCER) && !crate::resolve::multiturn::is_semi_invulnerable(battle, p)
         {
             let mon = &battle.state.side(p.side).team[p.slot as usize];
-            dancers[n] = (p, mon.stats[Stat::Spe], mon.volatile_counters.ability_order);
+            dancers[n] = (p, mon.stats[Stat::Spe], mon.ability_order);
             n += 1;
         }
     }
@@ -645,7 +642,7 @@ fn healer(battle: &mut Battle, holder: Position) -> Option<Relay> {
 /// `-start|<user>|typechange|<type>|[from] ability: X`.
 fn protean(battle: &mut Battle, ev: &EventCtx<'_>, holder: Position, ability: AbilityId) -> Option<Relay> {
     let mon = battle.state.at(holder)?;
-    if mon.volatile_counters.ability_state.type_changed {
+    if mon.ability_state.type_changed {
         return None;
     }
     let data = ev.move_data()?;
@@ -661,13 +658,13 @@ fn protean(battle: &mut Battle, ev: &EventCtx<'_>, holder: Position, ability: Ab
     }
     // `type !== '???'`: a typeless Revelation Dance.
     let ty = data.ty;
-    if ty == pikapro_data::Type::Unknown || manipulation::is_exactly(mon, ty) {
+    if ty == pikapro_data::Type::Unknown || manipulation::is_exactly(&mon, ty) {
         return None;
     }
     if !manipulation::set_type(battle, holder, pikapro_data::TypeSet::mono(ty)) {
         return None;
     }
-    battle.state.at_mut(holder)?.volatile_counters.ability_state.type_changed = true;
+    battle.state.at_mut(holder)?.ability_state.type_changed = true;
     let target = actor(battle, holder);
     battle.emit(BattleEvent::TypeChangeFrom {
         target,

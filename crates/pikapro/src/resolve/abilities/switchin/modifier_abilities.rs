@@ -9,7 +9,7 @@
 use pikapro_data::gen9::abilities as a;
 use pikapro_data::{AbilityId, Event, EventPrefix, MoveCategory, StatBoosts, Type};
 
-use super::{ability_state, ability_state_mut, mon, mon_mut};
+use super::{ability_state, ability_state_mut, counters_mut, mon, mon_mut};
 use crate::battle::Battle;
 use crate::event::{BattleEvent, Cause, EffectName, LineArg};
 use crate::resolve::events::{self, Effect, EventCtx, Relay, Spec};
@@ -142,7 +142,7 @@ pub(super) fn run(
         // `onResidual` (order 28, sub-order 2).
         (a::SLOW_START, Event::Residual, On) => {
             let m = mon(battle, holder);
-            let counter = m.volatile_counters.ability_state.slow_start;
+            let counter = m.ability_state.slow_start;
             if m.active_turns > 0 && counter > 0 {
                 ability_state_mut(battle, holder).slow_start = counter - 1;
                 if counter == 1 {
@@ -280,7 +280,7 @@ fn add_paradox(battle: &mut Battle, holder: Position, flag: u128, from_booster: 
     battle.emit(BattleEvent::ActivateEffect { actor: target, effect: EffectName::Ability(ability), args, of: None });
     // `getBestStat(false, true)`.
     let best = abilities::best_stat(battle, holder, false) as u8;
-    let c = &mut mon_mut(battle, holder).volatile_counters;
+    let c = counters_mut(battle, holder);
     c.paradox_booster = from_booster;
     c.paradox_stat = best;
     const PROTO: [&str; 5] =
@@ -417,11 +417,11 @@ fn costar(battle: &mut Battle, holder: Position) {
         .map(|slot| Position::new(holder.side, slot as u8))
         .find(|&p| p != holder && events::is_active(battle, p) && mon(battle, p).hp > 0);
     let Some(ally) = ally else { return };
-    let ally_state = *mon(battle, ally);
+    let ally_state = mon(battle, ally).copied();
     mon_mut(battle, holder).boosts = ally_state.boosts;
     // Showdown also copies Laser Focus and G-Max Chi Strike: both are Past
     // in Gen 9 and Champions, so no Pokémon can have them.
-    manipulation::transform_copy(battle, holder, &ally_state);
+    manipulation::transform_copy(battle, holder, ally_state.as_ref());
     let (source, target) = (actor(battle, holder), actor(battle, ally));
     battle.emit(BattleEvent::CopyBoostFrom { source, target, cause: Cause::ability(a::COSTAR) });
 }

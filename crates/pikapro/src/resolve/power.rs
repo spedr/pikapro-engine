@@ -46,7 +46,9 @@ use super::{DamageSource, actor, apply_damage, boosts, field, own};
 use crate::battle::Battle;
 use crate::event::{BattleEvent, FailNote};
 use crate::format::Mechanics;
-use crate::state::{MoveResult, PokemonState, Position, PseudoWeather, SideId, Status, Terrain, Volatiles, Weather};
+use crate::state::{
+    Mon, MonMut, MoveResult, PokemonState, Position, PseudoWeather, SideId, Status, Terrain, Volatiles, Weather,
+};
 use crate::stats::apply_stage;
 use crate::typing;
 use crate::util::StackVec;
@@ -56,8 +58,8 @@ use crate::util::StackVec;
 
 /// The Pokémon in `pos`'s slot, fainted or not (a move's target can be a
 /// Pokémon that fainted earlier in the turn).
-fn mon(battle: &Battle, pos: Position) -> &PokemonState {
-    &battle.state.side(pos.side).team[pos.slot as usize]
+fn mon(battle: &Battle, pos: Position) -> Mon<'_> {
+    battle.state.side(pos.side).mon(pos.slot as usize)
 }
 
 /// Showdown's `pokemon.effectiveWeather()` for the Pokémon at `pos`, from
@@ -92,7 +94,7 @@ fn speed(battle: &mut Battle, pos: Position) -> u32 {
 fn weight(battle: &mut Battle, pos: Position) -> u32 {
     let m = mon(battle, pos);
     // Transform copies `weighthg`.
-    let base = battle.format.dex.species(super::tera::species_of(m)).weight_hg as u32;
+    let base = battle.format.dex.species(super::tera::species_of(&m)).weight_hg as u32;
     let event = pikapro_data::Event::ModifyWeight;
     let effect = super::events::Effect::None;
     super::events::run_modify(battle, event, pos, None, effect, base, None, None).max(1)
@@ -162,9 +164,9 @@ fn modify_type(battle: &Battle, user: Position, move_id: MoveId, data: &mut Move
     // Terapagos-Stellar's is Stellar, and physical when terastallized
     // with more Attack than Special Attack.
     if move_id == ids::TERA_STARSTORM
-        && super::tera::species_of(m) == species::TERAPAGOS_STELLAR
+        && super::tera::species_of(&m) == species::TERAPAGOS_STELLAR
         && m.terastallized
-        && boosted_stat(m, Stat::Atk) > boosted_stat(m, Stat::SpA)
+        && boosted_stat(&m, Stat::Atk) > boosted_stat(&m, Stat::SpA)
     {
         data.category = MoveCategory::Physical;
     }
@@ -181,8 +183,8 @@ fn modify_type(battle: &Battle, user: Position, move_id: MoveId, data: &mut Move
 pub(crate) fn move_user(battle: &Battle, pos: Position, move_id: MoveId) -> typing::MoveUser {
     let m = mon(battle, pos);
     typing::MoveUser {
-        species: super::tera::species_of(m),
-        types: manipulation::all_types(m),
+        species: super::tera::species_of(&m),
+        types: manipulation::all_types(&m),
         tera: m.terastallized.then_some(m.tera_type),
         item: Some(super::items::effective_item(battle, pos)),
         ability: typing::AbilityFact::Known(super::abilities::effective_ability(battle, pos)),
@@ -209,7 +211,7 @@ fn on_modify_move(battle: &mut Battle, user: Position, move_id: MoveId, data: &m
             }
         }
         ids::TERA_BLAST => {
-            if m.terastallized && boosted_stat(m, Stat::Atk) > boosted_stat(m, Stat::SpA) {
+            if m.terastallized && boosted_stat(&m, Stat::Atk) > boosted_stat(&m, Stat::SpA) {
                 data.category = MoveCategory::Physical;
             }
             // Stellar: `move.self = {boosts: {atk: -1, spa: -1}}`.
@@ -218,7 +220,7 @@ fn on_modify_move(battle: &mut Battle, user: Position, move_id: MoveId, data: &m
             }
         }
         ids::TERA_STARSTORM => {
-            if super::tera::species_of(m) == species::TERAPAGOS_STELLAR {
+            if super::tera::species_of(&m) == species::TERAPAGOS_STELLAR {
                 data.target = MoveTarget::AllAdjacentFoes;
             }
         }
@@ -285,7 +287,7 @@ fn on_modify_move(battle: &mut Battle, user: Position, move_id: MoveId, data: &m
             }
         }
         ids::PHOTON_GEYSER => {
-            if boosted_stat(m, Stat::Atk) > boosted_stat(m, Stat::SpA) {
+            if boosted_stat(&m, Stat::Atk) > boosted_stat(&m, Stat::SpA) {
                 data.category = MoveCategory::Physical;
             }
         }
@@ -341,7 +343,7 @@ pub(crate) fn try_move(battle: &mut Battle, user: Position, move_id: MoveId) -> 
         }
         ids::DOUBLE_SHOCK | ids::BURN_UP => {
             let ty = if move_id == ids::DOUBLE_SHOCK { Type::Electric } else { Type::Fire };
-            if manipulation::has_type(mon(battle, user), ty) {
+            if manipulation::has_type(&mon(battle, user), ty) {
                 return true;
             }
             fail_move(battle, user, move_id, false);
@@ -359,13 +361,13 @@ pub(crate) fn on_try(battle: &mut Battle, user: Position, move_id: MoveId) -> bo
     let m = mon(battle, user);
     match move_id {
         // `pokemon.species`: a Pokémon transformed into Morpeko can use it.
-        ids::AURA_WHEEL if battle.format.dex.species(super::tera::species_of(m)).base_species != species::MORPEKO => {
+        ids::AURA_WHEEL if battle.format.dex.species(super::tera::species_of(&m)).base_species != species::MORPEKO => {
             fail_move(battle, user, move_id, false);
             battle.hint(crate::event::Hint::OnlyForme(move_id));
             false
         }
-        ids::HYPERSPACE_FURY if super::tera::species_of(m) != species::HOOPA_UNBOUND => {
-            let forme = super::tera::species_of(m) == species::HOOPA;
+        ids::HYPERSPACE_FURY if super::tera::species_of(&m) != species::HOOPA_UNBOUND => {
+            let forme = super::tera::species_of(&m) == species::HOOPA;
             battle.hint(crate::event::Hint::OnlyForme(move_id));
             fail_move(battle, user, move_id, forme);
             false
@@ -430,7 +432,7 @@ pub(crate) fn base_power_callback(
         ids::ASSURANCE => doubled(t.volatile_counters.hurt_this_turn),
         ids::AVALANCHE => {
             let bit = attacker_bit(target.side, t.id);
-            doubled(u.volatile_counters.damaged_by & bit != 0)
+            doubled(u.damaged_by & bit != 0)
         }
         ids::BEAT_UP => {
             // `move.allies.shift()`: one ally per hit, from the list its
@@ -491,7 +493,7 @@ pub(crate) fn base_power_callback(
         }
         // Comatose counts as a status.
         ids::HEX | ids::INFERNAL_PARADE => doubled(
-            has_status(t) || super::abilities::has_ability(battle, target, pikapro_data::gen9::abilities::COMATOSE),
+            has_status(&t) || super::abilities::has_ability(battle, target, pikapro_data::gen9::abilities::COMATOSE),
         ),
         ids::LAST_RESPECTS => 50 + 50 * battle.state.side(user.side).total_fainted as u32,
         ids::PAYBACK => {
@@ -504,7 +506,7 @@ pub(crate) fn base_power_callback(
                 [b.atk, b.def, b.spa, b.spd, b.spe, b.accuracy, b.evasion].iter().map(|&s| s.max(0) as i32).sum();
             base + 20 * positive as u32
         }
-        ids::RAGE_FIST => (50 + 50 * times_attacked(battle, u) as u32).min(350),
+        ids::RAGE_FIST => (50 + 50 * times_attacked(battle, &u) as u32).min(350),
         ids::RISING_VOLTAGE => {
             let grounded = battle.state.field.terrain == Some(Terrain::Electric) && field::is_grounded(battle, target);
             // `if (!source.isAlly(target)) this.hint(...)`.
@@ -530,18 +532,19 @@ fn fury_cutter(battle: &mut Battle, user: Position, data: &MoveData, hit: u8) ->
     if !battle.state.side(user.side).team[user.slot as usize].volatiles.has(Volatiles::FURY_CUTTER) {
         super::events::try_add_volatile(battle, user, "furycutter");
     }
-    let m = &mut battle.state.side_mut(user.side).team[user.slot as usize];
+    let mut m = battle.state.side_mut(user.side).in_slot_mut(user.slot as usize);
+    let up = m.volatiles.has(Volatiles::FURY_CUTTER);
+    m.add_volatile(Volatiles::FURY_CUTTER);
     let c = &mut m.volatile_counters;
-    if m.volatiles.has(Volatiles::FURY_CUTTER) && hit != 1 {
+    if up && hit != 1 {
         // Parental Bond's second hit.
-    } else if m.volatiles.has(Volatiles::FURY_CUTTER) {
+    } else if up {
         // `onRestart`.
         if c.fury_cutter < 4 {
             c.fury_cutter <<= 1;
         }
     } else {
         // `onStart`.
-        m.volatiles.add(Volatiles::FURY_CUTTER);
         c.fury_cutter = 1;
     }
     c.fury_cutter_duration = 2;
@@ -551,7 +554,7 @@ fn fury_cutter(battle: &mut Battle, user: Position, data: &MoveData, hit: u8) ->
 fn times_attacked(battle: &Battle, m: &PokemonState) -> u8 {
     match battle.format.mechanics {
         Mechanics::ScarletViolet => m.record.times_attacked,
-        Mechanics::Champions => m.volatile_counters.times_attacked,
+        Mechanics::Champions => m.times_attacked,
     }
 }
 
@@ -565,7 +568,7 @@ pub(crate) fn on_base_power(
     move_id: MoveId,
     data: &MoveData,
 ) -> u32 {
-    let (u, t) = (*mon(battle, user), *mon(battle, target));
+    let (u, t) = (mon(battle, user).copied(), mon(battle, target).copied());
     let terrain = battle.state.field.terrain;
     let boost = |cond: bool, modifier: u32| if cond { modifier } else { 4096 };
     match move_id {
@@ -657,7 +660,7 @@ pub(crate) fn run_effectiveness(battle: &mut Battle, target: Position, move_id: 
         total = 1;
         [None; 3]
     } else {
-        manipulation::all_types(defender)
+        manipulation::all_types(&defender)
     };
     for defend in types.into_iter().flatten() {
         // `getEffectiveness`, then the move's own `onEffectiveness`.
@@ -772,7 +775,7 @@ fn false_swipe_damage(
 
 /// Records damage for Showdown's `hurtThisTurn` (set by `spreadDamage`,
 /// not by `directDamage`, which Struggle's recoil uses).
-pub(crate) fn on_damage_dealt(mon: &mut PokemonState, dealt: u16, source: DamageSource) {
+pub(crate) fn on_damage_dealt(mon: &mut MonMut<'_>, dealt: u16, source: DamageSource) {
     if source != DamageSource::Recoil {
         record_hurt(mon, dealt);
     }
@@ -780,7 +783,7 @@ pub(crate) fn on_damage_dealt(mon: &mut PokemonState, dealt: u16, source: Damage
 
 /// `spreadDamage`'s `target.hurtThisTurn = target.hp`, for damage that
 /// doesn't go through `apply_damage` (hazards, volatiles' residual damage).
-pub(crate) fn record_hurt(mon: &mut PokemonState, dealt: u16) {
+pub(crate) fn record_hurt(mon: &mut MonMut<'_>, dealt: u16) {
     if dealt != 0 {
         mon.volatile_counters.hurt_this_turn = mon.hp != 0;
         mon.volatile_counters.hurt_hp = mon.hp;
@@ -847,7 +850,7 @@ pub(crate) fn got_attacked(
     let bit = attacker_bit(attacker.side, attacker.id);
     let m = &mut battle.state.side_mut(target.side).team[target.slot as usize];
     // `attackedBy` (`knownType` reads it).
-    m.volatile_counters.attacked_by |= bit;
+    m.attacked_by |= bit;
     if let Some(d) = damage {
         // The entry `getLastDamagedBy(true)` reads (Metal Burst): the
         // pipeline records it with the damage, which a knocked-out target's
@@ -856,9 +859,9 @@ pub(crate) fn got_attacked(
             super::multiturn::remember_damage(m, attacker, attacker_pos, d);
         }
         m.record.times_attacked = m.record.times_attacked.saturating_add(hits);
-        m.volatile_counters.times_attacked = m.volatile_counters.times_attacked.saturating_add(hits);
+        m.times_attacked = m.times_attacked.saturating_add(hits);
         if d > 0 {
-            m.volatile_counters.damaged_by |= bit;
+            m.damaged_by |= bit;
         }
     }
 }
@@ -995,7 +998,7 @@ pub(crate) fn begin_use_move(battle: &mut Battle, user: Position) {
 /// updated.
 pub(crate) fn end_use_move(battle: &mut Battle, user: Position, move_id: MoveId, did_something: bool) {
     // The user may have fainted (its counters were then cleared) or left.
-    if let Some(m) = battle.state.at_mut(user) {
+    if let Some(mut m) = battle.state.at_mut(user) {
         let c = &mut m.volatile_counters;
         if c.move_this_turn == MoveResult::Undefined {
             c.move_this_turn = if did_something { MoveResult::Succeeded } else { MoveResult::Failed };
@@ -1011,8 +1014,7 @@ pub(crate) fn end_turn(battle: &mut Battle) {
     battle.state.field.last_successful_move = None;
     let active = battle.format.active_per_side();
     for side in &mut battle.state.sides {
-        for m in side.team.iter_mut().take(active) {
-            let c = &mut m.volatile_counters;
+        for (m, c) in side.team.iter_mut().zip(&mut side.volatile_counters).take(active) {
             c.settled = true;
             c.move_last_turn = c.move_this_turn;
             c.move_this_turn = MoveResult::Undefined;
@@ -1022,7 +1024,7 @@ pub(crate) fn end_turn(battle: &mut Battle) {
                 c.hurt_hp = 0;
                 m.used_item_this_turn = false;
             }
-            c.damaged_by = 0;
+            m.damaged_by = 0;
         }
         side.fainted_last_turn = side.fainted_this_turn;
         side.fainted_this_turn = false;
@@ -1110,14 +1112,14 @@ pub(crate) fn tick_echoed_voice(battle: &mut Battle, _handler: &Handler) -> bool
 
 fn tick_fury_cutter(battle: &mut Battle, handler: &Handler) -> bool {
     let Holder::Pokemon(pos) = handler.holder else { return true };
-    let Some(m) = battle.state.at_mut(pos) else { return true };
+    let Some(mut m) = battle.state.at_mut(pos) else { return true };
     if !m.volatiles.has(Volatiles::FURY_CUTTER) {
         return true;
     }
     let c = &mut m.volatile_counters;
     c.fury_cutter_duration = c.fury_cutter_duration.saturating_sub(1);
     if c.fury_cutter_duration == 0 {
-        m.volatiles.clear(Volatiles::FURY_CUTTER);
+        m.clear_volatiles(Volatiles::FURY_CUTTER);
         // An expired duration skips `faintMessages` (`run_residual`).
         return false;
     }
@@ -1178,11 +1180,11 @@ mod tests {
         let mut b = battle();
         let (user, target) = (Position::new(SideId::P1, 0), Position::new(SideId::P2, 0));
         let data = |id| *Format::gen9_singles().dex.move_(id);
-        let foe = b.state.at_mut(target).unwrap();
+        let mut foe = b.state.at_mut(target).unwrap();
         foe.hp = foe.max_hp() / 2;
         // Crush Grip at half HP: 120 * 2048/4096, rounded as Showdown does.
         assert_eq!(base_power_callback(&mut b, user, target, ids::CRUSH_GRIP, &data(ids::CRUSH_GRIP), 1), Some(60));
-        let me = b.state.at_mut(user).unwrap();
+        let mut me = b.state.at_mut(user).unwrap();
         me.hp = 1;
         assert_eq!(base_power_callback(&mut b, user, target, ids::FLAIL, &data(ids::FLAIL), 1), Some(200));
         assert_eq!(base_power_callback(&mut b, user, target, ids::ERUPTION, &data(ids::ERUPTION), 1), Some(1));

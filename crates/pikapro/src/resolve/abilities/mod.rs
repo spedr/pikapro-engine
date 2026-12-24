@@ -454,7 +454,10 @@ pub(crate) fn best_stat(battle: &mut Battle, pos: Position, unboosted: bool) -> 
 /// and Ability Shield keep it.
 pub(crate) fn ignoring_ability(battle: &Battle, pos: Position) -> bool {
     let side = battle.state.side(pos.side);
-    let Some(mon) = side.team.get(pos.slot as usize) else { return true };
+    if pos.slot as usize >= side.team.len() {
+        return true;
+    }
+    let mon = side.mon(pos.slot as usize);
     // Gen 5+: `!this.isActive` (also a Pokémon revived in its slot by
     // Revival Blessing until it switches back in: its Regenerator doesn't
     // heal it as its `instaswitch` calls it back).
@@ -488,14 +491,14 @@ fn neutralizing_gas(battle: &Battle) -> bool {
     any_active(battle, |m, _| {
         m.ability == a::NEUTRALIZING_GAS
             && !m.volatiles.has(Volatiles::GASTRO_ACID | Volatiles::TRANSFORMED)
-            && !m.volatile_counters.ability_state.ending
+            && !m.ability_state.ending
     })
 }
 
 /// `all_active(battle).any(...)` on each active Pokémon and its position,
 /// as a plain loop (the iterator's `flat_map` doesn't compile to one).
 #[inline(always)]
-fn any_active(battle: &Battle, mut test: impl FnMut(&crate::state::PokemonState, Position) -> bool) -> bool {
+fn any_active(battle: &Battle, mut test: impl FnMut(crate::state::Mon<'_>, Position) -> bool) -> bool {
     for side in SideId::BOTH {
         let s = battle.state.side(side);
         for slot in 0..battle.format.active_per_side() {
@@ -575,9 +578,7 @@ pub(crate) fn suppressing_ability(battle: &Battle, target: Position) -> bool {
 pub(crate) fn suppressing_weather(battle: &Battle) -> bool {
     let dex = battle.format.dex;
     any_active(battle, |m, p| {
-        dex.ability(m.ability).suppress_weather
-            && !m.volatile_counters.ability_state.ending
-            && !ignoring_ability(battle, p)
+        dex.ability(m.ability).suppress_weather && !m.ability_state.ending && !ignoring_ability(battle, p)
     })
 }
 
@@ -604,7 +605,7 @@ pub(crate) fn pokemon_weather(battle: &Battle, pos: Position) -> Option<Weather>
 pub(crate) fn new_ability_state(battle: &mut Battle, pos: Position) {
     super::order::new_ability_state(battle, pos);
     if let Some(mon) = battle.state.side_mut(pos.side).team.get_mut(pos.slot as usize) {
-        mon.volatile_counters.ability_state = Default::default();
+        mon.ability_state = Default::default();
     }
 }
 

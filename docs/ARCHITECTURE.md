@@ -42,8 +42,9 @@ Rules:
 |---|---|---|
 | Battle | `Battle` | Owns format, state, RNG, pending choices and the event log. `Clone + Send + Sync`. |
 | Battle state | `BattleState` | Plain `Copy` data: turn, two `SideState`s, `FieldState`. Cloning it is a snapshot. |
-| Player state | `SideState` | Team (in Showdown's order), active slots, side conditions, gimmicks used. |
-| Pokémon state | `PokemonState` | Species, level, types, stats, HP, status, boosts, move slots, volatiles. |
+| Player state | `SideState` | Team (in Showdown's order), active slots and their `VolatileCounters`, side conditions, gimmicks used. |
+| Pokémon state | `PokemonState` | Species, level, types, stats, HP, status, boosts, move slots, which volatiles are present. |
+| Pokémon with its volatile data | `Mon`, `MonMut` | A `PokemonState` and its slot's `VolatileCounters`: what `BattleState::at` and `SideState::active` return. |
 | Team (input) | `Team`, `PokemonSet`, `Investment`, `Gender` | What a player registers. Validated once, converted to state once. |
 | Move | `pikapro_data::MoveData` + `MoveSlot` | Static data + per-Pokémon PP. |
 | Action / choice | `Choice`, `SlotAction`, `Target` | What a player submits. |
@@ -112,6 +113,10 @@ from the state, and the encoders in `pikapro-rl` read only that view.
 
 - **No heap in state.** Teams, move slots and action lists are fixed-capacity
   inline `StackVec`s, and `BattleState` is `Copy`.
+- **Volatile data belongs to the slots.** The order, durations and data of
+  the volatiles (232 bytes) are `SideState::volatile_counters`, one per
+  active slot: a Pokémon off the field has none. A switch out resets them
+  and Ally Switch swaps them with the team positions.
 - **Compact IDs.** Species, moves, abilities and items are `u16` indices into
   `&'static` tables.
 - **Integer-only math.** `clippy::float_arithmetic` is denied in core and data.

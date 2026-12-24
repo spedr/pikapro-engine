@@ -70,7 +70,7 @@ pub(crate) fn try_hit(battle: &mut Battle, _target: Position, user: Position, mo
 pub(crate) fn add_slot_condition(battle: &mut Battle, target: Position, id: &'static str, source: Position) -> bool {
     let Some(condition) = slot_condition_of(id) else { return false };
     let turn = overflowed_turn(battle);
-    let Some(user) = battle.state.at(source).copied() else { return false };
+    let Some(user) = battle.state.at(source).map(|m| *m) else { return false };
     let slots = &mut battle.state.side_mut(target.side).conditions.slots[target.slot as usize];
     if slots.has(condition) {
         // Wish's `onRestart`: fails, with a hint if the waiting Wish will
@@ -180,7 +180,7 @@ fn wish_residual(battle: &mut Battle, handler: &Handler) -> bool {
     if off_field(battle, pos) {
         return true;
     }
-    let Some(mon) = battle.state.at_mut(pos).filter(|m| m.hp < m.max_hp()) else { return true };
+    let Some(mut mon) = battle.state.at_mut(pos).filter(|m| m.hp < m.max_hp()) else { return true };
     mon.hp = (mon.hp as u32 + amount).min(mon.max_hp() as u32) as u16;
     let (hp, max_hp, status) = (mon.hp, mon.max_hp(), mon.status);
     let target = actor(battle, pos);
@@ -257,7 +257,7 @@ fn healing_wish_switch_in(battle: &mut Battle, handler: &Handler) -> bool {
         return true;
     }
     let lunar = condition == SlotCondition::LunarDance;
-    let Some(mon) = battle.state.at_mut(pos).filter(|m| !m.is_fainted()) else { return true };
+    let Some(mut mon) = battle.state.at_mut(pos).filter(|m| !m.is_fainted()) else { return true };
     let pp_missing = mon.moves.iter().any(|m| m.pp < m.max_pp);
     if mon.hp >= mon.max_hp() && mon.status == Status::None && !(lunar && pp_missing) {
         return true;

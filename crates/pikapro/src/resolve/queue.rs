@@ -17,7 +17,7 @@ use super::{mon_action_speed, multiturn, order, position_of_mon, switching, upda
 use crate::battle::Battle;
 use crate::format::{Gimmick, Mechanics};
 use crate::rng::BattleRng;
-use crate::state::{Position, SideId};
+use crate::state::{Mon, Position, SideId};
 use crate::util::StackVec;
 
 /// A Pokémon by stable identity. Showdown actions hold the Pokémon object,
@@ -658,7 +658,7 @@ fn resolve_action_parts(
         && let (ActionKind::Move { move_id: pikapro_data::gen9::moves::CURSE, .. }, Some(mon)) =
             (action.kind, action.mon)
         && let Some(user) = position_of_mon(battle, mon)
-        && !battle.state.at(user).is_some_and(|m| super::manipulation::has_type(m, pikapro_data::Type::Ghost))
+        && !battle.state.at(user).is_some_and(|m| super::manipulation::has_type(&m, pikapro_data::Type::Ghost))
     {
         target_type = Some(MoveTarget::User);
     }
@@ -877,9 +877,9 @@ pub(crate) fn sort(battle: &mut Battle) {
     }
 }
 
-fn mon_state(battle: &Battle, mon: MonRef) -> Option<&crate::state::PokemonState> {
+fn mon_state(battle: &Battle, mon: MonRef) -> Option<Mon<'_>> {
     let side = battle.state.side(mon.side);
-    side.position_of(mon.id).map(|i| &side.team[i])
+    side.position_of(mon.id).map(|i| side.mon(i))
 }
 
 #[cfg(test)]

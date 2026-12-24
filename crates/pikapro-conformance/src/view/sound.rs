@@ -260,7 +260,7 @@ pub fn check(battle: &Battle, tracker: &PublicTracker, taint: &mut [u8; 2], skip
                 taint[side.index()] |= 1 << row;
             }
         }
-        for m in st.team.iter() {
+        for m in st.mons() {
             let Some(row) = row_of(tracker, side, m.id) else { continue };
             if taint[side.index()] & (1 << row) != 0 {
                 continue;
@@ -270,7 +270,7 @@ pub fn check(battle: &Battle, tracker: &PublicTracker, taint: &mut [u8; 2], skip
             // (an Illusion that never broke): the item it gave or got, its
             // Terastallization.
             let missed = |what: &str| {
-                illusion_user(m)
+                illusion_user(&m)
                     && (what == "item"
                         || what == "terastallized" && !rec.flags.has(pikapro_view::MonFlags::TERASTALLIZED))
             };

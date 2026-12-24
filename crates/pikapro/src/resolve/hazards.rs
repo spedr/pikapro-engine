@@ -19,7 +19,7 @@ use super::manipulation::has_type;
 use super::{actor, boosts, status};
 use crate::battle::Battle;
 use crate::event::{BattleEvent, VolatileEffect};
-use crate::state::{Position, SideCondition, SideId, Volatiles};
+use crate::state::{Mon, Position, SideCondition, SideId, Volatiles};
 
 /// The hazards, in the order Rapid Spin, Defog and Tidy Up clear them.
 const HAZARDS: [SideCondition; 4] =
@@ -56,7 +56,7 @@ fn hazard_switch_in(battle: &mut Battle, handler: &Handler) -> bool {
     let condition = SideCondition::ALL[handler.arg as usize];
     // A hazard cleared since the handlers were collected does nothing.
     let layers = battle.state.side(pos.side).conditions.turns(condition);
-    let Some(mon) = battle.state.at(pos).copied() else { return true };
+    let Some(mon) = battle.state.at(pos).map(Mon::copied) else { return true };
     if layers == 0 || mon.is_fainted() {
         return true;
     }

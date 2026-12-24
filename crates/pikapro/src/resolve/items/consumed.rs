@@ -28,7 +28,7 @@ use crate::resolve::abilities;
 use crate::resolve::events::{self, Boosts, Effect, EventCtx, Relay, Spec, Target};
 use crate::resolve::handlers::Handler;
 use crate::resolve::{actor, damage_by, heal_by};
-use crate::state::{Position, SwitchFlag, Terrain, Volatiles, Weather};
+use crate::state::{PokemonState, Position, SwitchFlag, Terrain, Volatiles, Weather};
 
 /// Runs `item`'s callback for `ev.event` / `ev.prefix` on its holder.
 pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, item: ItemId) -> Option<Relay> {
@@ -71,8 +71,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             None
         }
         (i::WHITE_HERB, Event::Use, On) => {
-            let bits =
-                battle.state.side(holder.side).team[holder.slot as usize].volatile_counters.item_state.white_herb;
+            let bits = battle.state.side(holder.side).team[holder.slot as usize].item_state.white_herb;
             let mon = &mut battle.state.side_mut(holder.side).team[holder.slot as usize];
             for id in BoostId::ALL {
                 if bits & (1 << id as u8) != 0 {
@@ -193,7 +192,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
                 return None;
             }
             if b.iter().any(|(_, n)| n < 0) {
-                battle.state.side_mut(holder.side).team[holder.slot as usize].volatile_counters.item_state.eject = true;
+                battle.state.side_mut(holder.side).team[holder.slot as usize].item_state.eject = true;
             }
             None
         }
@@ -204,8 +203,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
                 // `delete this.effectState.eject`: a
                 // held-back eject (`onUseItem` refused) doesn't fire again.
                 // After a use the item's state is gone anyway.
-                battle.state.side_mut(holder.side).team[holder.slot as usize].volatile_counters.item_state.eject =
-                    false;
+                battle.state.side_mut(holder.side).team[holder.slot as usize].item_state.eject = false;
             }
             None
         }
@@ -246,7 +244,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
                 let relay =
                     events::move_event(battle, Event::DragOut, source, Some(holder), move_id, data, Relay::True);
                 if relay.is_truthy()
-                    && let Some(m) = battle.state.at_mut(source)
+                    && let Some(mut m) = battle.state.at_mut(source)
                 {
                     m.force_switch_flag = true;
                 }
@@ -322,7 +320,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
                 return None;
             }
             let b = ev.boosts()?;
-            let state = &mut battle.state.side_mut(holder.side).team[holder.slot as usize].volatile_counters.item_state;
+            let state = &mut battle.state.side_mut(holder.side).team[holder.slot as usize].item_state;
             let mut plus = Boosts { changes: state.mirror_herb_boosts, keys: state.mirror_herb_keys };
             for (id, n) in b.iter() {
                 if n > 0 {
@@ -371,10 +369,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // started and runs `onUpdate`, which uses it for Protosynthesis
         // outside sun or Quark Drive outside Electric Terrain.
         (i::BOOSTER_ENERGY, Event::Start, On) => {
-            battle.state.side_mut(holder.side).team[holder.slot as usize]
-                .volatile_counters
-                .item_state
-                .booster_started = true;
+            battle.state.side_mut(holder.side).team[holder.slot as usize].item_state.booster_started = true;
             booster_energy_update(battle, holder);
             None
         }
@@ -410,13 +405,13 @@ pub(super) fn update_idle(battle: &Battle, holder: Position, item: ItemId) -> bo
 
 /// Booster Energy's `onUpdate` does nothing: the holder's Protosynthesis or
 /// Quark Drive hasn't started yet, or it is transformed.
-fn booster_energy_waits(mon: &crate::state::PokemonState) -> bool {
-    !mon.volatile_counters.item_state.booster_started || mon.volatiles.has(Volatiles::TRANSFORMED)
+fn booster_energy_waits(mon: &PokemonState) -> bool {
+    !mon.item_state.booster_started || mon.volatiles.has(Volatiles::TRANSFORMED)
 }
 
 /// Booster Energy's `onUpdate`.
 fn booster_energy_update(battle: &mut Battle, holder: Position) {
-    if booster_energy_waits(&battle.state.side(holder.side).team[holder.slot as usize]) {
+    if booster_energy_waits(&battle.state.side(holder.side).mon(holder.slot as usize)) {
         return;
     }
     let effect = Effect::Item(i::BOOSTER_ENERGY);
@@ -435,7 +430,7 @@ fn booster_energy_update(battle: &mut Battle, holder: Position) {
 }
 
 fn item_state(battle: &Battle, pos: Position) -> crate::state::ItemState {
-    battle.state.side(pos.side).team[pos.slot as usize].volatile_counters.item_state
+    battle.state.side(pos.side).team[pos.slot as usize].item_state
 }
 
 fn set_switch_flag(battle: &mut Battle, pos: Position, flag: SwitchFlag) {
@@ -463,12 +458,12 @@ fn white_herb_start(battle: &mut Battle, holder: Position, item: ItemId) {
             bits |= 1 << id as u8;
         }
     }
-    battle.state.side_mut(holder.side).team[holder.slot as usize].volatile_counters.item_state.white_herb = bits;
+    battle.state.side_mut(holder.side).team[holder.slot as usize].item_state.white_herb = bits;
     if bits != 0 {
         super::use_item(battle, holder, None, Effect::Item(item));
     }
     if let Some(m) = battle.state.side_mut(holder.side).team.get_mut(holder.slot as usize) {
-        m.volatile_counters.item_state.white_herb = 0;
+        m.item_state.white_herb = 0;
     }
 }
 
@@ -486,8 +481,8 @@ fn pop_balloon(battle: &mut Battle, holder: Position, item: ItemId) {
 pub(crate) fn lose_item(battle: &mut Battle, pos: Position) {
     if let Some(m) = battle.state.side_mut(pos.side).team.get_mut(pos.slot as usize) {
         m.item = None;
-        m.volatile_counters.item_order = 0;
-        m.volatile_counters.item_state = Default::default();
+        m.item_order = 0;
+        m.item_state = Default::default();
     }
 }
 
@@ -537,8 +532,8 @@ fn add_gem(battle: &mut Battle, pos: Position) {
     if !events::run_event(battle, &mut ev, None).is_truthy() {
         return;
     }
-    if let Some(m) = battle.state.at_mut(pos) {
-        m.volatiles.add(Volatiles::GEM);
+    if let Some(mut m) = battle.state.at_mut(pos) {
+        m.add_volatile(Volatiles::GEM);
         m.volatile_counters.gem = 1;
     }
 }
@@ -555,7 +550,7 @@ pub(crate) fn run_ability(
     ability: AbilityId,
 ) -> Option<Relay> {
     use EventPrefix::{Ally, On, Source};
-    let mon = *battle.state.side(holder.side).team.get(holder.slot as usize)?;
+    let mon = battle.state.side(holder.side).get(holder.slot as usize)?.copied();
     match (ability, ev.event, ev.prefix) {
         // Cheek Pouch: `onEatItem` heals a third of max HP.
         (a::CHEEK_POUCH, Event::EatItem, On) => {
@@ -575,24 +570,20 @@ pub(crate) fn run_ability(
             let stolen = matches!(ev.effect, Effect::Move(moves::BUG_BITE | moves::PLUCK));
             if battle.format.dex.item(item).is_berry && !stolen {
                 let last = battle.queue.peek().is_none();
-                let state =
-                    &mut battle.state.side_mut(holder.side).team[holder.slot as usize].volatile_counters.ability_state;
+                let state = &mut battle.state.side_mut(holder.side).team[holder.slot as usize].ability_state;
                 state.cud_chew_berry = Some(item);
                 state.cud_chew_counter = if last { 1 } else { 2 };
             }
             None
         }
         (a::CUD_CHEW, Event::Residual, On) => {
-            let state = mon.volatile_counters.ability_state;
+            let state = mon.ability_state;
             let berry = state.cud_chew_berry?;
             if mon.hp == 0 {
                 return None;
             }
             let counter = state.cud_chew_counter.saturating_sub(1);
-            battle.state.side_mut(holder.side).team[holder.slot as usize]
-                .volatile_counters
-                .ability_state
-                .cud_chew_counter = counter;
+            battle.state.side_mut(holder.side).team[holder.slot as usize].ability_state.cud_chew_counter = counter;
             if counter == 0 {
                 abilities::activate(battle, holder, ability);
                 let a = actor(battle, holder);
@@ -615,15 +606,15 @@ pub(crate) fn run_ability(
                 if on_eat {
                     m.ate_berry = true;
                 }
-                m.volatile_counters.ability_state.cud_chew_berry = None;
-                m.volatile_counters.ability_state.cud_chew_counter = 0;
+                m.ability_state.cud_chew_berry = None;
+                m.ability_state.cud_chew_counter = 0;
             }
             None
         }
         // Gluttony: `abilityState.gluttony` (the pinch berries check it).
         (a::GLUTTONY, Event::Start | Event::Damage, On) => {
             if let Some(m) = battle.state.side_mut(holder.side).team.get_mut(holder.slot as usize) {
-                m.volatile_counters.ability_state.gluttony = true;
+                m.ability_state.gluttony = true;
             }
             None
         }
@@ -632,7 +623,7 @@ pub(crate) fn run_ability(
         (a::HARVEST, Event::Residual, On) => {
             let sun = matches!(abilities::effective_weather(battle), Some(Weather::Sun | Weather::HarshSun));
             if sun || battle.rng.chance(1, 2) {
-                let mon = *battle.state.at(holder)?;
+                let mon = battle.state.at(holder)?.copied();
                 let berry = mon.last_item.filter(|&it| battle.format.dex.item(it).is_berry);
                 if let (true, None, Some(berry)) = (mon.hp > 0, mon.item, berry) {
                     super::set_item(battle, holder, Some(berry), None, Effect::None);
@@ -782,11 +773,8 @@ pub(crate) fn run_ability(
             Some(ev.relay_boosts(b))
         }
         (a::RIPEN, Event::ModifyDamage, Source) => {
-            if mon.volatile_counters.ability_state.berry_weaken {
-                battle.state.side_mut(holder.side).team[holder.slot as usize]
-                    .volatile_counters
-                    .ability_state
-                    .berry_weaken = false;
+            if mon.ability_state.berry_weaken {
+                battle.state.side_mut(holder.side).team[holder.slot as usize].ability_state.berry_weaken = false;
                 return ev.chain_modify(1, 2);
             }
             None
@@ -798,10 +786,7 @@ pub(crate) fn run_ability(
         (a::RIPEN, Event::EatItem, On) => {
             let Relay::Item(item) = ev.relay else { return None };
             let weaken = berries::resist_type(item).is_some();
-            battle.state.side_mut(holder.side).team[holder.slot as usize]
-                .volatile_counters
-                .ability_state
-                .berry_weaken = weaken;
+            battle.state.side_mut(holder.side).team[holder.slot as usize].ability_state.berry_weaken = weaken;
             None
         }
         // Sticky Hold: its item can't be taken by another Pokémon (or
@@ -986,14 +971,14 @@ fn tick(
     counter: fn(&mut crate::state::VolatileCounters) -> &mut u8,
 ) -> bool {
     let Some(pos) = holder_of(h) else { return false };
-    let Some(m) = battle.state.side_mut(pos.side).team.get_mut(pos.slot as usize) else { return false };
+    let Some(mut m) = battle.state.side_mut(pos.side).in_slot_or_none_mut(pos.slot) else { return false };
     if !m.volatiles.has(flag) {
         return false;
     }
-    let turns = counter(&mut m.volatile_counters);
+    let turns = counter(m.volatile_counters);
     *turns = turns.saturating_sub(1);
     if *turns == 0 {
-        m.volatiles.clear(flag);
+        m.clear_volatiles(flag);
         return false;
     }
     true

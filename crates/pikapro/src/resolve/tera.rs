@@ -31,10 +31,7 @@ fn base_of(dex: &Dex, species: SpeciesId) -> SpeciesId {
 /// Showdown's `pokemon.species`: the species it transformed into, if it
 /// did (`species` stays its own).
 pub(crate) fn species_of(mon: &PokemonState) -> SpeciesId {
-    match mon.volatile_counters.transform {
-        Some(t) if mon.volatiles.has(Volatiles::TRANSFORMED) => t.species,
-        _ => mon.species,
-    }
+    if mon.volatiles.has(Volatiles::TRANSFORMED) { mon.transformed_into } else { mon.species }
 }
 
 /// `canTerastallize(pokemon)` when the Pokémon is created: `null` (never)
@@ -70,7 +67,7 @@ pub(crate) fn terastallize(battle: &mut Battle, pos: Position) {
     let dex = battle.format.dex;
     let Some(mon) = battle.state.side(pos.side).active(pos.slot as usize) else { return };
     // `pokemon.species`: a transformed Ogerpon is not one here.
-    let base = base_of(dex, species_of(mon));
+    let base = base_of(dex, species_of(&mon));
     let illusion = mon.illusion.and_then(|id| {
         let side = battle.state.side(pos.side);
         side.team.iter().find(|m| m.id == id).map(|m| base_of(dex, species_of(m)))
@@ -89,15 +86,15 @@ pub(crate) fn terastallize(battle: &mut Battle, pos: Position) {
         abilities::switchin::illusion_end(battle, pos);
     }
     let side = battle.state.side_mut(pos.side);
-    let mon = side.active_mut(pos.slot as usize).expect("checked above");
+    let mut mon = side.active_mut(pos.slot as usize).expect("checked above");
     let ty = mon.tera_type;
     mon.terastallized = true;
     // `addedType = ''`, `knownType = true`, `apparentType = type`
     // (Transform copies it).
-    mon.volatile_counters.added_type = None;
-    mon.volatile_counters.type_unknown = false;
+    mon.added_type = None;
+    mon.type_unknown = false;
     mon.volatile_counters.tera_apparent = true;
-    manipulation::refresh_types(mon);
+    manipulation::refresh_types(&mut mon);
     // `ally.canTerastallize = null` for the whole side.
     side.gimmicks_used.insert(Gimmick::Terastallize);
     let actor = actor(battle, pos);
@@ -106,7 +103,7 @@ pub(crate) fn terastallize(battle: &mut Battle, pos: Position) {
     // `tealtera` or `tera`) and Terapagos-Stellar: permanent forme changes
     // with no source, so they revert on fainting (`formeRegression`). The
     // new ability starts (Embody Aspect).
-    let current = species_of(&battle.state.side(pos.side).team[pos.slot as usize]);
+    let current = species_of(&battle.state.side(pos.side).mon(pos.slot as usize));
     let tera_forme = match current {
         species::OGERPON | species::OGERPON_TEAL_TERA => Some(species::OGERPON_TEAL_TERA),
         species::OGERPON_WELLSPRING | species::OGERPON_WELLSPRING_TERA => Some(species::OGERPON_WELLSPRING_TERA),

@@ -50,7 +50,7 @@ fn run_move_inner(
     target_loc: Loc,
     options: order::RunMoveOptions,
 ) {
-    let mon = battle.state.at_mut(user).expect("run_move for an active Pokémon");
+    let mut mon = battle.state.at_mut(user).expect("run_move for an active Pokémon");
     mon.active_move_actions = mon.active_move_actions.saturating_add(1);
     // Prankster's `move.pranksterBoosted`.
     abilities::misc::begin_move_action(battle, user, move_id);
@@ -163,7 +163,7 @@ fn run_move_inner(
     } else {
         data
     };
-    let mon = battle.state.at_mut(user).expect("run_move for an active Pokémon");
+    let mut mon = battle.state.at_mut(user).expect("run_move for an active Pokémon");
     // `moveUsed`, which a Dancer's copy skips; its lock is dropped after
     // (`noLock`).
     let no_lock = external && !mon.volatiles.has(Volatiles::LOCKED_MOVE);
@@ -241,8 +241,8 @@ fn run_move_inner(
     if !external {
         abilities::misc::dancer(battle, user, did_something);
     }
-    if no_lock && let Some(m) = battle.state.at_mut(user) {
-        m.volatiles.clear(Volatiles::LOCKED_MOVE);
+    if no_lock && let Some(mut m) = battle.state.at_mut(user) {
+        m.clear_volatiles(Volatiles::LOCKED_MOVE);
     }
     // Showdown's Battle#runAction calls clearActiveMove once after the
     // entire runMove/Dancer chain. External runMove calls leave the active
@@ -418,7 +418,7 @@ pub(super) fn use_move(
     let target = power::retarget(battle, user, move_id, data, target);
     // `lastMoveUsed` is the active move, with its modified type.
     set_last_move_used(battle, user, move_id, data.ty);
-    if let Some(m) = battle.state.at_mut(user) {
+    if let Some(mut m) = battle.state.at_mut(user) {
         // `lastMove` is this active move unless another effect called it.
         if matches!(from, None | Some(MoveFrom::LockedMove)) && m.last_move == Some(move_id) {
             m.last_move_target = Some(data.target);
@@ -927,10 +927,10 @@ fn move_hit_loop(
                 };
                 for &t in last_hit.substitute.iter() {
                     if t.side != user.side
-                        && let Some(m) = battle.state.at_mut(t)
+                        && let Some(mut m) = battle.state.at_mut(t)
                         && !m.is_fainted()
                     {
-                        multiturn::remember_damage(m, user_ref, Some(user), 0);
+                        multiturn::remember_damage(&mut m, user_ref, Some(user), 0);
                     }
                 }
                 last_hit = last_hit.all_targets(targets);
@@ -1609,7 +1609,7 @@ fn run_move_effects(
         // a Ghost type by then (Protean can make it one after `ModifyMove`).
         let curse_fails = own
             && move_id == ids::CURSE
-            && !battle.state.at(user).is_some_and(|m| manipulation::has_type(m, pikapro_data::Type::Ghost));
+            && !battle.state.at(user).is_some_and(|m| manipulation::has_type(&m, pikapro_data::Type::Ghost));
         if let Some(v) = data.volatile_status.filter(|_| !curse_fails) {
             if protect::handles(move_id) {
                 protect::on_hit(battle, user, move_id);
@@ -1762,12 +1762,12 @@ fn own_base_power(
         None => match pledges::base_power(battle, pos) {
             Some(bp) => bp as u32,
             None => {
-                let attacker = &battle.state.side(pos.side).team[pos.slot as usize];
+                let attacker = battle.state.side(pos.side).mon(pos.slot as usize);
                 match manipulation::base_power(attacker, move_id) {
                     Some(bp) => bp as u32,
                     None => {
                         // Rollout's and Round's `basePowerCallback`.
-                        let bp = effects::base_power(attacker, move_id, data, hit);
+                        let bp = effects::base_power(&attacker, move_id, data, hit);
                         let bp = multiturn::base_power(battle, pos, move_id, bp);
                         order::base_power_callback(battle, move_id, bp) as u32
                     }
@@ -2029,7 +2029,7 @@ mod tests {
             let teams = [Team::new(vec![set()]), Team::new(vec![set()])];
             let mut b = Battle::new(Format::gen9_singles(), teams, BattleOptions::new(Seed::fast(48_000_000))).unwrap();
             let user = Position::new(SideId::P1, 0);
-            let mon = b.state.at_mut(user).unwrap();
+            let mut mon = b.state.at_mut(user).unwrap();
             mon.moves[0].pp = 0;
             mon.last_move = Some(ids::SPLASH);
             mon.volatile_counters.move_this_turn = previous;
@@ -2060,7 +2060,7 @@ mod tests {
             let bouncer = Position::new(SideId::P2, 0);
             run_move(&mut b, user, ids::CHARGE, 0, Default::default());
             assert!(b.state.at(user).unwrap().volatiles.has(Volatiles::CHARGE));
-            b.state.at_mut(bouncer).unwrap().volatiles.add(Volatiles::ELECTRIFY);
+            b.state.at_mut(bouncer).unwrap().add_volatile(Volatiles::ELECTRIFY);
             b.order.last_move = Some(ids::GROWL);
             run_move(&mut b, user, caller, 0, Default::default());
             // BattleActions.runMove takes battle.activeMove after all

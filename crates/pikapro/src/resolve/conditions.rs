@@ -54,7 +54,7 @@ use super::{HealSource, actor, apply_heal, boosts, direct_damage, field, moves, 
 use crate::battle::Battle;
 use crate::event::{Actor, BattleEvent, FailNote, VolatileEffect};
 use crate::format::Mechanics;
-use crate::state::{PokemonState, Position, PseudoWeather, SideId, Status, VolatileCounters, Volatiles};
+use crate::state::{Mon, MonMut, PokemonState, Position, PseudoWeather, SideId, Status, VolatileCounters, Volatiles};
 use crate::team::Gender;
 
 /// A Pokémon by side and stable [`PokemonState::id`] (Showdown's effect
@@ -93,11 +93,11 @@ fn actor_of(battle: &Battle, key: MonKey) -> Actor {
     }
 }
 
-fn mon(battle: &Battle, pos: Position) -> &PokemonState {
+fn mon(battle: &Battle, pos: Position) -> Mon<'_> {
     battle.state.at(pos).expect("volatile holder is active")
 }
 
-fn mon_mut(battle: &mut Battle, pos: Position) -> &mut PokemonState {
+fn mon_mut(battle: &mut Battle, pos: Position) -> MonMut<'_> {
     battle.state.at_mut(pos).expect("volatile holder is active")
 }
 
@@ -213,12 +213,12 @@ pub(crate) fn start(
             let from = (move_id == Some(ids::SHED_TAIL)).then_some(ids::SHED_TAIL);
             let a = actor(battle, target);
             battle.emit(BattleEvent::EffectStart { actor: a, effect: VolatileEffect::Substitute, of: None, from });
-            let m = mon_mut(battle, target);
+            let mut m = mon_mut(battle, target);
             // `effectState.hp = Math.floor(target.maxhp / 4)`.
             m.volatile_counters.substitute_hp_halves = 2 * (m.max_hp() / 4);
             // A substitute frees the Pokémon from a partial trap (silently).
             if m.volatiles.has(Volatiles::PARTIALLY_TRAPPED) {
-                m.volatiles.clear(Volatiles::PARTIALLY_TRAPPED);
+                m.clear_volatiles(Volatiles::PARTIALLY_TRAPPED);
                 let effect = VolatileEffect::PartiallyTrapped(m.volatile_counters.partially_trapped_move);
                 battle.emit(BattleEvent::EffectEnd { actor: a, effect, silent: true });
             }
@@ -254,7 +254,7 @@ pub(crate) fn start(
             // `TryAddVolatile` event on the trapper (nothing stops it, but
             // two Veil abilities' tie draws).
             let trapping = SideId::BOTH.into_iter().any(|side| {
-                battle.state.side(side).team.iter().enumerate().any(|(i, m)| {
+                battle.state.side(side).mons().enumerate().any(|(i, m)| {
                     (side, i as u8) != (target.side, target.slot)
                         && !m.is_fainted()
                         && m.volatiles.has(Volatiles::TRAPPED)
@@ -280,12 +280,12 @@ pub(crate) fn start(
             // `if (!pokemon.addVolatile('trapped')) return false` (the
             // Champions mod's returns nothing: No Retreat stays, silently),
             // then `-start`. `noretreat` is there while it runs.
-            mon_mut(battle, target).volatiles.add(Volatiles::NO_RETREAT);
+            mon_mut(battle, target).add_volatile(Volatiles::NO_RETREAT);
             if volatiles::add_volatile(battle, target, "trapped", Some(target), false) != Some(true) {
                 if battle.format.mechanics == Mechanics::Champions {
                     return Some(true);
                 }
-                mon_mut(battle, target).volatiles.clear(Volatiles::NO_RETREAT);
+                mon_mut(battle, target).clear_volatiles(Volatiles::NO_RETREAT);
                 return Some(false);
             }
             emit_start(battle, target, VolatileEffect::NoRetreat, None);
@@ -311,9 +311,9 @@ pub(crate) fn start(
             }
             // `runEvent('Attract', pokemon, source)` (Oblivious, Aroma Veil,
             // Destiny Knot). The volatile is present during its `onStart`.
-            mon_mut(battle, target).volatiles.add(Volatiles::ATTRACT);
+            mon_mut(battle, target).add_volatile(Volatiles::ATTRACT);
             if !super::run_mon_event_from(battle, pikapro_data::Event::Attract, target, Some(source)).is_truthy() {
-                mon_mut(battle, target).volatiles.clear(Volatiles::ATTRACT);
+                mon_mut(battle, target).clear_volatiles(Volatiles::ATTRACT);
                 return Some(false);
             }
             match from_ability {
@@ -351,7 +351,7 @@ pub(crate) fn start(
         Volatiles::GLAIVE_RUSH => emit_start(battle, target, VolatileEffect::GlaiveRush, None),
         Volatiles::ENDURE => emit_start(battle, target, VolatileEffect::Endure, None),
         Volatiles::SMACK_DOWN => {
-            let m = *mon(battle, target);
+            let m = mon(battle, target).copied();
             // `hasAbility(['levitate', 'eelevate'])`.
             let mut applies = has_type(&m, Type::Flying)
                 || super::abilities::has_ability(battle, target, abilities::LEVITATE)
@@ -371,7 +371,7 @@ pub(crate) fn start(
             if m.volatiles.has(Volatiles::MAGNET_RISE) {
                 applies = true;
                 // `delete pokemon.volatiles['magnetrise']`: no `-end`.
-                mon_mut(battle, target).volatiles.clear(Volatiles::MAGNET_RISE);
+                mon_mut(battle, target).clear_volatiles(Volatiles::MAGNET_RISE);
             }
             if !applies {
                 return Some(false);
@@ -398,11 +398,11 @@ pub(crate) fn start(
 /// message, Yawn's sleep, Perish Song's faint). Returns whether it was
 /// present. A fainted Pokémon keeps its volatiles (`if (!this.hp)`).
 pub(crate) fn remove(battle: &mut Battle, pos: Position, flag: u128) -> bool {
-    let Some(m) = battle.state.at_mut(pos) else { return false };
+    let Some(mut m) = battle.state.at_mut(pos) else { return false };
     if m.is_fainted() || !m.volatiles.has(flag) {
         return false;
     }
-    m.volatiles.clear(flag);
+    m.clear_volatiles(flag);
     if flag == Volatiles::SUBSTITUTE {
         // Its HP goes with it (so equal positions compare equal).
         m.volatile_counters.substitute_hp_halves = 0;
@@ -475,13 +475,13 @@ fn effect_damage(battle: &mut Battle, pos: Position, amount: u32, effect: Volati
     let effect_id = super::events::Effect::Condition(super::events::Condition::Other);
     let Some(amount) = super::damage_event(battle, pos, amount, of, effect_id) else { return 0 };
     let (target, of) = (actor(battle, pos), of.map(|p| actor(battle, p)));
-    let Some(m) = battle.state.at_mut(pos) else { return 0 };
+    let Some(mut m) = battle.state.at_mut(pos) else { return 0 };
     if m.is_fainted() {
         return 0;
     }
     let dealt = amount.min(m.hp as u32) as u16;
     m.hp -= dealt;
-    super::power::record_hurt(m, dealt);
+    super::power::record_hurt(&mut m, dealt);
     let (hp, max_hp, status, fainted) = (m.hp, m.max_hp(), m.status, m.is_fainted());
     battle.emit(BattleEvent::EffectDamage { target, hp, max_hp, status, effect, of });
     if fainted {
@@ -497,7 +497,7 @@ fn effect_heal(battle: &mut Battle, pos: Position, amount: u32, effect: Volatile
     let from = super::events::Effect::volatile(Volatiles::LEECH_SEED);
     let Some(amount) = super::try_heal(battle, pos, amount.max(1), Some(source), from) else { return };
     let target = actor(battle, pos);
-    let Some(m) = battle.state.at_mut(pos) else { return };
+    let Some(mut m) = battle.state.at_mut(pos) else { return };
     if m.is_fainted() || m.hp >= m.max_hp() {
         return;
     }
@@ -536,7 +536,7 @@ pub(crate) fn modify_move(
         return None;
     }
     let mut data = *data;
-    if !has_type(mon(battle, user), Type::Ghost) {
+    if !has_type(&mon(battle, user), Type::Ghost) {
         // The volatile is dropped by `onTryHit`, after `PrepareHit` (where
         // Protean can make the user a Ghost type): see `moves.rs`.
         data.target = MoveTarget::User;
@@ -609,7 +609,7 @@ pub(crate) fn try_hit(battle: &mut Battle, target: Position, user: Position, mov
         });
         false
     };
-    let m = *mon(battle, target);
+    let m = mon(battle, target).copied();
     match move_id {
         ids::SUBSTITUTE => {
             if m.volatiles.has(Volatiles::SUBSTITUTE) {
@@ -639,7 +639,7 @@ pub(crate) fn try_hit(battle: &mut Battle, target: Position, user: Position, mov
             moves::fail_still(battle, user);
             false
         }
-        ids::CURSE if has_type(mon(battle, user), Type::Ghost) && m.volatiles.has(Volatiles::CURSE) => {
+        ids::CURSE if has_type(&mon(battle, user), Type::Ghost) && m.volatiles.has(Volatiles::CURSE) => {
             moves::fail_still(battle, user);
             false
         }
@@ -652,11 +652,11 @@ pub(crate) fn try_hit(battle: &mut Battle, target: Position, user: Position, mov
 /// `-immune`.
 pub(crate) fn try_immunity(battle: &mut Battle, target: Position, user: Position, move_id: MoveId) -> bool {
     let immune = match move_id {
-        ids::LEECH_SEED => has_type(mon(battle, target), Type::Grass),
+        ids::LEECH_SEED => has_type(&mon(battle, target), Type::Grass),
         ids::ATTRACT | ids::CAPTIVATE => !opposite_genders(battle, target, user),
         // Block's, Mean Look's, Spider Web's and Octolock's
         // `onTryImmunity`: `target.runTrappingImmunity()`.
-        ids::BLOCK | ids::MEAN_LOOK | ids::SPIDER_WEB | ids::OCTOLOCK => trapping_immune(mon(battle, target)),
+        ids::BLOCK | ids::MEAN_LOOK | ids::SPIDER_WEB | ids::OCTOLOCK => trapping_immune(&mon(battle, target)),
         _ => false,
     };
     if immune {
@@ -787,7 +787,7 @@ pub(crate) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
             let max_hp = mon(battle, target).max_hp() as u32;
             direct_damage(battle, target, max_hp.div_ceil(2));
             // `self.onHit`: `source.skipPursuit = true`.
-            if let Some(m) = battle.state.at_mut(user) {
+            if let Some(mut m) = battle.state.at_mut(user) {
                 m.skip_before_switch_out = true;
             }
         }
@@ -798,8 +798,8 @@ pub(crate) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
             // `jawlock.onHit`: nothing if either can't be trapped
             // (`runTrappingImmunity`) or is trapped already.
             let (u, t) = (mon(battle, user), mon(battle, target));
-            if trapping_immune(u)
-                || trapping_immune(t)
+            if trapping_immune(&u)
+                || trapping_immune(&t)
                 || u.volatiles.has(Volatiles::TRAPPED)
                 || t.volatiles.has(Volatiles::TRAPPED)
             {
@@ -811,7 +811,7 @@ pub(crate) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
         ids::CURSE if battle.format.mechanics == Mechanics::Champions => {
             // Champions' `curse.onHit` (`data/mods/champions/moves.ts`): no
             // `volatileStatus`, no `self` boosts.
-            if !has_type(mon(battle, user), Type::Ghost) {
+            if !has_type(&mon(battle, user), Type::Ghost) {
                 // `return !!this.boost({spe: -1, atk: 1, def: 1}, source,
                 // source)`: a plain boost (no `selfDrops` roll), whose
                 // unchanged stats are announced, and whose failure fails
@@ -832,13 +832,13 @@ pub(crate) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
                 target = random;
             }
             // `delete target.volatiles['curse']; target.addVolatile('curse')`.
-            if let Some(m) = battle.state.at_mut(target) {
-                m.volatiles.clear(Volatiles::CURSE);
+            if let Some(mut m) = battle.state.at_mut(target) {
+                m.clear_volatiles(Volatiles::CURSE);
             }
             volatiles::add_volatile(battle, target, "curse", Some(user), false);
         }
         ids::CURSE => {
-            if has_type(mon(battle, user), Type::Ghost) {
+            if has_type(&mon(battle, user), Type::Ghost) {
                 let max_hp = mon(battle, user).max_hp() as u32;
                 direct_damage(battle, user, super::hp_fraction(max_hp, 1, 2));
             } else {
@@ -860,7 +860,7 @@ pub(crate) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
 pub(crate) fn secondary_on_hit(battle: &mut Battle, target: Position, user: Position) {
     match battle.active_move.map(|(_, m)| m) {
         // `if (source.isActive && target.runTrappingImmunity())`.
-        Some(ids::SPIRIT_SHACKLE) if battle.state.at(user).is_some() && !trapping_immune(mon(battle, target)) => {
+        Some(ids::SPIRIT_SHACKLE) if battle.state.at(user).is_some() && !trapping_immune(&mon(battle, target)) => {
             volatiles::add_volatile(battle, target, "trapped", Some(user), true);
         }
         Some(ids::THROAT_CHOP) => {
@@ -1033,7 +1033,7 @@ pub(crate) fn on_move_ko(battle: &mut Battle, pos: Position) {
 /// has no HP left itself (`if (!source?.hp ...) return`: recoil, Life Orb
 /// or Rocky Helmet knocked it out too).
 fn on_faint(battle: &mut Battle, pos: Position) {
-    let m = &battle.state.side(pos.side).team[pos.slot as usize];
+    let m = battle.state.side(pos.side).mon(pos.slot as usize);
     let Some(by) = m.volatile_counters.destiny_bond_ko_by.filter(|_| m.volatiles.has(Volatiles::DESTINY_BOND)) else {
         return;
     };
@@ -1083,16 +1083,16 @@ pub(crate) fn switch_out(battle: &mut Battle, pos: Position, from: Option<MoveId
             if other == pos {
                 continue;
             }
-            if let Some(m) = battle.state.at_mut(other)
+            if let Some(mut m) = battle.state.at_mut(other)
                 && !m.is_fainted()
                 && m.volatiles.has(Volatiles::TRAPPED)
                 && m.volatile_counters.trapped_by == leaving
             {
-                m.volatiles.clear(Volatiles::TRAPPED);
+                m.clear_volatiles(Volatiles::TRAPPED);
             }
         }
     }
-    let m = &battle.state.side(pos.side).team[pos.slot as usize];
+    let m = battle.state.side(pos.side).mon(pos.slot as usize);
     (from == Some(ids::SHED_TAIL) && m.volatiles.has(Volatiles::SUBSTITUTE))
         .then_some(m.volatile_counters.substitute_hp_halves)
 }
@@ -1101,8 +1101,8 @@ pub(crate) fn switch_out(battle: &mut Battle, pos: Position, from: Option<MoveId
 /// points).
 pub(crate) fn switched_in(battle: &mut Battle, pos: Position, substitute: Option<u16>) {
     if let Some(hp) = substitute {
-        let m = mon_mut(battle, pos);
-        m.volatiles.add(Volatiles::SUBSTITUTE);
+        let mut m = mon_mut(battle, pos);
+        m.add_volatile(Volatiles::SUBSTITUTE);
         m.volatile_counters.substitute_hp_halves = hp;
     }
 }
@@ -1139,7 +1139,7 @@ fn trapped(battle: &Battle, pos: Position, hidden: bool) -> bool {
     }
     // `tryTrap` checks `runTrappingImmunity`: Ghost types (including one
     // added by Trick-or-Treat) can't be trapped.
-    if trapping_immune(m) {
+    if trapping_immune(&m) {
         return false;
     }
     let v = m.volatiles;
@@ -1209,7 +1209,7 @@ pub(crate) fn modify_move_event(
         let callback = Callback::Plain(frz_modify_move as HandlerFn);
         handlers.push(Handler { speed: m.speed, sub_order: sub_order::STATUS, holder, callback, ..Handler::default() });
     }
-    for v in m.volatiles.in_order() {
+    for v in m.volatile_counters.order.iter() {
         if v == Volatiles::THROAT_CHOP || v == Volatiles::HEAL_BLOCK {
             handlers.push(Handler { callback: Callback::Plain(stop_modify_move), ..pokemon_handler(battle, user, v) });
         }
@@ -1426,7 +1426,7 @@ fn tick(battle: &mut Battle, pos: Position, flag: u128, counter: fn(&mut Volatil
     if !m.volatiles.has(flag) {
         return false;
     }
-    let turns = counter(&mut m.volatile_counters);
+    let turns = counter(m.volatile_counters);
     *turns = turns.saturating_sub(1);
     if *turns == 0 {
         remove(battle, pos, flag);
@@ -1487,7 +1487,7 @@ fn partially_trapped_residual(battle: &mut Battle, handler: &Handler) -> bool {
     let trapper_up =
         active_at(battle, by).and_then(|p| battle.state.at(p)).is_some_and(|t| t.hp > 0 && t.active_turns > 0);
     if !trapper_up {
-        mon_mut(battle, pos).volatiles.clear(Volatiles::PARTIALLY_TRAPPED);
+        mon_mut(battle, pos).clear_volatiles(Volatiles::PARTIALLY_TRAPPED);
         let actor = actor(battle, pos);
         battle.emit(BattleEvent::EffectEnd { actor, effect, silent: true });
         return true;
@@ -1505,7 +1505,7 @@ fn partially_trapped_residual(battle: &mut Battle, handler: &Handler) -> bool {
 fn salt_cure_residual(battle: &mut Battle, handler: &Handler) -> bool {
     let pos = holder(handler);
     let Some(m) = battle.state.at(pos).filter(|m| m.volatiles.has(Volatiles::SALT_CURE)) else { return false };
-    let weak = has_type(m, Type::Water) || has_type(m, Type::Steel);
+    let weak = has_type(&m, Type::Water) || has_type(&m, Type::Steel);
     let champions = battle.format.mechanics == Mechanics::Champions;
     let denominator = match (champions, weak) {
         (false, true) => 4,
@@ -1629,7 +1629,7 @@ fn octolock_residual(battle: &mut Battle, handler: &Handler) -> bool {
     let by = m.volatile_counters.octolock_by;
     let source = active_at(battle, by).filter(|&p| battle.state.at(p).is_some_and(|t| t.hp > 0 && t.active_turns > 0));
     let Some(source) = source else {
-        mon_mut(battle, pos).volatiles.clear(Volatiles::OCTOLOCK);
+        mon_mut(battle, pos).clear_volatiles(Volatiles::OCTOLOCK);
         let actor = actor(battle, pos);
         battle.emit(BattleEvent::EffectEnd { actor, effect: VolatileEffect::Octolock, silent: true });
         return true;
@@ -1669,7 +1669,7 @@ fn try_trap_handler(_battle: &mut Battle, _h: &Handler) -> bool {
 /// ([`is_trapped`]); only the handler sort matters here, as it draws when
 /// two of the Pokémon's own trapping volatiles tie.
 pub(crate) fn trap_pokemon_event(battle: &mut Battle, pos: Position) {
-    let Some(m) = battle.state.at_mut(pos) else { return };
+    let Some(mut m) = battle.state.at_mut(pos) else { return };
     // `pokemon.trapped = pokemon.maybeTrapped = false`.
     m.trapped = false;
     m.trap_released = false;
@@ -1693,7 +1693,7 @@ pub(crate) fn trap_pokemon_event(battle: &mut Battle, pos: Position) {
     }
     // `runEvent('MaybeTrapPokemon')` unless the Pokémon is a known Ghost.
     let m = mon(battle, pos);
-    if m.volatile_counters.type_unknown || !has_type(m, Type::Ghost) {
+    if m.type_unknown || !has_type(&m, Type::Ghost) {
         super::run_mon_event(battle, pikapro_data::Event::MaybeTrapPokemon, pos);
     }
 }
@@ -1708,7 +1708,7 @@ fn sort_trap_pokemon(battle: &mut Battle, pos: Position) {
     let mut handlers = super::handlers::MonHandlers::new();
     // In the order they were added (none: nothing to walk).
     if m.volatiles.has(TRAPS) {
-        for v in m.volatiles.in_order() {
+        for v in m.volatile_counters.order.iter() {
             if v & TRAPS != 0 {
                 handlers
                     .push(Handler { callback: Callback::Plain(try_trap_handler), ..pokemon_handler(battle, pos, v) });
@@ -1778,9 +1778,9 @@ pub(crate) fn attract_from(
         return false;
     }
     // The volatile is present during its `onStart`.
-    mon_mut(battle, target).volatiles.add(Volatiles::ATTRACT);
+    mon_mut(battle, target).add_volatile(Volatiles::ATTRACT);
     if !super::run_mon_event_from(battle, pikapro_data::Event::Attract, target, Some(source)).is_truthy() {
-        mon_mut(battle, target).volatiles.clear(Volatiles::ATTRACT);
+        mon_mut(battle, target).clear_volatiles(Volatiles::ATTRACT);
         return false;
     }
     let (actor, of) = (actor(battle, target), actor(battle, source));
@@ -1835,7 +1835,7 @@ mod tests {
         let mut b = Battle::new(format, teams, BattleOptions::new(Seed::fast(1))).unwrap();
         let (p1, p2) = (Position::new(SideId::P1, 0), Position::new(SideId::P2, 0));
         // The same lead on both sides: every move is shared.
-        b.state.at_mut(p2).unwrap().volatiles.set(Volatiles::IMPRISON);
+        b.state.at_mut(p2).unwrap().set_volatiles(Volatiles::IMPRISON);
         assert!(imprisoned(&b, p1, 0));
         for pos in [p1, p2] {
             b.state.at_mut(pos).unwrap().moves[0].id = ids::STRUGGLE;

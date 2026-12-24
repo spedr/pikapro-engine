@@ -166,7 +166,7 @@ fn a_recharge_turn_under_encore_is_no_failed_move() {
             assert_eq!(user.volatiles.has(Volatiles::ENCORE), encore);
             turn(&mut battle, move_1(), Choice::single(move_action(1)));
             assert!(battle.events().iter().any(|e| matches!(e, BattleEvent::Cant { .. })), "seed {seed}");
-            return battle.state().side(SideId::P1).team[0].volatile_counters.move_last_turn;
+            return battle.state().side(SideId::P1).in_slot(0).volatile_counters.move_last_turn;
         }
         panic!("Giga Impact never hit");
     };

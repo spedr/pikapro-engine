@@ -761,7 +761,7 @@ fn build_pokemon(mon: &mut PokemonState, format: &Format, set: &PokemonSet, id: 
     mon.nature = set.nature;
     // `apparentType` starts as the forme's own types (an Arceus of
     // another type reveals it at the end of a turn).
-    mon.volatile_counters.apparent_types = (types != species.types).then_some(species.types);
+    mon.apparent_types = (types != species.types).then_some(species.types);
     // `canMegaEvo`, from the set's species and item.
     mon.can_mega_evo = crate::resolve::mega::can_mega_evo(format, set.species, set.item);
     // (What the Endless Battle Clause reads of the set: only worked
@@ -824,7 +824,7 @@ mod tests {
                     match kind {
                         0 => s.active[slot] = None,
                         1 => s.team[slot].hp = 0,
-                        _ => s.team[slot].volatiles.set(Volatiles::COMMANDING),
+                        _ => s.in_slot_mut(slot).set_volatiles(Volatiles::COMMANDING),
                     }
                 }
                 b.refresh_legal();

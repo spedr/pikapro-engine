@@ -237,8 +237,8 @@ impl Dur {
     }
 
     /// The engine's turns left, if the condition is up.
-    fn left(self, m: &pikapro::PokemonState) -> Option<i64> {
-        let c = &m.volatile_counters;
+    fn left(self, m: pikapro::Mon<'_>) -> Option<i64> {
+        let c = m.volatile_counters;
         let (bit, n) = match self {
             Dur::Taunt => (Volatiles::TAUNT, c.taunt),
             Dur::Encore => (Volatiles::ENCORE, c.encore),
@@ -252,7 +252,7 @@ impl Dur {
             Dur::SyrupBomb => (Volatiles::SYRUP_BOMB, c.syrup_bomb),
             Dur::LockOn => (Volatiles::LOCK_ON, c.lock_on_turns),
             Dur::SlowStart => {
-                let n = c.ability_state.slow_start;
+                let n = m.ability_state.slow_start;
                 return (m.ability == abilities::SLOW_START && n > 0).then_some(i64::from(n));
             }
         };
@@ -986,7 +986,7 @@ fn point(
                     && which == 1
                 {
                     let v = m.active.map_or(0, |a| i64::from(a.counters.fallen));
-                    let truth = i64::from(mon.volatile_counters.ability_state.fallen.min(5));
+                    let truth = i64::from(mon.ability_state.fallen.min(5));
                     let ex = at(format!("fallen {v} vs {truth}"));
                     tally(r, audit, "fallen", v == truth || over, || ex);
                 }

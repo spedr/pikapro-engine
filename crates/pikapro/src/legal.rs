@@ -793,7 +793,7 @@ fn move_slot_actions<const FORMAT_ONLY: bool>(
         // then becomes Struggle.
         let target_kind = if usable || shown {
             // Curse from a non-Ghost type targets the user.
-            resolve::request_target(mon, m.id, m.target.unwrap_or(battle.format.dex.move_(m.id).target))
+            resolve::request_target(&mon, m.id, m.target.unwrap_or(battle.format.dex.move_(m.id).target))
         } else {
             MoveTarget::RandomNormal
         };
@@ -915,7 +915,7 @@ fn available_gimmicks<const FORMAT_ONLY: bool>(battle: &Battle, side: &SideState
     let allowed = battle.format.gimmicks;
     let Some(mon) = side.active(slot) else { return g };
     // `canTerastallize`.
-    if allowed.contains(Gimmick::Terastallize) && resolve::tera::can_terastallize(&battle.format, side, mon) {
+    if allowed.contains(Gimmick::Terastallize) && resolve::tera::can_terastallize(&battle.format, side, &mon) {
         g.insert(Gimmick::Terastallize);
     }
     // `canMegaEvo`, until one Pokémon of the side has Mega Evolved

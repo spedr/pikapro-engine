@@ -348,7 +348,7 @@ fn check_team(
     let _ = tracker;
     team.observe(own);
     let s = b.state().side(side);
-    for (pos, mon) in s.team.iter().enumerate() {
+    for (pos, mon) in s.mons().enumerate() {
         let Some(t) = team.get(mon.id) else { return Err(format!("no team entry for {}", mon.id)) };
         if t.nature != Some(mon.nature) || t.level != mon.level || t.gender != Some(mon.gender) {
             return Err(format!("team entry {}: {:?}", mon.id, (t.nature, t.level, t.gender)));

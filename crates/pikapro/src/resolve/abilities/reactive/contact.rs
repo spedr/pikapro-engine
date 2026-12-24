@@ -220,7 +220,7 @@ pub(super) fn damaging_hit(
 /// `source.runStatusImmunity('powder')`: Grass types, then the `Immunity`
 /// event (Overcoat, Safety Goggles).
 fn powder_ok(battle: &mut Battle, pos: Position) -> bool {
-    let grass = mon(battle, pos).is_some_and(|m| manipulation::has_type(m, Type::Grass));
+    let grass = mon(battle, pos).is_some_and(|m| manipulation::has_type(&m, Type::Grass));
     !grass && events::immunity_event(battle, pos, "powder") == Some(true)
 }
 
@@ -335,8 +335,8 @@ pub(super) fn after_move_secondary(
         // Attack; Anger Shell: Attack, Special Attack and Speed up, Defense
         // and Special Defense down.
         a::BERSERK | a::ANGER_SHELL => {
-            if let Some(m) = battle.state.at_mut(holder) {
-                m.volatile_counters.ability_state.checked = Some(true);
+            if let Some(mut m) = battle.state.at_mut(holder) {
+                m.ability_state.checked = Some(true);
             }
             // `!source || source === target`: a future attack's user off the
             // field (no position here) is still a source.
@@ -374,7 +374,7 @@ pub(super) fn after_move_secondary(
             if data.category == MoveCategory::Status
                 || move_id == moves::STRUGGLE
                 || ty == pikapro_data::Type::Unknown
-                || manipulation::has_type(m, ty)
+                || manipulation::has_type(&m, ty)
             {
                 return None;
             }
@@ -467,8 +467,8 @@ pub(super) fn damage(
             let sheer_force = battle.format.mechanics == Mechanics::ScarletViolet
                 && crate::resolve::moves::suppressing_secondaries(battle);
             let during_move = ev.effect.is_move() && !multihit && !sheer_force;
-            if let Some(m) = battle.state.at_mut(holder) {
-                m.volatile_counters.ability_state.checked = Some(!during_move);
+            if let Some(mut m) = battle.state.at_mut(holder) {
+                m.ability_state.checked = Some(!during_move);
             }
             None
         }
@@ -495,7 +495,7 @@ pub(super) fn try_eat_item(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: P
     if !healing {
         return None;
     }
-    match mon(battle, holder)?.volatile_counters.ability_state.checked {
+    match mon(battle, holder)?.ability_state.checked {
         Some(false) => Some(Relay::False),
         _ => None,
     }
@@ -540,7 +540,7 @@ pub(super) fn start(battle: &mut Battle, holder: Position, ability: AbilityId) -
                 if !events::is_active(battle, ally) || mon(battle, ally).is_none_or(|m| m.hp == 0) {
                     continue;
                 }
-                if status::poisoned(mon(battle, ally)?) {
+                if status::poisoned(&*mon(battle, ally)?) {
                     super::super::activate(battle, holder, ability);
                     status::cure_status(battle, ally);
                 }

@@ -118,8 +118,8 @@ pub use request::Request;
 pub use result::{BattleResult, EndReason};
 pub use rng::{BattleRng, Seed};
 pub use state::{
-    BattleState, EndlessState, FieldState, MAX_ACTIVE, MAX_MOVES, MAX_TEAM, MoveSlot, PokemonState, Position,
-    SideConditions, SideId, SideState, Staleness, Status,
+    BattleState, EndlessState, FieldState, MAX_ACTIVE, MAX_MOVES, MAX_TEAM, Mon, MonMut, MoveSlot, PokemonState,
+    Position, SideConditions, SideId, SideState, Staleness, Status,
 };
 pub use team::{Gender, Investment, PokemonSet, SetError, Team, TeamError};
 

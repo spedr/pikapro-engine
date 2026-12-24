@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(end_turn_100(&mut b), []);
         assert!(!b.is_over());
         // ...until one is trapped.
-        b.state.side_mut(SideId::P2).team[0].volatiles.add(crate::state::Volatiles::TRAPPED);
+        b.state.side_mut(SideId::P2).in_slot_mut(0).add_volatile(crate::state::Volatiles::TRAPPED);
         b.state.turn = 100;
         turn(&mut b, act(SPLASH), act(SPLASH));
         assert_eq!(b.result().map(|r| (r.winner, r.reason)), Some((Some(SideId::P2), EndReason::EndlessBattle)));

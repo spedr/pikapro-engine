@@ -28,7 +28,7 @@ use crate::event::{AbilityNote, BattleEvent, Cause, EffectName, LineArg};
 use crate::format::Mechanics;
 use crate::resolve::events::{self, Effect, EventCtx, Relay, Spec};
 use crate::resolve::{actor, boosts, field, manipulation, queue};
-use crate::state::{PokemonState, Position, SideCondition, Status, Terrain, Volatiles, Weather};
+use crate::state::{Mon, PokemonState, Position, SideCondition, Status, Terrain, VolatileCounters, Volatiles, Weather};
 
 /// Runs `ability`'s callback for `ev.event` / `ev.prefix` on its holder.
 pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, ability: AbilityId) -> Option<Relay> {
@@ -42,14 +42,14 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             // (`source.species.id === 'groudon'`: the species it
             // transformed into).
             let mon = mon(battle, holder);
-            if !(crate::resolve::tera::species_of(mon) == species::GROUDON && mon.item == Some(i::RED_ORB)) {
+            if !(crate::resolve::tera::species_of(&mon) == species::GROUDON && mon.item == Some(i::RED_ORB)) {
                 field::set_weather_from(battle, Weather::Sun, Some(holder), Effect::Ability(ability));
             }
             None
         }
         (a::DRIZZLE, Event::Start, On) => {
             let mon = mon(battle, holder);
-            if !(crate::resolve::tera::species_of(mon) == species::KYOGRE && mon.item == Some(i::BLUE_ORB)) {
+            if !(crate::resolve::tera::species_of(&mon) == species::KYOGRE && mon.item == Some(i::BLUE_ORB)) {
                 field::set_weather_from(battle, Weather::Rain, Some(holder), Effect::Ability(ability));
             }
             None
@@ -373,7 +373,7 @@ fn commander_update(battle: &mut Battle, pos: Position) {
     let effect = Effect::Ability(a::COMMANDER);
     events::add_volatile_flag(battle, pos, Volatiles::COMMANDING, "commanding", None, effect);
     if events::add_volatile_flag(battle, ally, Volatiles::COMMANDED, "commanded", Some(pos), effect) {
-        mon_mut(battle, ally).volatile_counters.commanded_by = Some(me.id);
+        counters_mut(battle, ally).commanded_by = Some(me.id);
         // `commanded`'s `onStart`: `{atk: 2, spa: 2, spe: 2, def: 2, spd: 2}`,
         // its source the event's, the Tatsugiri.
         let changes = StatBoosts::ordered([2, 2, 2, 2, 2, 0, 0], [0, 2, 4, 1, 3, 5, 6]);
@@ -546,7 +546,7 @@ fn neutralizing_gas_end(battle: &mut Battle, holder: Position) {
         // `if (pokemon.ability === 'gluttony') pokemon.abilityState.gluttony
         // = false`.
         if ability == a::GLUTTONY {
-            battle.state.side_mut(pos.side).team[pos.slot as usize].volatile_counters.ability_state.gluttony = false;
+            battle.state.side_mut(pos.side).team[pos.slot as usize].ability_state.gluttony = false;
         }
     }
 }
@@ -578,11 +578,11 @@ pub(crate) fn seen_id(side: &crate::state::SideState, mon: &PokemonState) -> u8 
 /// [`seen_species`]'s: its disguise is a transformed teammate (Showdown's
 /// `illusion.getUpdatedDetails()` reads `species`).
 pub(crate) fn seen_details(side: &crate::state::SideState, mon: &PokemonState) -> Option<pikapro_data::SpeciesId> {
-    let seen = side.team.iter().find(|m| Some(m.id) == mon.illusion)?;
+    let seen = side.mons().find(|m| Some(m.id) == mon.illusion)?;
     if !seen.volatiles.has(Volatiles::TRANSFORMED) {
         return None;
     }
-    seen.volatile_counters.transform.map(|t| t.species)
+    Some(seen.transformed_into)
 }
 
 /// Whether the Pokémon at `pos` is disguised by Illusion.
@@ -599,10 +599,10 @@ fn illusion_before_switch_in(battle: &mut Battle, holder: Position) {
     let me = &side.team[holder.slot as usize];
     let mut illusion = None;
     for i in (holder.slot as usize + 1..side.team.len()).rev() {
-        let target = &side.team[i];
+        let target = side.mon(i);
         if !target.is_fainted() {
             // `possibleTarget.species`: a teammate transformed into one counts.
-            let base = dex.species(crate::resolve::tera::species_of(target)).base_species;
+            let base = dex.species(crate::resolve::tera::species_of(&target)).base_species;
             if !me.terastallized || !matches!(base, species::OGERPON | species::TERAPAGOS) {
                 illusion = Some(target.id);
             }
@@ -652,11 +652,11 @@ pub(crate) fn illusion_type_reveal(battle: &mut Battle, pos: Position) {
     if m.terastallized {
         return;
     }
-    let added = m.volatile_counters.added_type;
+    let added = m.added_type;
     let dex = battle.format.dex;
     let side = battle.state.side(pos.side);
     let Some(index) = side.team.iter().position(|t| t.id == id) else { return };
-    let seen = &side.team[index];
+    let seen = side.mon(index);
     let on_field = index < battle.format.active_per_side() && side.active[index].is_some();
     let species_types = dex.species(seen.species).types;
     let c = &seen.volatile_counters;
@@ -671,7 +671,7 @@ pub(crate) fn illusion_type_reveal(battle: &mut Battle, pos: Position) {
         let real = seen.tera_types().unwrap_or(seen.types);
         let shown_tera = tera.filter(|_| c.tera_apparent);
         let fallback = if tera.is_some() { species_types } else { real };
-        let apparent = c.apparent_types.or(shown_tera).or(seen.illusion_apparent).unwrap_or(fallback);
+        let apparent = seen.apparent_types.or(shown_tera).or(seen.illusion_apparent).unwrap_or(fallback);
         (real, c.apparent_type_stale || apparent != real)
     } else {
         // On the bench: revealed by an earlier Illusion, else its species'
@@ -683,15 +683,16 @@ pub(crate) fn illusion_type_reveal(battle: &mut Battle, pos: Position) {
         return;
     }
     // `seenPokemon.apparentType = realTypeString`.
-    let seen = &mut battle.state.side_mut(pos.side).team[index];
+    let side = battle.state.side_mut(pos.side);
     if on_field {
+        let mut seen = side.in_slot_mut(index);
         seen.volatile_counters.apparent_type_stale = false;
-        seen.volatile_counters.apparent_types = None;
+        seen.apparent_types = None;
         // Its `apparentType` is no longer its Tera type (Stellar,
         // which Transform would otherwise copy).
         seen.volatile_counters.tera_apparent = false;
     }
-    seen.illusion_apparent = Some(real);
+    side.team[index].illusion_apparent = Some(real);
     let target = actor(battle, pos);
     battle.emit(BattleEvent::TypeChange { target, types: real, silent: true });
     if let Some(ty) = added {
@@ -846,20 +847,25 @@ pub(crate) fn clear_weather(battle: &mut Battle) -> bool {
 // Helpers.
 
 /// The Pokémon at `pos` (its team position, on the field or just fainted).
-fn mon(battle: &Battle, pos: Position) -> &PokemonState {
-    &battle.state.side(pos.side).team[pos.slot as usize]
+fn mon(battle: &Battle, pos: Position) -> Mon<'_> {
+    battle.state.side(pos.side).mon(pos.slot as usize)
 }
 
 fn mon_mut(battle: &mut Battle, pos: Position) -> &mut PokemonState {
     &mut battle.state.side_mut(pos.side).team[pos.slot as usize]
 }
 
+/// The volatile data of the active slot `pos`.
+fn counters_mut(battle: &mut Battle, pos: Position) -> &mut VolatileCounters {
+    &mut battle.state.side_mut(pos.side).volatile_counters[pos.slot as usize]
+}
+
 fn ability_state(battle: &Battle, pos: Position) -> &crate::state::AbilityState {
-    &mon(battle, pos).volatile_counters.ability_state
+    &mon(battle, pos).state.ability_state
 }
 
 fn ability_state_mut(battle: &mut Battle, pos: Position) -> &mut crate::state::AbilityState {
-    &mut mon_mut(battle, pos).volatile_counters.ability_state
+    &mut mon_mut(battle, pos).ability_state
 }
 
 /// Showdown's `pokemon.adjacentAllies()`: the other active Pokémon of the
@@ -968,7 +974,7 @@ fn chart_effectiveness(mon: &PokemonState, ty: Type) -> (bool, i32) {
 /// holder is weak to (by the type chart), or an OHKO move.
 fn anticipation(battle: &mut Battle, holder: Position) {
     let dex = battle.format.dex;
-    let me = *mon(battle, holder);
+    let me = mon(battle, holder);
     for target in super::foes(battle, holder).iter().copied() {
         for slot in mon(battle, target).moves.iter() {
             let data = dex.move_(slot.id);

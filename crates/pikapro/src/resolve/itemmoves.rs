@@ -302,7 +302,7 @@ pub(crate) fn after_hit(battle: &mut Battle, target: Position, user: Position, m
             }
         }
         ids::THIEF | ids::COVET => {
-            let user_mon = battle.state.side(user.side).team[user.slot as usize];
+            let user_mon = &battle.state.side(user.side).team[user.slot as usize];
             if user_mon.item.is_some() || user_mon.volatiles.has(Volatiles::GEM) {
                 return;
             }
@@ -503,7 +503,7 @@ fn fling_hit(battle: &mut Battle, target: Position, user: Position, item: ItemId
             }
         }
         i::WHITE_HERB => {
-            let Some(mon) = battle.state.at_mut(target) else { return };
+            let Some(mut mon) = battle.state.at_mut(target) else { return };
             let b = &mut mon.boosts;
             let mut activate = false;
             for stage in [&mut b.atk, &mut b.def, &mut b.spa, &mut b.spd, &mut b.spe, &mut b.accuracy, &mut b.evasion] {

@@ -11,7 +11,7 @@
 //! `-1`.
 
 use pikapro::state::{SideCondition, Terrain, Weather};
-use pikapro::{Battle, BattleState, Gender, MAX_MOVES, MAX_TEAM, PokemonState, Request, SideId, Status};
+use pikapro::{Battle, BattleState, Gender, MAX_MOVES, MAX_TEAM, Mon, Request, SideId, Status};
 
 /// Columns of a Pokémon row.
 pub const POKEMON_COLUMNS: &[&str] = &[
@@ -132,7 +132,7 @@ pub fn fill(battle: &Battle, pokemon: &mut [i32], sides: &mut [i32], field: &mut
         let s = state.side(side);
         for pos in 0..MAX_TEAM {
             let row = &mut pokemon[(side.index() * MAX_TEAM + pos) * POKEMON_WIDTH..][..POKEMON_WIDTH];
-            match s.team.get(pos) {
+            match s.get(pos) {
                 Some(mon) => fill_pokemon(state, side, pos, mon, row),
                 None => row.fill(-1),
             }
@@ -163,7 +163,7 @@ fn status_code(status: Status) -> (i32, i32) {
     }
 }
 
-fn fill_pokemon(state: &BattleState, side: SideId, pos: usize, mon: &PokemonState, row: &mut [i32]) {
+fn fill_pokemon(state: &BattleState, side: SideId, pos: usize, mon: Mon<'_>, row: &mut [i32]) {
     let s = state.side(side);
     let (status, counter) = status_code(mon.status);
     let mut out = Row { row, i: 0 };

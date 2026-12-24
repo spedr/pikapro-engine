@@ -87,7 +87,7 @@ pub(super) fn try_hit(
         // Priority 1: a powder move against a Pokémon that is not already
         // immune to powder (`dex.getImmunity('powder')`: Grass types).
         a::OVERCOAT => {
-            let grass = super::mon(battle, holder).is_some_and(|m| manipulation::has_type(m, Type::Grass));
+            let grass = super::mon(battle, holder).is_some_and(|m| manipulation::has_type(&m, Type::Grass));
             immune_if(battle, holder, ability, data.flags.contains(MoveFlags::POWDER) && other && !grass)
         }
         a::OBLIVIOUS => {

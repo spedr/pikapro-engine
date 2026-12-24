@@ -81,17 +81,17 @@ pub(crate) fn prepare_hit(battle: &mut Battle, user: Position, move_id: MoveId) 
 /// chance `1 / 3^n`, capped at 1/729 (`stall`'s `onStallMove`); a failure
 /// ends it.
 pub(crate) fn stall_move(battle: &mut Battle, pos: Position) -> bool {
-    let Some(&mon) = battle.state.at(pos) else { return true };
+    let Some(mon) = battle.state.at(pos) else { return true };
     if mon.stall_turns == 0 {
         return true;
     }
     let denominator = 3u32.pow(mon.protect_counter.min(6) as u32);
     let success = battle.rng.chance(1, denominator);
     if !success {
-        let m = battle.state.at_mut(pos).expect("checked above");
+        let mut m = battle.state.at_mut(pos).expect("checked above");
         m.stall_turns = 0;
         m.protect_counter = 0;
-        m.volatiles.clear(Volatiles::STALL);
+        m.clear_volatiles(Volatiles::STALL);
     }
     success
 }
@@ -103,10 +103,10 @@ pub(crate) fn add_stall(battle: &mut Battle, pos: Position) {
     if battle.state.at(pos).is_some_and(|m| !m.is_fainted() && !m.volatiles.has(Volatiles::STALL)) {
         super::events::try_add_volatile(battle, pos, "stall");
     }
-    let Some(m) = battle.state.at_mut(pos).filter(|m| !m.is_fainted()) else { return };
+    let Some(mut m) = battle.state.at_mut(pos).filter(|m| !m.is_fainted()) else { return };
     m.protect_counter = if m.volatiles.has(Volatiles::STALL) { (m.protect_counter + 1).min(6) } else { 1 };
     m.stall_turns = 2;
-    m.volatiles.add(Volatiles::STALL);
+    m.add_volatile(Volatiles::STALL);
 }
 
 /// A protection move's hit: its volatile (`-singleturn`), then `stall`
@@ -120,7 +120,7 @@ pub(crate) fn on_hit(battle: &mut Battle, user: Position, move_id: MoveId) {
     let started = !battle.state.at(user).expect("user is active").volatiles.has(volatile);
     if started {
         super::events::try_add_volatile(battle, user, "protect");
-        battle.state.at_mut(user).expect("user is active").volatiles.add(volatile);
+        battle.state.at_mut(user).expect("user is active").add_volatile(volatile);
         let actor = actor(battle, user);
         battle.emit(BattleEvent::ProtectStart { actor, move_id });
     }
@@ -206,7 +206,7 @@ fn contact_penalty(battle: &mut Battle, protection: u128, target: Position, user
 /// powder moves don't affect Grass types (`dex.getImmunity('powder')`).
 pub(crate) fn try_immunity(battle: &mut Battle, target: Position, user: Position, data: &MoveData) -> bool {
     // `getTypes()` includes an added type (Forest's Curse).
-    let grass = battle.state.at(target).is_some_and(|m| super::manipulation::has_type(m, Type::Grass));
+    let grass = battle.state.at(target).is_some_and(|m| super::manipulation::has_type(&m, Type::Grass));
     // (Overcoat and Safety Goggles stop powder moves earlier, in `TryHit`;
     // `dex.getImmunity('powder')` here is the type's alone.)
     if data.flags.contains(MoveFlags::POWDER) && target != user && grass {
@@ -240,9 +240,9 @@ fn break_protections(battle: &mut Battle, targets: &Targets, move_id: MoveId) {
         if !protected && !guarded {
             continue;
         }
-        let mon = battle.state.at_mut(t).expect("checked above");
+        let mut mon = battle.state.at_mut(t).expect("checked above");
         // Gen 6+: `stall` goes too.
-        mon.volatiles.clear(PROTECTIONS | Volatiles::STALL);
+        mon.clear_volatiles(PROTECTIONS | Volatiles::STALL);
         mon.stall_turns = 0;
         mon.protect_counter = 0;
         let target = actor(battle, t);
@@ -291,22 +291,22 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
 /// Duration 1: always runs out, so no `faintMessages` after it.
 fn end_protect(battle: &mut Battle, handler: &Handler) -> bool {
     if let Holder::Pokemon(pos) = handler.holder
-        && let Some(mon) = battle.state.at_mut(pos)
+        && let Some(mut mon) = battle.state.at_mut(pos)
     {
-        mon.volatiles.clear(PROTECTIONS);
+        mon.clear_volatiles(PROTECTIONS);
     }
     false
 }
 
 fn tick_stall(battle: &mut Battle, handler: &Handler) -> bool {
     if let Holder::Pokemon(pos) = handler.holder
-        && let Some(mon) = battle.state.at_mut(pos)
+        && let Some(mut mon) = battle.state.at_mut(pos)
         && mon.stall_turns > 0
     {
         mon.stall_turns -= 1;
         if mon.stall_turns == 0 {
             mon.protect_counter = 0;
-            mon.volatiles.clear(Volatiles::STALL);
+            mon.clear_volatiles(Volatiles::STALL);
             // Ran out: no `faintMessages` after it.
             return false;
         }

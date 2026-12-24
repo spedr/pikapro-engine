@@ -88,10 +88,7 @@ pub(crate) fn has_on_eat(battle: &Battle, item: ItemId) -> bool {
 fn pinch(battle: &Battle, pos: Position) -> bool {
     let Some(mon) = battle.state.at(pos) else { return false };
     let (hp, max) = (mon.hp as u32, mon.max_hp() as u32);
-    hp * 4 <= max
-        || hp * 2 <= max
-            && has_ability(battle, pos, abilities::GLUTTONY)
-            && mon.volatile_counters.ability_state.gluttony
+    hp * 4 <= max || hp * 2 <= max && has_ability(battle, pos, abilities::GLUTTONY) && mon.ability_state.gluttony
 }
 
 fn eat(battle: &mut Battle, holder: Position, item: ItemId) {

@@ -650,7 +650,7 @@ impl<'a> Chooser<'a> {
         }
         let side = self.side_state();
         let mon = side.active(index).expect("choice_index skips empty slots");
-        let name = self.name(mon);
+        let name = self.name(&mon);
         let request = self.request_moves(index);
         let req = self.active_request(index);
         let auto = text.is_empty();
@@ -909,7 +909,7 @@ impl<'a> Chooser<'a> {
                     let lower = text.to_lowercase();
                     let id = to_id(text);
                     let dex = self.battle.format().dex;
-                    let found = team.iter().position(|m| {
+                    let found = self.side_state().team.iter().position(|m| {
                         lower == self.name(m).to_lowercase() || id == to_id(dex.species(species(m)).name)
                     });
                     match found {
@@ -1172,10 +1172,7 @@ fn stuck(side: &SideState, slot: usize) -> bool {
 
 /// `pokemon.species`: the species it transformed into, if it did.
 fn species(mon: &PokemonState) -> pikapro_data::SpeciesId {
-    match mon.volatile_counters.transform {
-        Some(t) if mon.volatiles.has(Volatiles::TRANSFORMED) => t.species,
-        _ => mon.species,
-    }
+    if mon.volatiles.has(Volatiles::TRANSFORMED) { mon.transformed_into } else { mon.species }
 }
 
 #[cfg(test)]

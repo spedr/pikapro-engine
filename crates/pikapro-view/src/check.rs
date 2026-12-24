@@ -360,8 +360,13 @@ pub fn check_sound(tracker: &PublicTracker, battle: &Battle) -> Result<(), Viola
             if av.counters.stockpile != layers {
                 return fail(Some(slot), Some(row), "stockpile", format!("{}", av.counters.stockpile));
             }
-            if av.added_type != c.added_type {
-                return fail(Some(slot), Some(row), "added type", format!("{:?} vs {:?}", av.added_type, c.added_type));
+            if av.added_type != mon.added_type {
+                return fail(
+                    Some(slot),
+                    Some(row),
+                    "added type",
+                    format!("{:?} vs {:?}", av.added_type, mon.added_type),
+                );
             }
             if av.volatiles.has(V::DISABLE) && av.disabled_move.is_some_and(|m| m != c.disable_move) {
                 return fail(Some(slot), Some(row), "disabled move", format!("{:?}", av.disabled_move));
@@ -389,8 +394,8 @@ pub fn check_sound(tracker: &PublicTracker, battle: &Battle) -> Result<(), Viola
             }
             // A Mega Evolution after Transform changes the engine's
             // species (`setSpecies`), not whom it transformed into.
-            if let (Some(tv), Some(base)) = (av.transformed, c.transform)
-                && tv.species != details_species(base.species)
+            if let (Some(tv), Some(_)) = (av.transformed, c.transform)
+                && tv.species != details_species(mon.transformed_into)
                 && !view.flags.has(MonFlags::MEGA)
             {
                 return fail(Some(slot), Some(row), "transformed into", format!("{:?}", tv.species));
@@ -401,7 +406,7 @@ pub fn check_sound(tracker: &PublicTracker, battle: &Battle) -> Result<(), Viola
                 if types != mon.types {
                     return fail(Some(slot), Some(row), "types", format!("{types:?} vs {:?}", mon.types));
                 }
-                let own = c.transform.map_or(mon.species, |base| base.own_species);
+                let own = if c.transform.is_some() { mon.own_species } else { mon.species };
                 if view.species != details_species(own) {
                     return fail(Some(slot), Some(row), "species", format!("{:?} vs {:?}", view.species, own));
                 }
@@ -426,7 +431,7 @@ pub fn check_sound(tracker: &PublicTracker, battle: &Battle) -> Result<(), Viola
                 return fail(None, Some(row), "row", "no id".into());
             };
             // Pokémon left out at team preview are not in the battle.
-            let Some(mon) = s.team.iter().find(|m| m.id == id) else {
+            let Some(mon) = s.mons().find(|m| m.id == id) else {
                 if view.is_revealed() {
                     return fail(None, Some(row), "row", format!("no Pokémon {id}"));
                 }
@@ -484,7 +489,7 @@ pub fn check_sound(tracker: &PublicTracker, battle: &Battle) -> Result<(), Viola
 /// [`check_sound`], which on a side with an Illusion user checks only the
 /// rows never on the field (`pikapro-conformance`, which keeps the
 /// history, checks the rows there that never showed a disguise).
-pub fn check_row(view: &MonView, mon: &pikapro::PokemonState, battle: &Battle) -> Result<(), (&'static str, String)> {
+pub fn check_row(view: &MonView, mon: pikapro::Mon<'_>, battle: &Battle) -> Result<(), (&'static str, String)> {
     let err = |what, detail: String| Err((what, detail));
     if view.is_fainted() != mon.is_fainted() && (view.is_revealed() || view.flags.has(MonFlags::PREVIEWED)) {
         return err("fainted", format!("{:?}", view.flags));

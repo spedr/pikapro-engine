@@ -36,7 +36,7 @@ use crate::format::Mechanics;
 use crate::resolve::actor;
 use crate::resolve::events::{Effect, EventCtx, Relay, Spec};
 use crate::resolve::handlers::{Handler, Holder};
-use crate::state::{PokemonState, Position, Volatiles};
+use crate::state::{Mon, Position, Volatiles};
 
 /// Runs `ability`'s callback for `ev.event` / `ev.prefix` on its holder.
 ///
@@ -130,8 +130,8 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
 // Helpers.
 
 /// The Pokémon at `pos`.
-fn mon(battle: &Battle, pos: Position) -> Option<&PokemonState> {
-    battle.state.side(pos.side).team.get(pos.slot as usize)
+fn mon(battle: &Battle, pos: Position) -> Option<Mon<'_>> {
+    battle.state.side(pos.side).get(pos.slot as usize)
 }
 
 /// Showdown's `battle.boost(boosts, target, source, <the ability>)`: the

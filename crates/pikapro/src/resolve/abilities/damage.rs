@@ -37,7 +37,7 @@ use crate::format::Mechanics;
 use crate::resolve::events::{self, Effect, EventCtx, Relay, RelayId};
 use crate::resolve::status::poisoned;
 use crate::resolve::{actor, boosts, damage_by, manipulation, queue, status};
-use crate::state::{PokemonState, Position, Status, Terrain, Weather};
+use crate::state::{Mon, Position, Status, Terrain, Weather};
 use crate::team::Gender;
 
 /// Runs `ability`'s callback for `ev.event` / `ev.prefix` on its holder.
@@ -133,7 +133,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // Champions mod (`data/mods/champions/abilities.ts` `toxicboost`).
         (a::TOXIC_BOOST, Event::BasePower, On) => {
             let physical = ev.move_data()?.category == MoveCategory::Physical;
-            if !physical || !poisoned(mon(battle, holder)?) {
+            if !physical || !poisoned(&*mon(battle, holder)?) {
                 return None;
             }
             if battle.format.mechanics == Mechanics::Champions { ev.chain_modify(2, 1) } else { ev.chain_modify(3, 2) }
@@ -347,8 +347,8 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // 2.25x with a Tera type matching an original type. In 4096ths.
         (a::ADAPTABILITY, Event::ModifySTAB, On) => {
             let ty = ev.move_data()?.ty;
-            let stab =
-                manipulation::has_type(mon(battle, holder)?, ty) || crate::resolve::pledges::force_stab(battle, holder);
+            let stab = manipulation::has_type(&*mon(battle, holder)?, ty)
+                || crate::resolve::pledges::force_stab(battle, holder);
             if !stab {
                 return None;
             }
@@ -360,7 +360,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // to 4 by `getDamage`).
         (a::MERCILESS, Event::ModifyCritRatio, On) => {
             let target = ev.source?;
-            if poisoned(mon(battle, target)?) { Some(Relay::Num(5)) } else { None }
+            if poisoned(&*mon(battle, target)?) { Some(Relay::Num(5)) } else { None }
         }
         // Battle Armor and Shell Armor: `onCriticalHit: false`.
         (a::BATTLE_ARMOR | a::SHELL_ARMOR, Event::CriticalHit, On) => Some(Relay::False),
@@ -568,7 +568,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // (`abilityState.choiceLock`).
         (a::GORILLA_TACTICS, Event::ModifyMove, On) => {
             let move_id = ev.effect.move_id()?;
-            let state = &mut battle.state.at_mut(holder)?.volatile_counters.ability_state;
+            let state = &mut battle.state.at_mut(holder)?.ability_state;
             if state.choice_lock.is_none() && move_id != mv::STRUGGLE {
                 state.choice_lock = Some(move_id);
             }
@@ -579,7 +579,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // Gorilla Tactics' lock.
         (a::GORILLA_TACTICS, Event::Start | Event::End, On) => {
             if let Some(m) = battle.state.side_mut(holder.side).team.get_mut(holder.slot as usize) {
-                m.volatile_counters.ability_state.choice_lock = None;
+                m.ability_state.choice_lock = None;
             }
             None
         }
@@ -587,7 +587,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // fails with `|move|` and `-fail`.
         (a::GORILLA_TACTICS, Event::BeforeMove, On) => {
             let move_id = ev.effect.move_id()?;
-            let locked = mon(battle, holder)?.volatile_counters.ability_state.choice_lock?;
+            let locked = mon(battle, holder)?.ability_state.choice_lock?;
             if move_id == mv::STRUGGLE || locked == move_id {
                 return None;
             }
@@ -599,7 +599,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // `onDisableMove`: every other move is disabled.
         (a::GORILLA_TACTICS, Event::DisableMove, On) => {
             let m = mon(battle, holder)?;
-            let locked = m.volatile_counters.ability_state.choice_lock?;
+            let locked = m.ability_state.choice_lock?;
             let others: crate::util::StackVec<MoveId, 4> =
                 m.moves.iter().map(|s| s.id).filter(|&id| id != locked).collect();
             for &id in others.iter() {
@@ -742,8 +742,8 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
 
 /// The Pokémon at `pos` (its team position, on the field or not).
 #[inline]
-fn mon(battle: &Battle, pos: Position) -> Option<&PokemonState> {
-    battle.state.side(pos.side).team.get(pos.slot as usize)
+fn mon(battle: &Battle, pos: Position) -> Option<Mon<'_>> {
+    battle.state.side(pos.side).get(pos.slot as usize)
 }
 
 /// A `chainModify` of `modifier` / 4096 for moves with `flag`.

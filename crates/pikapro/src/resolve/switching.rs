@@ -167,7 +167,7 @@ pub(crate) fn self_switch(battle: &mut Battle, user: Position, move_id: MoveId) 
     if move_id != ids::REVIVAL_BLESSING && can_switch(battle, user.side) == 0 {
         return;
     }
-    if let Some(mon) = battle.state.at_mut(user) {
+    if let Some(mut mon) = battle.state.at_mut(user) {
         mon.switch_flag = SwitchFlag::Move(move_id);
     }
 }

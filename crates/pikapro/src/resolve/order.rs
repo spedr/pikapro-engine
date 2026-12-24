@@ -46,7 +46,7 @@ use super::targeting::{self, Loc, Targets};
 use super::{HealSource, actor, apply_heal, position_of_mon, switching};
 use crate::battle::Battle;
 use crate::event::{Actor, BattleEvent, FailNote, MoveFrom};
-use crate::state::{Boosts, MoveSlot, PokemonState, Position, SideId, Status, TransformBase, Volatiles};
+use crate::state::{Boosts, Mon, MonMut, MoveSlot, PokemonState, Position, SideId, Status, TransformBase, Volatiles};
 use crate::stats::calc_stat;
 use crate::util::StackVec;
 
@@ -63,7 +63,7 @@ pub(crate) struct OrderState {
     /// redirection or a failed hit step.
     pub smart_target: bool,
     /// Showdown's `effectOrder` counter, for the ability states it orders
-    /// (`VolatileCounters::ability_order`).
+    /// (`PokemonState::ability_order`).
     pub effect_order: u16,
     /// The active move's priority when it is not its own: a called move
     /// has its caller's (`move.priority = activeMove.priority` in
@@ -420,7 +420,7 @@ fn redirect_target(battle: &mut Battle, user: Position, data: &MoveData) -> Opti
     }
     // `compareRedirectOrder`: faster holders first, then the one whose
     // ability state is older (switched in earlier).
-    let order = |p: Position| battle.state.at(p).map_or(0, |m| m.volatile_counters.ability_order);
+    let order = |p: Position| battle.state.at(p).map_or(0, |m| m.ability_order);
     if holders.len() == 2 && (holders[1].1, order(holders[0].0)) > (holders[0].1, order(holders[1].0)) {
         holders.swap(0, 1);
     }
@@ -433,7 +433,7 @@ fn redirect_target(battle: &mut Battle, user: Position, data: &MoveData) -> Opti
         // then the `Immunity` event: Overcoat, Safety Goggles).
         if v & Volatiles::RAGE_POWDER != 0 {
             let grass =
-                battle.state.at(user).is_some_and(|m| super::manipulation::has_type(m, pikapro_data::Type::Grass));
+                battle.state.at(user).is_some_and(|m| super::manipulation::has_type(&m, pikapro_data::Type::Grass));
             let powder_immune = grass || super::events::immunity_event(battle, user, "powder") != Some(true);
             if !powder_immune && valid {
                 return Some(pos);
@@ -448,8 +448,8 @@ fn redirect_target(battle: &mut Battle, user: Position, data: &MoveData) -> Opti
 pub(crate) fn new_ability_state(battle: &mut Battle, pos: Position) {
     battle.order.effect_order += 1;
     let order = battle.order.effect_order;
-    if let Some(mon) = battle.state.at_mut(pos) {
-        mon.volatile_counters.ability_order = order;
+    if let Some(mut mon) = battle.state.at_mut(pos) {
+        mon.ability_order = order;
     }
 }
 
@@ -458,7 +458,9 @@ pub(crate) fn new_ability_state(battle: &mut Battle, pos: Position) {
 fn swap_position(battle: &mut Battle, user: Position, slot: u8, move_id: MoveId) {
     let a = actor(battle, user);
     battle.emit(BattleEvent::Swap { actor: a, slot, move_id });
-    battle.state.side_mut(user.side).team.swap(user.slot as usize, slot as usize);
+    let side = battle.state.side_mut(user.side);
+    side.team.swap(user.slot as usize, slot as usize);
+    side.volatile_counters.swap(user.slot as usize, slot as usize);
     // The move goes on from the user's new position.
     if let Some((pos, m)) = battle.active_move
         && pos == user
@@ -535,7 +537,7 @@ pub(crate) fn deduct_extra_pp(battle: &mut Battle, pos: Position, move_id: MoveI
 /// Showdown's `pokemon.deductPP(move, amount)`: marks the slot used and
 /// removes up to `amount` PP. Returns the PP removed.
 fn deduct_pp_of(battle: &mut Battle, pos: Position, move_id: MoveId, amount: u8) -> u8 {
-    let Some(mon) = battle.state.at_mut(pos) else { return 0 };
+    let Some(mut mon) = battle.state.at_mut(pos) else { return 0 };
     let Some(index) = mon.moves.iter().position(|s| s.id == move_id) else { return 0 };
     mon.record.used_moves |= 1 << index;
     let slot = &mut mon.moves[index];
@@ -728,8 +730,8 @@ fn ally_switch_prepare_hit(battle: &mut Battle, user: Position) -> bool {
     if !mon.volatiles.has(Volatiles::ALLY_SWITCH) {
         // `TryAddVolatile` (its ties draw), then `onStart`.
         super::events::try_add_volatile(battle, user, "allyswitch");
-        let mon = battle.state.at_mut(user).expect("checked above");
-        mon.volatiles.add(Volatiles::ALLY_SWITCH);
+        let mut mon = battle.state.at_mut(user).expect("checked above");
+        mon.add_volatile(Volatiles::ALLY_SWITCH);
         mon.volatile_counters.ally_switch = 2;
         mon.volatile_counters.ally_switch_counter = 3;
         return true;
@@ -737,7 +739,7 @@ fn ally_switch_prepare_hit(battle: &mut Battle, user: Position) -> bool {
     // `onRestart`.
     let counter = mon.volatile_counters.ally_switch_counter.max(1);
     if !battle.rng.chance(1, counter as u32) {
-        battle.state.at_mut(user).expect("checked above").volatiles.clear(Volatiles::ALLY_SWITCH);
+        battle.state.at_mut(user).expect("checked above").clear_volatiles(Volatiles::ALLY_SWITCH);
         return false;
     }
     let counters = &mut battle.state.at_mut(user).expect("checked above").volatile_counters;
@@ -848,7 +850,7 @@ pub(crate) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
                 return Outcome::NotFail;
             }
             // `self.onHit`: `source.skipPursuit = true`.
-            if let Some(mon) = battle.state.at_mut(user) {
+            if let Some(mut mon) = battle.state.at_mut(user) {
                 mon.skip_before_switch_out = true;
             }
             ok
@@ -1019,7 +1021,7 @@ fn sketch(battle: &mut Battle, target: Position, user: Position) -> Outcome {
     let Some(last) = battle.state.at(target).and_then(|m| m.last_move) else { return Outcome::Failed };
     let copied_target = copied_target(battle, target);
     let data = *battle.format.dex.move_(last);
-    let Some(mon) = battle.state.at_mut(user) else { return Outcome::Failed };
+    let Some(mut mon) = battle.state.at_mut(user) else { return Outcome::Failed };
     if mon.volatiles.has(Volatiles::TRANSFORMED) || mon.moves.iter().any(|s| s.id == last) {
         return Outcome::Failed;
     }
@@ -1045,7 +1047,7 @@ fn mimic(battle: &mut Battle, target: Position, user: Position) -> Outcome {
     let Some(last) = battle.state.at(target).and_then(|m| m.last_move) else { return Outcome::Failed };
     let copied_target = copied_target(battle, target);
     let data = *battle.format.dex.move_(last);
-    let Some(mon) = battle.state.at_mut(user) else { return Outcome::Failed };
+    let Some(mut mon) = battle.state.at_mut(user) else { return Outcome::Failed };
     if mon.volatiles.has(Volatiles::TRANSFORMED)
         || data.flags.contains(MoveFlags::FAIL_MIMIC)
         || mon.moves.iter().any(|s| s.id == last)
@@ -1053,7 +1055,7 @@ fn mimic(battle: &mut Battle, target: Position, user: Position) -> Outcome {
         return Outcome::Failed;
     }
     let Some(index) = mon.moves.iter().position(|s| s.id == ids::MIMIC) else { return Outcome::Failed };
-    mon.volatiles.add(Volatiles::MIMIC);
+    mon.add_volatile(Volatiles::MIMIC);
     mon.volatile_counters.mimic_slot = index as u8;
     mon.volatile_counters.mimic_original = mon.moves[index];
     let target = copied_target.filter(|&t| t != data.target);
@@ -1075,7 +1077,8 @@ pub(crate) fn transform_into(
     effect: Option<pikapro_data::AbilityId>,
 ) -> bool {
     let dex = battle.format.dex;
-    let (Some(source), Some(into)) = (battle.state.at(user).copied(), battle.state.at(target).copied()) else {
+    let (Some(source), Some(into)) = (battle.state.at(user).map(Mon::copied), battle.state.at(target).map(Mon::copied))
+    else {
         return false;
     };
     let tera_species = |m: &PokemonState| {
@@ -1103,18 +1106,12 @@ pub(crate) fn transform_into(
         let c = source.volatile_counters;
         own_moves[c.mimic_slot as usize] = c.mimic_original;
     }
-    let base = TransformBase {
-        species: into.species,
-        own_species: source.species,
-        moves: own_moves,
-        stats: source.stats,
-        types: source.types,
-        base_types: source.base_types,
-    };
+    let base =
+        TransformBase { moves: own_moves, stats: source.stats, types: source.types, base_types: source.base_types };
     // `getTypes(true, true)` (Roost's `typeWas` for a roosting target): the
     // target's types before Terastallization and Roost, including ones a
     // move changed (Soak, Magic Powder).
-    let types: TypeSet = into.volatile_counters.types.unwrap_or(into.base_types);
+    let types: TypeSet = into.changed_types.unwrap_or(into.base_types);
     let moves = into
         .moves
         .iter()
@@ -1123,10 +1120,12 @@ pub(crate) fn transform_into(
             MoveSlot { id: s.id, pp, max_pp: pp, disabled: false, target: s.target }
         })
         .collect();
-    let mon = battle.state.at_mut(user).expect("checked above");
-    mon.volatiles.clear(Volatiles::MIMIC);
-    mon.volatiles.add(Volatiles::TRANSFORMED);
+    let mut mon = battle.state.at_mut(user).expect("checked above");
+    mon.clear_volatiles(Volatiles::MIMIC);
+    mon.add_volatile(Volatiles::TRANSFORMED);
     mon.volatile_counters.transform = Some(base);
+    mon.transformed_into = into.species;
+    mon.own_species = source.species;
     for stat in [Stat::Atk, Stat::Def, Stat::SpA, Stat::SpD, Stat::Spe] {
         mon.stats[stat] = into.stats[stat];
     }
@@ -1135,24 +1134,24 @@ pub(crate) fn transform_into(
     // user's STAB (`getTypes(false, true)`) reads; a Terastallized user
     // keeps showing its Tera type.
     mon.base_types = types;
-    mon.volatile_counters.types = Some(types);
-    super::manipulation::refresh_types(mon);
+    mon.changed_types = Some(types);
+    super::manipulation::refresh_types(&mut mon);
     // `this.addedType = pokemon.addedType` (Forest's Curse, Trick-or-Treat).
-    mon.volatile_counters.added_type = into.volatile_counters.added_type;
+    mon.added_type = into.added_type;
     // `knownType = isAlly && pokemon.knownType`, `apparentType =
     // pokemon.apparentType` (revealed at the end of the turn).
-    let known = target.side == user.side && !into.volatile_counters.type_unknown;
-    mon.volatile_counters.type_unknown = !known;
+    let known = target.side == user.side && !into.type_unknown;
+    mon.type_unknown = !known;
     // An apparent type an Illusion revealed is copied too.
     // (Showdown keeps one `apparentType`: a Tera type shown since switching
     // in is `tera_apparent` below.)
     let revealed = into.illusion_apparent.filter(|_| !into.volatile_counters.tera_apparent);
-    mon.volatile_counters.apparent_types = into.volatile_counters.apparent_types.or(revealed);
+    mon.apparent_types = into.apparent_types.or(revealed);
     mon.illusion_apparent = None;
     // `this.timesAttacked = pokemon.timesAttacked` (Rage Fist, which keeps
     // it per mechanics).
     mon.record.times_attacked = into.record.times_attacked;
-    mon.volatile_counters.times_attacked = into.volatile_counters.times_attacked;
+    mon.times_attacked = into.times_attacked;
     mon.moves = moves;
     // New move slots: none used; its own keep theirs.
     mon.record.base_used_moves = mon.record.used_moves;
@@ -1167,14 +1166,14 @@ pub(crate) fn transform_into(
     // as it see it).
     if mon.terastallized {
         mon.volatile_counters.tera_apparent = true;
-        mon.volatile_counters.type_unknown = false;
+        mon.type_unknown = false;
     }
     // `setSpecies` stores the Speed of the target's species with the user's
     // own set, before the target's stats are copied.
     let base_speed = dex.species(into.species).base_stats[Stat::Spe];
     mon.speed = calc_stat(Stat::Spe, base_speed, mon.ivs[Stat::Spe], mon.evs[Stat::Spe], mon.level, mon.nature) as i32;
     // Dragon Cheer and Focus Energy, before `-transform`.
-    super::manipulation::transform_copy(battle, user, &into);
+    super::manipulation::transform_copy(battle, user, into.as_ref());
     let (a, t) = (actor(battle, user), actor(battle, target));
     match effect {
         Some(ability) => {
@@ -1191,7 +1190,7 @@ pub(crate) fn transform_into(
     true
 }
 
-impl PokemonState {
+impl MonMut<'_> {
     /// Ends Transform and Mimic (part of `clearVolatile`): the move slots,
     /// stats and types go back to the Pokémon's own, with the used-move
     /// marks they had (`moveSlots = baseMoveSlots.slice()`: the same
@@ -1209,8 +1208,8 @@ impl PokemonState {
                 self.types = self.tera_types().unwrap_or(base.types);
             }
         } else if self.volatiles.has(Volatiles::MIMIC) {
-            let c = self.volatile_counters;
-            if let Some(slot) = self.moves.get_mut(c.mimic_slot as usize) {
+            let c = &self.volatile_counters;
+            if let Some(slot) = self.state.moves.get_mut(c.mimic_slot as usize) {
                 *slot = c.mimic_original;
             }
         }
@@ -1352,8 +1351,8 @@ pub(crate) fn add_volatile(
         }
         order
     };
-    let mon = battle.state.at_mut(target).expect("checked above");
-    mon.volatiles.add(flag);
+    let mut mon = battle.state.at_mut(target).expect("checked above");
+    mon.add_volatile(flag);
     if flag == Volatiles::HELPING_HAND {
         mon.volatile_counters.helping_hand = if present { mon.volatile_counters.helping_hand + 1 } else { 1 };
     } else {
@@ -1406,7 +1405,7 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
 /// Counts a volatile's duration down; it ends silently at 0.
 fn tick(battle: &mut Battle, handler: &Handler) -> bool {
     let Holder::Pokemon(pos) = handler.holder else { return true };
-    let Some(mon) = battle.state.at_mut(pos) else { return true };
+    let Some(mut mon) = battle.state.at_mut(pos) else { return true };
     if !mon.volatiles.has(handler.volatile()) {
         return true;
     }
@@ -1417,7 +1416,7 @@ fn tick(battle: &mut Battle, handler: &Handler) -> bool {
             return true;
         }
     }
-    mon.volatiles.clear(handler.volatile());
+    mon.clear_volatiles(handler.volatile());
     // Ran out: no `faintMessages` after it (`run_residual`).
     false
 }
@@ -1432,7 +1431,7 @@ pub(crate) fn end_turn(battle: &mut Battle, pos: Position) {
         return;
     }
     mon.volatile_counters.apparent_type_stale = false;
-    let (types, added) = (mon.types, mon.volatile_counters.added_type);
+    let (types, added) = (mon.types, mon.added_type);
     let a = actor(battle, pos);
     battle.emit(BattleEvent::TypeChangeSilent { actor: a, types });
     // `if (pokemon.addedType) this.add('-start', pokemon, 'typeadd',
@@ -1457,16 +1456,16 @@ pub(crate) struct Passed {
 
 /// The outgoing Pokémon's stat stages and copyable volatiles, if it leaves
 /// through Baton Pass (`from` is the move that switched it out).
-pub(crate) fn passed_volatiles(mon: &PokemonState, from: Option<MoveId>) -> Option<Passed> {
+pub(crate) fn passed_volatiles(mon: Mon<'_>, from: Option<MoveId>) -> Option<Passed> {
     if from != Some(ids::BATON_PASS) {
         return None;
     }
-    let mut volatiles = mon.volatiles;
-    volatiles.clear(NO_COPY);
+    let (mut volatiles, mut counters) = (mon.volatiles, *mon.volatile_counters);
+    counters.order.clear(&mut volatiles, NO_COPY);
     Some(Passed {
         boosts: mon.boosts,
         volatiles,
-        counters: mon.volatile_counters,
+        counters,
         protect_counter: mon.protect_counter,
         stall_turns: mon.stall_turns,
     })
@@ -1474,46 +1473,33 @@ pub(crate) fn passed_volatiles(mon: &PokemonState, from: Option<MoveId>) -> Opti
 
 /// Gives the incoming Pokémon what Baton Pass passed (after its own
 /// volatiles were cleared). Volatiles keep their order and state.
-pub(crate) fn copy_volatiles(mon: &mut PokemonState, passed: Passed, dex: &Dex) {
+pub(crate) fn copy_volatiles(mon: &mut MonMut<'_>, passed: Passed, dex: &Dex) {
     mon.boosts = passed.boosts;
     mon.volatiles = passed.volatiles;
     // `VolatileCounters` also holds Pokémon properties that switching out
     // resets but that are not volatiles; the incoming Pokémon keeps its own.
-    let own = mon.volatile_counters;
+    let own = &mon.volatile_counters;
     let mut c = passed.counters;
-    // `hurtThisTurn`, `statsLoweredThisTurn`, `attackedBy`
-    // damage, `moveThisTurnResult`, `timesAttacked`.
+    // `hurtThisTurn`, `statsLoweredThisTurn`, `moveThisTurnResult`.
     c.hurt_this_turn = own.hurt_this_turn;
     c.hurt_hp = own.hurt_hp;
     c.stats_lowered_this_turn = own.stats_lowered_this_turn;
-    c.damaged_by = own.damaged_by;
     c.settled = own.settled;
     c.move_this_turn = own.move_this_turn;
     c.move_last_turn = own.move_last_turn;
-    c.times_attacked = own.times_attacked;
-    // Types, `knownType`, `attackedBy`, `statsRaisedThisTurn`.
-    c.types = own.types;
-    c.added_type = own.added_type;
-    c.apparent_types = own.apparent_types;
-    c.type_unknown = own.type_unknown;
-    c.attacked_by = own.attacked_by;
+    // `statsRaisedThisTurn`.
     c.last_move_used = own.last_move_used;
     c.stats_raised_this_turn = own.stats_raised_this_turn;
-    // Transform and Mimic are not copied; `apparentType` and the ability
-    // order are the Pokémon's own.
+    // Transform and Mimic are not copied; `apparentType` is the Pokémon's
+    // own.
     c.transform = own.transform;
     c.mimic_slot = own.mimic_slot;
     c.mimic_original = own.mimic_original;
     c.apparent_type_stale = own.apparent_type_stale;
     c.tera_apparent = own.tera_apparent;
-    c.ability_order = own.ability_order;
-    // The ability and item states are the Pokémon's own, and
     // `choicelock` is `noCopy`.
-    c.item_order = own.item_order;
-    c.ability_state = own.ability_state;
-    c.item_state = own.item_state;
     c.choice_lock = own.choice_lock;
-    mon.volatile_counters = c;
+    *mon.volatile_counters = c;
     // `singleEvent('Copy')`: Power Trick and Power Shift
     // swap the receiver's stored Attack and Defense.
     for flag in [Volatiles::POWER_TRICK, Volatiles::POWER_SHIFT] {
@@ -1527,7 +1513,7 @@ pub(crate) fn copy_volatiles(mon: &mut PokemonState, passed: Passed, dex: &Dex) 
     // by Pokemon#copyVolatileFrom: an unsuppressible recipient removes
     // the copied acid. Keeping it would suppress a later changed ability.
     if dex.ability(mon.ability).flags.contains(AbilityFlags::CANT_SUPPRESS) {
-        mon.volatiles.clear(Volatiles::GASTRO_ACID);
+        mon.clear_volatiles(Volatiles::GASTRO_ACID);
     }
     if passed.volatiles.has(Volatiles::STALL) {
         mon.protect_counter = passed.protect_counter;
@@ -1625,8 +1611,8 @@ mod tests {
         let mut b = battle(Format::gen9_singles(), set(species::MEW, &[m::TACKLE]), set(species::MEW, &[m::TACKLE]));
         let pos = Position::new(SideId::P1, 0);
         assert_eq!(base_power_modifier(&b, pos), 4096);
-        let mon = b.state.at_mut(pos).unwrap();
-        mon.volatiles.add(Volatiles::HELPING_HAND);
+        let mut mon = b.state.at_mut(pos).unwrap();
+        mon.add_volatile(Volatiles::HELPING_HAND);
         mon.volatile_counters.helping_hand = 1;
         assert_eq!(base_power_modifier(&b, pos), 6144);
         b.state.at_mut(pos).unwrap().volatile_counters.helping_hand = 2;
@@ -1659,11 +1645,13 @@ mod tests {
         assert_eq!(mon.types, b.format.dex.species(species::SNORLAX).types);
         assert!(b.events().iter().any(|e| matches!(e, BattleEvent::Transform { .. })));
 
-        let mut mon = *mon;
+        let own_stats = mon.volatile_counters.transform.unwrap().stats;
+        let ditto = b.format.dex.species(species::DITTO).types;
+        let mut mon = b.state.at_mut(Position::new(SideId::P1, 0)).unwrap();
         mon.clear_volatile_state();
         assert_eq!(mon.moves[0].id, m::TRANSFORM);
-        assert_eq!(mon.types, b.format.dex.species(species::DITTO).types);
-        assert_eq!(mon.stats, b.state.side(SideId::P1).team[0].volatile_counters.transform.unwrap().stats);
+        assert_eq!(mon.types, ditto);
+        assert_eq!(mon.stats, own_stats);
     }
 
     /// `clearVolatile` deletes only `abilityState.started` and
@@ -1671,17 +1659,17 @@ mod tests {
     /// fainted Neutralizing Gas revived in its slot still has `ending`).
     #[test]
     fn clearing_volatiles_keeps_the_ability_and_item_states() {
-        let mut mon = crate::state::PokemonState::default();
-        let c = &mut mon.volatile_counters;
-        (c.ability_order, c.item_order, c.confusion) = (7, 8, 2);
-        c.ability_state.ending = true;
-        c.item_state.booster_started = true;
-        c.item_state.eject = true;
+        let mut side = crate::state::SideState::default();
+        side.team.push(crate::state::PokemonState::default());
+        let mut mon = side.in_slot_mut(0);
+        (mon.ability_order, mon.item_order, mon.volatile_counters.confusion) = (7, 8, 2);
+        mon.ability_state.ending = true;
+        mon.item_state.booster_started = true;
+        mon.item_state.eject = true;
         mon.clear_volatile_state();
-        let c = &mon.volatile_counters;
-        assert_eq!((c.ability_order, c.item_order, c.confusion), (7, 8, 0));
-        assert!(c.ability_state.ending && c.item_state.eject);
-        assert!(!c.item_state.booster_started);
+        assert_eq!((mon.ability_order, mon.item_order, mon.volatile_counters.confusion), (7, 8, 0));
+        assert!(mon.ability_state.ending && mon.item_state.eject);
+        assert!(!mon.item_state.booster_started);
     }
 
     #[test]
@@ -1695,7 +1683,7 @@ mod tests {
         let target = Position::new(SideId::P2, 0);
         b.state.at_mut(target).unwrap().last_move = Some(m::REST);
         assert!(mimic(&mut b, target, user) == Outcome::Succeeded);
-        let mut mon = *b.state.at(user).unwrap();
+        let mut mon = b.state.at_mut(user).unwrap();
         assert_eq!(mon.moves[1].id, m::REST);
         mon.clear_volatile_state();
         assert_eq!(mon.moves[1].id, m::MIMIC);
@@ -1713,9 +1701,9 @@ mod tests {
             );
             let source = Position::new(SideId::P1, 0);
             let recipient = Position::new(SideId::P2, 0);
-            b.state.at_mut(source).unwrap().volatiles.add(Volatiles::GASTRO_ACID);
+            b.state.at_mut(source).unwrap().add_volatile(Volatiles::GASTRO_ACID);
             let passed = passed_volatiles(b.state.at(source).unwrap(), Some(m::BATON_PASS)).unwrap();
-            copy_volatiles(b.state.at_mut(recipient).unwrap(), passed, b.format.dex);
+            copy_volatiles(&mut b.state.at_mut(recipient).unwrap(), passed, b.format.dex);
             assert_eq!(b.state.at(recipient).unwrap().volatiles.has(Volatiles::GASTRO_ACID), keeps_acid);
 
             // Transform replaces the unsuppressible ability with one that

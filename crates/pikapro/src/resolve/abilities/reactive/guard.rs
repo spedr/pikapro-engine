@@ -18,7 +18,7 @@ use crate::resolve::abilities;
 use crate::resolve::events::effect_has_secondaries;
 use crate::resolve::events::{Boosts, Condition, Effect, EventCtx, Relay, RelayId};
 use crate::resolve::{actor, boosts, conditions, manipulation, status, volatiles};
-use crate::state::{Position, Status, Volatiles, Weather};
+use crate::state::{PokemonState, Position, Status, Volatiles, Weather};
 
 /// Sun or Desolate Land for the holder (`target.effectiveWeather()`).
 fn sunny(battle: &Battle, pos: Position) -> bool {
@@ -27,7 +27,7 @@ fn sunny(battle: &Battle, pos: Position) -> bool {
 
 /// Whether the Pokémon at `pos` has the Grass type.
 fn grass(battle: &Battle, pos: Position) -> bool {
-    mon(battle, pos).is_some_and(|m| manipulation::has_type(m, Type::Grass))
+    mon(battle, pos).is_some_and(|m| manipulation::has_type(&m, Type::Grass))
 }
 
 // ---------------------------------------------------------------------------
@@ -178,7 +178,7 @@ fn cures_status(ability: AbilityId, status: Status) -> bool {
 /// [`abilities::update_idle`] for the abilities whose `onUpdate` is
 /// [`update`]: a status-curing ability without its status, Oblivious
 /// without Attract or Taunt, Own Tempo without confusion.
-pub(crate) fn update_idle(mon: &crate::state::PokemonState, ability: AbilityId) -> bool {
+pub(crate) fn update_idle(mon: &PokemonState, ability: AbilityId) -> bool {
     match ability {
         a::IMMUNITY
         | a::PASTEL_VEIL

@@ -264,7 +264,7 @@ pub(crate) fn modify_type(battle: &Battle, user: Position, move_id: MoveId) -> O
     }
     // `switch (pokemon.species.name)`: the species it transformed into
     // (the rule reads nothing else).
-    let facts = crate::typing::MoveUser::new(battle.format.dex, super::tera::species_of(mon));
+    let facts = crate::typing::MoveUser::new(battle.format.dex, super::tera::species_of(&mon));
     crate::typing::own_move_type(battle.format.dex, move_id, &facts).ok().flatten()
 }
 
@@ -560,9 +560,9 @@ pub(crate) fn add_pseudo_weather(battle: &mut Battle, id: &'static str, source: 
                         continue;
                     }
                     let mut applies = super::multiturn::knock_down(battle, pos);
-                    let mon = battle.state.at_mut(pos).expect("checked above");
+                    let mut mon = battle.state.at_mut(pos).expect("checked above");
                     if mon.volatiles.has(Volatiles::MAGNET_RISE) {
-                        mon.volatiles.clear(Volatiles::MAGNET_RISE);
+                        mon.clear_volatiles(Volatiles::MAGNET_RISE);
                         applies = true;
                     }
                     if applies {
@@ -931,7 +931,7 @@ fn haze(battle: &mut Battle) {
     battle.emit(BattleEvent::ClearAllBoost);
     for side in SideId::BOTH {
         for slot in 0..battle.format.active_per_side() {
-            if let Some(mon) = battle.state.at_mut(Position::new(side, slot as u8)).filter(|m| !m.is_fainted()) {
+            if let Some(mut mon) = battle.state.at_mut(Position::new(side, slot as u8)).filter(|m| !m.is_fainted()) {
                 mon.boosts = Default::default();
             }
         }
@@ -1179,7 +1179,7 @@ pub(crate) fn end_turn(battle: &mut Battle) {
     let dex = battle.format.dex;
     for side in SideId::BOTH {
         for slot in 0..battle.format.active_per_side() {
-            let Some(mon) = battle.state.side_mut(side).active_mut(slot) else { continue };
+            let Some(mut mon) = battle.state.side_mut(side).active_mut(slot) else { continue };
             for m in mon.moves.iter_mut() {
                 if dex.move_(m.id).flags.contains(MoveFlags::GRAVITY) {
                     m.disabled = true;
@@ -1267,7 +1267,7 @@ pub(crate) fn weather_immune(battle: &mut Battle, pos: Position, weather: Weathe
         Weather::Sand => (&[Type::Rock, Type::Ground, Type::Steel], "sandstorm"),
         _ => return false,
     };
-    types.iter().any(|&t| has_type(mon, t)) || super::events::immunity_event(battle, pos, id) != Some(true)
+    types.iter().any(|&t| has_type(&mon, t)) || super::events::immunity_event(battle, pos, id) != Some(true)
 }
 
 /// The terrain's duration (`fieldEvent('Residual')`, order 27).
@@ -1555,10 +1555,10 @@ pub(crate) fn condition_damage(battle: &mut Battle, pos: Position, amount: u32, 
     // `runEvent('Damage')` (Magic Guard).
     let effect = super::events::Effect::Side(condition);
     let Some(amount) = super::damage_event(battle, pos, amount, None, effect) else { return 0 };
-    let Some(mon) = battle.state.at_mut(pos) else { return 0 };
+    let Some(mut mon) = battle.state.at_mut(pos) else { return 0 };
     let dealt = amount.min(mon.hp as u32) as u16;
     mon.hp -= dealt;
-    super::power::record_hurt(mon, dealt);
+    super::power::record_hurt(&mut mon, dealt);
     let (hp, max_hp, status, fainted) = (mon.hp, mon.max_hp(), mon.status, mon.is_fainted());
     battle.emit(BattleEvent::ConditionDamage { target, hp, max_hp, status, condition });
     if fainted {
@@ -1753,9 +1753,9 @@ mod tests {
             let teams = [Team::new(vec![set()]), Team::new(vec![set()])];
             let mut b = Battle::new(Format::gen9_singles(), teams, BattleOptions::new(Seed::fast(44_298_482))).unwrap();
             let user = Position::new(SideId::P1, 0);
-            let mon = b.state.at_mut(user).unwrap();
-            mon.volatiles.add(Volatiles::MAGNET_RISE);
-            mon.volatiles.add(Volatiles::CHARGING);
+            let mut mon = b.state.at_mut(user).unwrap();
+            mon.add_volatile(Volatiles::MAGNET_RISE);
+            mon.add_volatile(Volatiles::CHARGING);
             mon.volatile_counters.charge_move = move_id;
             let mut expected = b.rng.clone();
             expected.random(2);

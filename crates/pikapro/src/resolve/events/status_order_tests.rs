@@ -162,7 +162,7 @@ fn status_handler_lists_and_tie_draws_match_showdown() {
                             }
                             for slot in 0..n {
                                 side_state.conditions.slots[slot].order.push(SlotCondition::Wish);
-                                let mon = &mut side_state.team[slot];
+                                let mut mon = side_state.in_slot_mut(slot);
                                 mon.status = Status::Burn;
                                 let flags = if slot % 2 == 0 {
                                     [Volatiles::PRIORITY_CHARGE, Volatiles::UPROAR]
@@ -170,7 +170,7 @@ fn status_handler_lists_and_tie_draws_match_showdown() {
                                     [Volatiles::UPROAR, Volatiles::PRIORITY_CHARGE]
                                 };
                                 for flag in flags {
-                                    mon.volatiles.add(flag);
+                                    mon.add_volatile(flag);
                                 }
                                 mon.volatile_counters.priority_charge = charge;
                                 mon.stats[Stat::Spe] = speeds[side.index() * 2 + slot];

@@ -147,22 +147,27 @@ impl Boosts {
     }
 }
 
-/// Volatile conditions: cleared on switch-out. A bit set, plus the order the
-/// volatiles were added in (the key order of Showdown's `pokemon.volatiles`),
-/// which decides how their handlers are collected and so how speed ties
-/// between them are shuffled.
+/// Volatile conditions: cleared on switch-out. A bit set; the order they
+/// were added in is their Pokémon's [`VolatileOrder`], so they change
+/// through [`MonMut`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Volatiles {
     bits: u128,
+}
+
+/// The order a Pokémon's [`Volatiles`] were added in (the key order of
+/// Showdown's `pokemon.volatiles`), which decides how their handlers are
+/// collected and so how speed ties between them are shuffled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VolatileOrder {
     /// Bit indices of the present volatiles, oldest first.
     order: StackVec<u8, ORDER_CAPACITY>,
 }
 
-/// Room in `Volatiles::order` for every defined volatile at once. Showdown
+/// Room in [`VolatileOrder`] for every defined volatile at once. Showdown
 /// has no limit, and each flag is in the list at most once, so a list as
 /// long as there are flags can't fill (the assert below keeps it so when a
-/// flag is added). 79 fills the padding the `u128` already costs, so
-/// `Volatiles` is 96 bytes.
+/// flag is added). With its length, the list is 80 bytes.
 const ORDER_CAPACITY: usize = 79;
 
 const _: () = assert!(Volatiles::ALL.count_ones() as usize <= ORDER_CAPACITY);
@@ -492,42 +497,34 @@ impl Volatiles {
     pub fn bits(self) -> u128 {
         self.bits
     }
+}
 
-    /// Adds the volatiles in `mask` (usually a single flag). Each one not
-    /// yet present goes to the end of the order, lowest bit first;
-    /// re-adding a present one keeps its place, like Showdown's
-    /// `onRestart`. A bit no flag uses is ignored, so the order list can't
-    /// fill.
+impl VolatileOrder {
+    /// No volatile.
+    const NONE: VolatileOrder = VolatileOrder { order: StackVec::empty_of(0) };
+
+    /// Adds the volatiles in `mask` to `volatiles`, each one not yet present
+    /// at the end of the order.
     #[inline]
-    pub fn set(&mut self, mask: u128) {
-        let mut new = mask & Self::ALL & !self.bits;
-        self.bits |= new;
+    fn set(&mut self, volatiles: &mut Volatiles, mask: u128) {
+        let mut new = mask & Volatiles::ALL & !volatiles.bits;
+        volatiles.bits |= new;
         while new != 0 {
             self.order.push(new.trailing_zeros() as u8);
             new &= new - 1;
         }
     }
 
-    /// Adds one volatile: [`set`](Self::set) for the engine, which adds
-    /// one defined flag at a time, in Showdown's `addVolatile` order. A
-    /// mask of several would be ordered by bit instead, so a debug build
-    /// refuses one.
-    #[inline]
-    pub(crate) fn add(&mut self, flag: u128) {
-        debug_assert!(flag.is_power_of_two() && flag & Self::ALL != 0, "one defined volatile at a time");
-        self.set(flag);
-    }
-
-    /// Removes every volatile in `mask`.
-    pub fn clear(&mut self, mask: u128) {
-        if self.bits & mask != 0 {
-            self.bits &= !mask;
+    /// Removes every volatile in `mask` from `volatiles`.
+    pub(crate) fn clear(&mut self, volatiles: &mut Volatiles, mask: u128) {
+        if volatiles.bits & mask != 0 {
+            volatiles.bits &= !mask;
             self.order.retain(|&i| mask & (1 << i) == 0);
         }
     }
 
     /// The present volatiles (single flags), oldest first.
-    pub fn in_order(&self) -> impl Iterator<Item = u128> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = u128> + '_ {
         self.order.iter().map(|&i| 1 << i)
     }
 }
@@ -537,6 +534,8 @@ impl Volatiles {
 /// set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VolatileCounters {
+    /// The order the volatiles were added in.
+    pub order: VolatileOrder,
     /// Confusion's `time`: checks left, counted down before each move.
     pub confusion: u8,
     /// `mustrecharge`'s `duration`.
@@ -565,10 +564,6 @@ pub struct VolatileCounters {
     /// Showdown's `statsLoweredThisTurn`. Also reset at the start of each
     /// turn after the first.
     pub stats_lowered_this_turn: bool,
-    /// Showdown's `attackedBy` entries of this turn with damage: bit
-    /// `6 * side + id` is set when that Pokémon's move damaged this one.
-    /// Cleared at the start of each turn.
-    pub damaged_by: u16,
     /// The opposite of Showdown's `newlySwitched`: set at the start of each
     /// turn.
     pub settled: bool,
@@ -577,9 +572,6 @@ pub struct VolatileCounters {
     pub move_this_turn: MoveResult,
     /// Showdown's `moveLastTurnResult`.
     pub move_last_turn: MoveResult,
-    /// `timesAttacked` under the Champions mod, whose `clearVolatile`
-    /// resets it (see [`MoveRecord::times_attacked`]).
-    pub times_attacked: u8,
     // Multi-turn moves.
     /// `twoturnmove`'s `duration`.
     pub two_turn: u8,
@@ -660,23 +652,6 @@ pub struct VolatileCounters {
     /// that move (side and stable id), who faints with it.
     pub destiny_bond_ko_by: Option<(SideId, u8)>,
     // Stat, HP and type manipulation.
-    /// Showdown's `pokemon.types` once a move changed them (Soak, Reflect
-    /// Type, ...); `None` means the species' types. `PokemonState::types`
-    /// is derived from it (see `resolve/manipulation.rs`).
-    pub types: Option<TypeSet>,
-    /// Showdown's `addedType` (Forest's Curse, Trick-or-Treat).
-    pub added_type: Option<Type>,
-    /// Showdown's `apparentType` when it lags behind the real types (Reflect
-    /// Type on a foe); the end of the turn reveals them.
-    pub apparent_types: Option<TypeSet>,
-    /// Showdown's `knownType` is false: Reflect Type copied types others
-    /// can't see. `setType`, Terastallization and being attacked (at the end
-    /// of the turn) make them known again.
-    pub type_unknown: bool,
-    /// Who is in Showdown's `attackedBy` (bits as
-    /// [`VolatileCounters::damaged_by`]): Pokémon whose moves hit this one,
-    /// kept while they stay on the field.
-    pub attacked_by: u16,
     /// Showdown's `lastMoveUsed`: the last move this Pokémon used (called
     /// moves included) with its type after `ModifyType` (Conversion 2).
     pub last_move_used: Option<(MoveId, Type)>,
@@ -720,28 +695,9 @@ pub struct VolatileCounters {
     /// Terastallized since switching in, so its shown type (`apparentType`)
     /// is its Tera type, which Transform copies.
     pub tera_apparent: bool,
-    /// The `effectOrder` of the Pokémon's `abilityState` (set when it
-    /// switches in or transforms), which breaks speed ties when redirection
-    /// handlers are sorted (`compareRedirectOrder`).
-    pub ability_order: u16,
     // Abilities and items.
-    /// The `effectOrder` of the Pokémon's `itemState` (0 without an item);
-    /// with `ability_order`, it identifies the state a handler was collected
-    /// with, as Showdown compares state objects.
-    pub item_order: u16,
     /// `choicelock`'s `move` ([`Volatiles::CHOICE_LOCK`]).
     pub choice_lock: MoveId,
-    /// Showdown's `abilityState`: renewed on switching in and by
-    /// `setAbility`. Kept when the Pokémon leaves the field (Showdown's
-    /// `clearVolatile` keeps it), so a benched or fainted Pokémon still has
-    /// its last one, with `ability_order`, until it switches in again.
-    pub ability_state: AbilityState,
-    /// Showdown's `itemState`: renewed on switching in and cleared when the
-    /// item changes or is used up. Kept when the Pokémon leaves the field
-    /// (Showdown's `clearVolatile` keeps it), so a benched or fainted
-    /// Pokémon still has its last one, with `item_order`, until it switches
-    /// in again.
-    pub item_state: ItemState,
     /// Showdown's `hurtThisTurn` as a number: the HP left right after the
     /// last damage this turn (Emergency Exit compares it with the HP before
     /// the hit; [`VolatileCounters::hurt_this_turn`] is its truthiness).
@@ -777,6 +733,7 @@ impl VolatileCounters {
     /// copied, which the CPU can't do before the writes have reached the
     /// cache.
     const NEW: VolatileCounters = VolatileCounters {
+        order: VolatileOrder::NONE,
         confusion: 0,
         must_recharge: 0,
         taunt: 0,
@@ -788,11 +745,9 @@ impl VolatileCounters {
         fury_cutter_duration: 0,
         hurt_this_turn: false,
         stats_lowered_this_turn: false,
-        damaged_by: 0,
         settled: false,
         move_this_turn: MoveResult::Undefined,
         move_last_turn: MoveResult::Undefined,
-        times_attacked: 0,
         two_turn: 0,
         charge_move: MoveId(0),
         charging: 0,
@@ -826,11 +781,6 @@ impl VolatileCounters {
         heal_block: 0,
         magnet_rise: 0,
         destiny_bond_ko_by: None,
-        types: None,
-        added_type: None,
-        apparent_types: None,
-        type_unknown: false,
-        attacked_by: 0,
         last_move_used: None,
         stockpile_layers: 0,
         stockpile_def: 0,
@@ -849,11 +799,7 @@ impl VolatileCounters {
         mimic_original: MoveSlot::EMPTY,
         apparent_type_stale: false,
         tera_apparent: false,
-        ability_order: 0,
-        item_order: 0,
         choice_lock: MoveId(0),
-        ability_state: AbilityState::NEW,
-        item_state: ItemState::NEW,
         hurt_hp: 0,
         bound_divisor: 0,
         metronome_move: None,
@@ -874,7 +820,7 @@ impl Default for VolatileCounters {
 }
 
 /// Showdown's `abilityState` beyond its `effectOrder`
-/// ([`VolatileCounters::ability_order`]): each ability's own data. Reset
+/// ([`PokemonState::ability_order`]): each ability's own data. Reset
 /// when the Pokémon switches in and when its ability changes
 /// (`set_ability`), not when it leaves the field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -959,7 +905,7 @@ impl Default for AbilityState {
 }
 
 /// Showdown's `itemState` beyond its `effectOrder`
-/// ([`VolatileCounters::item_order`]): each item's own data. Reset when the
+/// ([`PokemonState::item_order`]): each item's own data. Reset when the
 /// Pokémon switches in and when its item changes or is used up
 /// (`set_item`, `take_item`, `use_item`, `eat_item`), not when it leaves
 /// the field.
@@ -1011,12 +957,6 @@ impl Default for ItemState {
 /// `baseMoveSlots` and `setSpecies(baseSpecies)`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TransformBase {
-    /// The species it transformed into (weight, species checks).
-    pub species: SpeciesId,
-    /// Its own species when it transformed, possibly a temporary forme
-    /// (Minior-Meteor): Showdown's `baseStoredStats`, which Transform's
-    /// `setSpecies` leaves alone, come from it (requests' `stats`).
-    pub own_species: SpeciesId,
     /// Its own move slots (`baseMoveSlots`), restored on switching out.
     pub moves: StackVec<MoveSlot, MAX_MOVES>,
     /// Its own stats when it transformed, restored on switching out.
@@ -1037,7 +977,7 @@ pub struct MoveRecord {
     /// Showdown's `timesAttacked`: hits taken from other Pokémon's damaging
     /// moves (Rage Fist). Never reset under Scarlet/Violet mechanics; the
     /// Champions mod resets it on switch-out, which
-    /// [`VolatileCounters::times_attacked`] tracks.
+    /// [`PokemonState::times_attacked`] tracks.
     pub times_attacked: u8,
     // Multi-turn moves.
     /// The foes whose moves damaged this Pokémon, each with its latest hit,
@@ -1345,10 +1285,27 @@ pub struct PokemonState {
     /// Move slots in set order (Transform and Mimic replace them until it
     /// switches out).
     pub moves: StackVec<MoveSlot, MAX_MOVES>,
-    /// Volatile conditions present; cleared on switching out.
+    /// Volatile conditions present; cleared on switching out. (Their order,
+    /// durations and data are the active slot's, [`Mon::volatile_counters`].)
     pub volatiles: Volatiles,
-    /// Durations and data of the volatiles in `volatiles`.
-    pub volatile_counters: VolatileCounters,
+    /// Showdown's `pokemon.types` once a move changed them (Soak, Reflect
+    /// Type, ...); `None` means the species' types. `types` is derived
+    /// from it (see `resolve/manipulation.rs`).
+    pub changed_types: Option<TypeSet>,
+    /// Showdown's `addedType` (Forest's Curse, Trick-or-Treat).
+    pub added_type: Option<Type>,
+    /// Showdown's `knownType` is false: Reflect Type copied types others
+    /// can't see. `setType`, Terastallization and being attacked (at the end
+    /// of the turn) make them known again.
+    pub type_unknown: bool,
+    /// While transformed ([`Volatiles::TRANSFORMED`]), the species it
+    /// transformed into (weight, species checks).
+    pub transformed_into: SpeciesId,
+    /// While transformed, its own species when it transformed, possibly a
+    /// temporary forme (Minior-Meteor): Showdown's `baseStoredStats`, which
+    /// Transform's `setSpecies` leaves alone, come from it (requests'
+    /// `stats`).
+    pub own_species: SpeciesId,
     /// What happened to and by this Pokémon that later effects read.
     pub record: MoveRecord,
     /// Consecutive successful protection moves; the next one succeeds with
@@ -1468,6 +1425,41 @@ pub struct PokemonState {
     /// set's, else the species', else drawn at random. Forme changes and
     /// Transform keep it.
     pub gender: crate::team::Gender,
+
+    // Kept off the field (a benched or fainted Pokémon still has them).
+    /// The `effectOrder` of the Pokémon's `abilityState` (set when it
+    /// switches in or transforms), which breaks speed ties when redirection
+    /// handlers are sorted (`compareRedirectOrder`).
+    pub ability_order: u16,
+    /// The `effectOrder` of the Pokémon's `itemState` (0 without an item);
+    /// with `ability_order`, it identifies the state a handler was collected
+    /// with, as Showdown compares state objects.
+    pub item_order: u16,
+    /// Showdown's `abilityState`: renewed on switching in and by
+    /// `setAbility`. Kept when the Pokémon leaves the field (Showdown's
+    /// `clearVolatile` keeps it), so a benched or fainted Pokémon still has
+    /// its last one, with `ability_order`, until it switches in again.
+    pub ability_state: AbilityState,
+    /// Showdown's `itemState`: renewed on switching in and cleared when the
+    /// item changes or is used up. Kept when the Pokémon leaves the field
+    /// (Showdown's `clearVolatile` keeps it), so a benched or fainted
+    /// Pokémon still has its last one, with `item_order`, until it switches
+    /// in again.
+    pub item_state: ItemState,
+    /// Showdown's `apparentType` when it lags behind the real types (Reflect
+    /// Type on a foe); the end of the turn reveals them.
+    pub apparent_types: Option<TypeSet>,
+    /// `timesAttacked` under the Champions mod, whose `clearVolatile`
+    /// resets it (see [`MoveRecord::times_attacked`]).
+    pub times_attacked: u8,
+    /// Showdown's `attackedBy` entries of this turn with damage: bit
+    /// `6 * side + id` is set when that Pokémon's move damaged this one.
+    /// Cleared at the start of each turn.
+    pub damaged_by: u16,
+    /// Who is in Showdown's `attackedBy` (bits as
+    /// [`PokemonState::damaged_by`]): Pokémon whose moves hit this one,
+    /// kept while they stay on the field.
+    pub attacked_by: u16,
 }
 
 impl Default for PokemonState {
@@ -1495,8 +1487,6 @@ impl Default for PokemonState {
             sleep_source_ally: false,
             boosts: Boosts::default(),
             moves: StackVec::new(),
-            volatiles: Volatiles::default(),
-            volatile_counters: VolatileCounters::default(),
             record: MoveRecord::default(),
             protect_counter: 0,
             stall_turns: 0,
@@ -1530,6 +1520,20 @@ impl Default for PokemonState {
             set_species: SpeciesId(0),
             forme_regression: None,
             can_mega_evo: None,
+            volatiles: Volatiles::default(),
+            changed_types: None,
+            added_type: None,
+            type_unknown: false,
+            transformed_into: SpeciesId::default(),
+            own_species: SpeciesId::default(),
+            ability_order: 0,
+            item_order: 0,
+            ability_state: AbilityState::NEW,
+            item_state: ItemState::NEW,
+            apparent_types: None,
+            times_attacked: 0,
+            damaged_by: 0,
+            attacked_by: 0,
             endless: EndlessState(0),
             set_ability: AbilityId::NONE,
             gender: crate::team::Gender::Genderless,
@@ -1564,6 +1568,117 @@ impl PokemonState {
     pub fn has_usable_move(&self) -> bool {
         self.moves.iter().any(|m| m.pp > 0 && !m.disabled)
     }
+}
+
+/// A Pokémon and what its volatile conditions keep: its [`PokemonState`]
+/// (whose fields and methods are at hand: it dereferences to it) and its
+/// slot's [`VolatileCounters`]. A benched Pokémon has no volatiles, and is
+/// shown with new counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Mon<'a> {
+    /// The Pokémon.
+    pub state: &'a PokemonState,
+    /// Durations and data of its volatiles, and their order.
+    pub volatile_counters: &'a VolatileCounters,
+}
+
+impl core::ops::Deref for Mon<'_> {
+    type Target = PokemonState;
+
+    #[inline(always)]
+    fn deref(&self) -> &PokemonState {
+        self.state
+    }
+}
+
+impl Mon<'_> {
+    /// A copy to keep while the battle changes.
+    #[inline]
+    pub(crate) fn copied(self) -> MonCopy {
+        MonCopy { state: *self.state, volatile_counters: *self.volatile_counters }
+    }
+}
+
+/// A [`Mon`] copied out of the battle.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MonCopy {
+    pub(crate) state: PokemonState,
+    pub(crate) volatile_counters: VolatileCounters,
+}
+
+impl MonCopy {
+    #[inline(always)]
+    pub(crate) fn as_ref(&self) -> Mon<'_> {
+        Mon { state: &self.state, volatile_counters: &self.volatile_counters }
+    }
+}
+
+impl core::ops::Deref for MonCopy {
+    type Target = PokemonState;
+
+    #[inline(always)]
+    fn deref(&self) -> &PokemonState {
+        &self.state
+    }
+}
+
+/// [`Mon`], to change.
+#[derive(Debug)]
+pub struct MonMut<'a> {
+    /// The Pokémon.
+    pub state: &'a mut PokemonState,
+    /// Durations and data of its volatiles, and their order.
+    pub volatile_counters: &'a mut VolatileCounters,
+}
+
+impl core::ops::Deref for MonMut<'_> {
+    type Target = PokemonState;
+
+    #[inline(always)]
+    fn deref(&self) -> &PokemonState {
+        self.state
+    }
+}
+
+impl core::ops::DerefMut for MonMut<'_> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut PokemonState {
+        self.state
+    }
+}
+
+impl MonMut<'_> {
+    /// Adds the volatiles in `mask` (usually a single flag). Each one not
+    /// yet present goes to the end of the order, lowest bit first;
+    /// re-adding a present one keeps its place, like Showdown's
+    /// `onRestart`. A bit no flag uses is ignored, so the order list can't
+    /// fill.
+    #[inline]
+    pub fn set_volatiles(&mut self, mask: u128) {
+        self.volatile_counters.order.set(&mut self.state.volatiles, mask);
+    }
+
+    /// Adds one volatile: [`set_volatiles`](Self::set_volatiles) for the
+    /// engine, which adds one defined flag at a time, in Showdown's
+    /// `addVolatile` order. A mask of several would be ordered by bit
+    /// instead, so a debug build refuses one.
+    #[inline]
+    pub(crate) fn add_volatile(&mut self, flag: u128) {
+        debug_assert!(flag.is_power_of_two() && flag & Volatiles::ALL != 0, "one defined volatile at a time");
+        self.set_volatiles(flag);
+    }
+
+    /// Removes every volatile in `mask`.
+    #[inline]
+    pub fn clear_volatiles(&mut self, mask: u128) {
+        self.volatile_counters.order.clear(&mut self.state.volatiles, mask);
+    }
+
+    /// To read.
+    #[inline(always)]
+    pub fn as_ref(&self) -> Mon<'_> {
+        Mon { state: self.state, volatile_counters: self.volatile_counters }
+    }
 
     /// Resets everything that does not survive switching out (Showdown's
     /// `clearVolatile`, whose `setSpecies` also resets the stored speed to
@@ -1589,19 +1704,20 @@ impl PokemonState {
         // Neutralizing Gas keeps `ending`, so if Revival Blessing brings it
         // back in its slot, the `End` its instaswitch runs shows `-end`
         // without a second speed sort.
-        let kept = &self.volatile_counters;
-        let (ability_state, ability_order) = (kept.ability_state, kept.ability_order);
-        let (mut item_state, item_order) = (kept.item_state, kept.item_order);
-        item_state.booster_started = false;
-        self.volatile_counters = VolatileCounters::default();
-        let c = &mut self.volatile_counters;
-        (c.ability_state, c.ability_order) = (ability_state, ability_order);
-        (c.item_state, c.item_order) = (item_state, item_order);
+        self.item_state.booster_started = false;
+        self.changed_types = None;
+        self.added_type = None;
+        self.type_unknown = false;
+        *self.volatile_counters = VolatileCounters::default();
+        self.times_attacked = 0;
+        self.damaged_by = 0;
+        self.attacked_by = 0;
+        self.apparent_types = None;
         // `setSpecies` shows the forme's own types again (`apparentType`):
         // an Arceus of another type reveals it at the end of a turn.
         // (An Illusion's earlier reveal, `illusion_apparent`, stands.)
         if self.species_types != self.base_types && self.illusion_apparent.is_none() {
-            self.volatile_counters.apparent_types = Some(self.species_types);
+            self.apparent_types = Some(self.species_types);
         }
         self.protect_counter = 0;
         self.stall_turns = 0;
@@ -1855,7 +1971,12 @@ impl SlotConditions {
 /// switch swaps the incoming and outgoing Pokémon's positions. So the
 /// Pokémon in slot `i` is always `team[i]`, and a switch choice's index is a
 /// position in the *current* order, as in Showdown's `switch N`.
+///
+/// The team comes first in memory (`repr(C)`: left to the compiler, the
+/// larger alignment or the better niche does): the first Pokémon's address
+/// is then the side's, and most reads are of the team.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(C)]
 pub struct SideState {
     /// The side's Pokémon, in Showdown's `side.pokemon` order (see above).
     pub team: StackVec<PokemonState, MAX_TEAM>,
@@ -1875,6 +1996,9 @@ pub struct SideState {
     pub fainted_last_turn: bool,
     /// The `futuremove` slot condition of each active slot.
     pub future_moves: [Option<FutureMove>; MAX_ACTIVE],
+    /// Durations and data of the volatiles of the Pokémon in each active
+    /// slot ([`SideState::mon`] gives a Pokémon with its own).
+    pub volatile_counters: [VolatileCounters; MAX_ACTIVE],
 }
 
 impl SideState {
@@ -1892,22 +2016,79 @@ impl SideState {
     /// hand-built state that breaks it, the result is unspecified (a
     /// release build may return a removed or default Pokémon; a debug
     /// build panics), never undefined behaviour.
-    #[inline]
-    pub fn active(&self, slot: usize) -> Option<&PokemonState> {
+    #[inline(always)]
+    pub fn active(&self, slot: usize) -> Option<Mon<'_>> {
         // The active Pokémon in `slot` is `team[slot]` (switches swap team
         // positions), and the team only shrinks at the start, before
         // anyone is sent out.
         let filled = self.active.get(slot)?;
         debug_assert!(filled.is_none_or(|i| i as usize == slot), "slot {slot} holds team position {filled:?}");
-        filled.map(|_| self.team.in_capacity(slot))
+        let volatile_counters = &self.volatile_counters[slot];
+        filled.map(|_| Mon { state: self.team.in_capacity(slot), volatile_counters })
     }
 
     /// Like `active`, mutably.
-    #[inline]
-    pub fn active_mut(&mut self, slot: usize) -> Option<&mut PokemonState> {
+    #[inline(always)]
+    pub fn active_mut(&mut self, slot: usize) -> Option<MonMut<'_>> {
         let filled = *self.active.get(slot)?;
         debug_assert!(filled.is_none_or(|i| i as usize == slot), "slot {slot} holds team position {filled:?}");
-        filled.map(|_| self.team.in_capacity_mut(slot))
+        let volatile_counters = &mut self.volatile_counters[slot];
+        filled.map(|_| MonMut { state: self.team.in_capacity_mut(slot), volatile_counters })
+    }
+
+    /// The Pokémon at team position `index`, with its volatile conditions:
+    /// its slot's, and none on the bench.
+    ///
+    /// # Panics
+    /// If the team has no such position.
+    #[inline(always)]
+    pub fn mon(&self, index: usize) -> Mon<'_> {
+        static NONE: VolatileCounters = VolatileCounters::NEW;
+        let volatile_counters = self.volatile_counters.get(index).unwrap_or(&NONE);
+        Mon { state: &self.team[index], volatile_counters }
+    }
+
+    /// The Pokémon in the active slot `slot`, fainted or not.
+    ///
+    /// # Panics
+    /// If `slot` is no active slot, or none ever stood there.
+    #[inline(always)]
+    pub fn in_slot(&self, slot: usize) -> Mon<'_> {
+        let volatile_counters = &self.volatile_counters[slot];
+        Mon { state: &self.team[slot], volatile_counters }
+    }
+
+    /// Like `in_slot`, mutably.
+    ///
+    /// # Panics
+    /// If `slot` is no active slot, or none ever stood there.
+    #[inline(always)]
+    pub fn in_slot_mut(&mut self, slot: usize) -> MonMut<'_> {
+        let volatile_counters = &mut self.volatile_counters[slot];
+        MonMut { state: &mut self.team[slot], volatile_counters }
+    }
+
+    /// The Pokémon in the active slot `slot`, fainted or not, to change its
+    /// volatiles; `None` if there is none, or `slot` is a position on the
+    /// bench, where a Pokémon has no volatiles.
+    #[inline(always)]
+    pub(crate) fn in_slot_or_none_mut(&mut self, slot: u8) -> Option<MonMut<'_>> {
+        let slot = slot as usize;
+        let volatile_counters = self.volatile_counters.get_mut(slot)?;
+        self.team.get_mut(slot).map(|state| MonMut { state, volatile_counters })
+    }
+
+    /// The Pokémon at team position `index`, if the team has one
+    /// ([`SideState::mon`]).
+    #[inline(always)]
+    pub fn get(&self, index: usize) -> Option<Mon<'_>> {
+        (index < self.team.len()).then(|| self.mon(index))
+    }
+
+    /// Every Pokémon of the side, in team order ([`SideState::mon`]).
+    #[inline(always)]
+    pub fn mons(&self) -> impl DoubleEndedIterator<Item = Mon<'_>> + ExactSizeIterator + '_ {
+        (0..self.team.len()).map(|i| self.mon(i))
     }
 
     /// Whether team position `team_index` holds an active Pokémon.
@@ -2061,6 +2242,7 @@ impl BattleState {
             let SideState {
                 team,
                 active,
+                volatile_counters,
                 conditions,
                 gimmicks_used,
                 total_fainted,
@@ -2070,6 +2252,7 @@ impl BattleState {
             } = side;
             team.refill(mon);
             *active = Default::default();
+            *volatile_counters = [VolatileCounters::NEW; MAX_ACTIVE];
             *conditions = SideConditions::default();
             *gimmicks_used = Gimmicks::default();
             *total_fainted = 0;
@@ -2095,37 +2278,49 @@ impl BattleState {
     /// The active Pokémon at `pos`, or `None` if the slot is empty. See
     /// [`SideState::active`] for a hand-built state.
     #[inline]
-    pub fn at(&self, pos: Position) -> Option<&PokemonState> {
+    pub fn at(&self, pos: Position) -> Option<Mon<'_>> {
         self.side(pos.side).active(pos.slot as usize)
     }
 
     /// Like `at`, mutably.
     #[inline]
-    pub fn at_mut(&mut self, pos: Position) -> Option<&mut PokemonState> {
+    pub fn at_mut(&mut self, pos: Position) -> Option<MonMut<'_>> {
         self.side_mut(pos.side).active_mut(pos.slot as usize)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Volatiles;
+    use super::{PokemonState, SideState, VolatileCounters, VolatileOrder, Volatiles};
+
+    /// A side with one Pokémon, in slot 0.
+    fn side() -> SideState {
+        let mut side = SideState::default();
+        side.team.push(PokemonState::default());
+        side
+    }
+
+    fn order(side: &SideState) -> Vec<u128> {
+        side.in_slot(0).volatile_counters.order.iter().collect()
+    }
 
     #[test]
     fn volatiles_keep_insertion_order() {
-        let mut v = Volatiles::default();
-        v.set(Volatiles::STALL);
-        v.set(Volatiles::FLINCH);
-        v.set(Volatiles::MUST_RECHARGE);
+        let mut s = side();
+        let mut mon = s.in_slot_mut(0);
+        mon.set_volatiles(Volatiles::STALL);
+        mon.set_volatiles(Volatiles::FLINCH);
+        mon.set_volatiles(Volatiles::MUST_RECHARGE);
         // Re-adding keeps the place (`onRestart`).
-        v.set(Volatiles::STALL);
-        let order = |v: &Volatiles| v.in_order().collect::<Vec<_>>();
-        assert_eq!(order(&v), [Volatiles::STALL, Volatiles::FLINCH, Volatiles::MUST_RECHARGE]);
+        mon.set_volatiles(Volatiles::STALL);
+        assert_eq!(order(&s), [Volatiles::STALL, Volatiles::FLINCH, Volatiles::MUST_RECHARGE]);
         // Removed and added again: now the newest.
-        v.clear(Volatiles::STALL | Volatiles::PROTECT);
-        v.set(Volatiles::STALL);
-        assert_eq!(order(&v), [Volatiles::FLINCH, Volatiles::MUST_RECHARGE, Volatiles::STALL]);
-        assert!(v.has(Volatiles::FLINCH | Volatiles::TAUNT));
-        assert!(!v.has(Volatiles::TAUNT));
+        let mut mon = s.in_slot_mut(0);
+        mon.clear_volatiles(Volatiles::STALL | Volatiles::PROTECT);
+        mon.set_volatiles(Volatiles::STALL);
+        assert!(mon.volatiles.has(Volatiles::FLINCH | Volatiles::TAUNT));
+        assert!(!mon.volatiles.has(Volatiles::TAUNT));
+        assert_eq!(order(&s), [Volatiles::FLINCH, Volatiles::MUST_RECHARGE, Volatiles::STALL]);
     }
 
     /// A mask of several flags adds each one not yet present, lowest bit
@@ -2133,14 +2328,14 @@ mod tests {
     /// ignored.
     #[test]
     fn volatiles_set_a_mask() {
-        let mut v = Volatiles::default();
-        v.set(Volatiles::FLINCH);
-        v.set(Volatiles::TAUNT | Volatiles::FLINCH | Volatiles::PROTECT | !Volatiles::ALL);
-        assert_eq!(v.bits(), Volatiles::TAUNT | Volatiles::FLINCH | Volatiles::PROTECT);
+        let mut s = side();
+        let mut mon = s.in_slot_mut(0);
+        mon.set_volatiles(Volatiles::FLINCH);
+        mon.set_volatiles(Volatiles::TAUNT | Volatiles::FLINCH | Volatiles::PROTECT | !Volatiles::ALL);
+        assert_eq!(mon.volatiles.bits(), Volatiles::TAUNT | Volatiles::FLINCH | Volatiles::PROTECT);
         let mut rest = [Volatiles::TAUNT, Volatiles::PROTECT];
         rest.sort_by_key(|f| f.trailing_zeros());
-        let order = v.in_order().collect::<Vec<_>>();
-        assert_eq!(order, [Volatiles::FLINCH, rest[0], rest[1]]);
+        assert_eq!(order(&s), [Volatiles::FLINCH, rest[0], rest[1]]);
     }
 
     /// The flags `impl Volatiles` defines, read from this file: every
@@ -2166,29 +2361,46 @@ mod tests {
     }
 
     /// Every defined volatile on one Pokémon at once, in any order: no
-    /// overflow, and the order kept. In the 96 bytes the `u128`'s alignment
-    /// rounds `Volatiles` up to.
+    /// overflow, and the order kept. The bits take 16 bytes of each Pokémon
+    /// and the order 80 of each slot.
     #[test]
     fn volatiles_hold_every_flag() {
         let flags = defined_flags();
-        let order = |v: &Volatiles| v.in_order().collect::<Vec<_>>();
         for rotation in [0, 1, 37, flags.len() - 1] {
             let mut want = flags.clone();
             want.rotate_left(rotation);
             want.reverse();
-            let mut v = Volatiles::default();
+            let mut s = side();
             for &f in &want {
-                v.set(f);
+                s.in_slot_mut(0).set_volatiles(f);
             }
-            assert_eq!(v.bits(), Volatiles::ALL);
-            assert_eq!(order(&v), want);
+            assert_eq!(s.team[0].volatiles.bits(), Volatiles::ALL);
+            assert_eq!(order(&s), want);
             // Taking one out and putting it back moves it to the end.
             let moved = want.remove(rotation % want.len());
-            v.clear(moved);
-            v.set(moved);
+            s.in_slot_mut(0).clear_volatiles(moved);
+            s.in_slot_mut(0).set_volatiles(moved);
             want.push(moved);
-            assert_eq!(order(&v), want);
+            assert_eq!(order(&s), want);
         }
-        assert_eq!(core::mem::size_of::<Volatiles>(), 96);
+        assert_eq!(core::mem::size_of::<Volatiles>(), 16);
+        assert_eq!(core::mem::size_of::<VolatileOrder>(), 80);
+    }
+
+    /// A benched Pokémon has no volatile data: it reads as new, also where
+    /// its team position is that of an active slot's counters.
+    #[test]
+    fn the_bench_reads_as_no_volatiles() {
+        let mut s = SideState::default();
+        for id in 0..6 {
+            s.team.push(PokemonState { id, ..PokemonState::default() });
+        }
+        s.in_slot_mut(1).volatile_counters.confusion = 3;
+        assert_eq!(s.mon(1).volatile_counters.confusion, 3);
+        for i in 2..6 {
+            assert_eq!(*s.mon(i).volatile_counters, VolatileCounters::default());
+        }
+        assert_eq!(s.mons().map(|m| m.id).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
+        assert!(s.get(6).is_none());
     }
 }

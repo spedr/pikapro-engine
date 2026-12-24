@@ -256,6 +256,8 @@ fn turn_loop(battle: &mut Battle) {
 pub(crate) fn run_queue(battle: &mut Battle) {
     while let Some(action) = battle.queue.shift() {
         run_action(battle, action);
+        #[cfg(debug_assertions)]
+        bench_is_clean(battle);
         if battle.is_over() || battle.requests.iter().any(|r| *r != Request::Wait) {
             return;
         }
@@ -263,6 +265,20 @@ pub(crate) fn run_queue(battle: &mut Battle) {
     next_turn(battle);
     battle.mid_turn = false;
     battle.queue.clear();
+}
+
+/// Checks, in debug builds, what [`SideState::volatile_counters`] relies on:
+/// no Pokémon off the field has volatiles or volatile data.
+///
+/// [`SideState::volatile_counters`]: crate::state::SideState::volatile_counters
+#[cfg(debug_assertions)]
+fn bench_is_clean(battle: &Battle) {
+    for side in &battle.state.sides {
+        for (i, mon) in side.team.iter().enumerate().skip(battle.format.active_per_side()) {
+            assert_eq!(mon.volatiles, Default::default(), "team position {i}");
+            assert!(side.volatile_counters.get(i).is_none_or(|c| *c == Default::default()), "team position {i}");
+        }
+    }
 }
 
 /// Showdown's `runAction`.
@@ -597,7 +613,7 @@ fn update_speed(battle: &mut Battle) -> u8 {
             for slot in 0..battle.format.active_per_side() {
                 let pos = Position::new(side, slot as u8);
                 let Some(m) = battle.state.at(pos) else { continue };
-                let speed = stage_speed(battle, m);
+                let speed = stage_speed(battle, &m);
                 fresh |= 1 << (side.index() * 2 + slot);
                 battle.state.at_mut(pos).expect("checked above").speed = speed;
             }
@@ -634,7 +650,7 @@ fn update_speed_events(battle: &mut Battle) -> u8 {
             }
             let sorts = battle.handler_sorts;
             let speed = match events::speed_events(battle, pos) {
-                (false, false) => stage_speed(battle, battle.state.at(pos).expect("checked above")),
+                (false, false) => stage_speed(battle, &battle.state.at(pos).expect("checked above")),
                 events => {
                     let stat = events::stat_value(battle, pos, Stat::Spe, false, false, events);
                     action_speed(battle, stat)
@@ -782,10 +798,10 @@ pub(crate) fn switch_in(battle: &mut Battle, incoming: MonRef, slot: usize, from
         // Linked volatiles end; Shed Tail's substitute is passed on
         // (`copyVolatileFrom`).
         carried = conditions::switch_out(battle, pos, from);
-        let mon = battle.state.at_mut(pos).expect("checked above");
+        let mut mon = battle.state.at_mut(pos).expect("checked above");
         mon.skip_before_switch_out = false;
         mon.used_item_this_turn = false;
-        passed = order::passed_volatiles(mon, from);
+        passed = order::passed_volatiles(mon.as_ref(), from);
         copy_volatile = matches!(from, Some(move_ids::BATON_PASS | move_ids::SHED_TAIL));
         mon.clear_volatile_state();
         // Off the field, `runEvent('Type')` collects no handlers: an Arceus's
@@ -805,6 +821,13 @@ pub(crate) fn switch_in(battle: &mut Battle, incoming: MonRef, slot: usize, from
     let side = battle.state.side_mut(incoming.side);
     let position = side.position_of(incoming.id).expect("incoming Pokémon is on the team");
     side.team.swap(slot, position);
+    // The incoming Pokémon has no volatile conditions yet, or those of the
+    // slot it comes from.
+    if position < battle.format.active_per_side() {
+        side.volatile_counters.swap(slot, position);
+    } else {
+        side.volatile_counters[slot] = Default::default();
+    }
     // BattleActions.switchIn keeps battle.activePokemon pointing to the
     // same Pokémon as its position changes. A Red Card can drag the move's
     // user out before clearActiveMove; Mold Breaker must then see that user
@@ -836,28 +859,28 @@ pub(crate) fn switch_in(battle: &mut Battle, incoming: MonRef, slot: usize, from
         battle.order.stale_slots &= !(1 << (incoming.side.index() * 2 + slot));
     }
     let side = battle.state.side_mut(incoming.side);
-    let mon = &mut side.team[slot];
+    let mut mon = side.in_slot_mut(slot);
     // Showdown's `switchIn` doesn't `clearVolatile` the incoming Pokémon
     // (it was cleared when it left). What the move that knocked it out
     // wrote after `faintMessages` cleared it stays: `hitStepMoveHitLoop`'s
     // `gotAttacked` and `timesAttacked` (a Pokémon revived by Revival
     // Blessing comes back with them: Rage Fist's count in Champions, a
     // `thisTurn` hit for Metal Burst and Avalanche).
-    let attacked = (mon.volatile_counters.times_attacked, mon.volatile_counters.attacked_by);
-    let (damaged_bits, damaged_by) = (mon.volatile_counters.damaged_by, mon.record.damaged_by);
+    let attacked = (mon.times_attacked, mon.attacked_by);
+    let (damaged_bits, damaged_by) = (mon.damaged_by, mon.record.damaged_by);
     mon.clear_volatile_state();
-    (mon.volatile_counters.times_attacked, mon.volatile_counters.attacked_by) = attacked;
-    (mon.volatile_counters.damaged_by, mon.record.damaged_by) = (damaged_bits, damaged_by);
+    (mon.times_attacked, mon.attacked_by) = attacked;
+    (mon.damaged_by, mon.record.damaged_by) = (damaged_bits, damaged_by);
     // `switchIn`: `activeMoveActions = 0`, and no move slot `used`.
     mon.active_move_actions = 0;
     mon.record.used_moves = 0;
     // On the field again, Multitype's `onType` applies.
     // Its `apparentType` is still the forme's (`setSpecies`).
-    if let Some(types) = abilities::switchin::multitype_types_of(&battle.format, mon) {
+    if let Some(types) = abilities::switchin::multitype_types_of(&battle.format, &mon) {
         mon.base_types = types;
         mon.types = mon.tera_types().unwrap_or(types);
         if types != mon.species_types && mon.illusion_apparent.is_none() {
-            mon.volatile_counters.apparent_types = Some(mon.species_types);
+            mon.apparent_types = Some(mon.species_types);
         }
     }
     // Baton Pass and Shed Tail: `copyVolatileFrom` starts with
@@ -868,9 +891,9 @@ pub(crate) fn switch_in(battle: &mut Battle, incoming: MonRef, slot: usize, from
         mon.illusion_apparent = None;
     }
     if let Some(passed) = passed {
-        order::copy_volatiles(mon, passed, battle.format.dex);
+        order::copy_volatiles(&mut mon, passed, battle.format.dex);
     }
-    status::switch_in(mon);
+    status::switch_in(&mut mon);
     conditions::switched_in(battle, pos, carried);
     let mon = &battle.state.side(incoming.side).team[slot];
     let (level, hp, max_hp, status) = (mon.level, mon.hp, mon.max_hp(), mon.status);
@@ -982,7 +1005,7 @@ pub(crate) fn queue_faint(battle: &mut Battle, data: FaintData) {
 /// HP (`selfdestruct`, Perish Song, Destiny Bond): HP to 0 and a queued
 /// faint ([`queue_faint`]).
 pub(crate) fn faint(battle: &mut Battle, pos: Position) {
-    let Some(mon) = battle.state.at_mut(pos).filter(|m| !m.is_fainted()) else { return };
+    let Some(mut mon) = battle.state.at_mut(pos).filter(|m| !m.is_fainted()) else { return };
     mon.hp = 0;
     queue_faint(battle, pos.into());
 }
@@ -1177,13 +1200,13 @@ pub(crate) fn spread_damage(
             amount = amount.max(1);
         }
     }
-    let mon = battle.state.at_mut(pos)?;
+    let mut mon = battle.state.at_mut(pos)?;
     if mon.is_fainted() {
         return Some(0);
     }
     let dealt = amount.min(mon.hp as u32) as u16;
     mon.hp -= dealt;
-    power::on_damage_dealt(mon, dealt, msg);
+    power::on_damage_dealt(&mut mon, dealt, msg);
     let (hp, max_hp, status, fainted) = (mon.hp, mon.max_hp(), mon.status, mon.is_fainted());
     if fainted {
         queue_faint(battle, FaintData { pos, source, effect });
@@ -1203,7 +1226,7 @@ pub(crate) fn spread_damage(
 /// doesn't count as `hurtThisTurn`. Nothing happens for 0.
 pub(crate) fn direct_damage(battle: &mut Battle, pos: Position, amount: u32) {
     let target = actor(battle, pos);
-    let Some(m) = battle.state.at_mut(pos) else { return };
+    let Some(mut m) = battle.state.at_mut(pos) else { return };
     if m.is_fainted() || amount == 0 {
         return;
     }
@@ -1294,7 +1317,7 @@ fn heal_inner(
     if slots::off_field(battle, pos) {
         return None;
     }
-    let mon = battle.state.at_mut(pos)?;
+    let mut mon = battle.state.at_mut(pos)?;
     if mon.is_fainted() || mon.hp >= mon.max_hp() {
         return None;
     }
@@ -1364,7 +1387,7 @@ fn queued_faint_messages(battle: &mut Battle, check_win_after: bool) -> bool {
         // `clearVolatile`: linked volatiles end. The status stays until
         // `checkFainted`.
         conditions::switch_out(battle, pos, None);
-        let mon = &mut battle.state.side_mut(pos.side).team[pos.slot as usize];
+        let mut mon = battle.state.side_mut(pos.side).in_slot_mut(pos.slot as usize);
         let transformed = mon.volatiles.has(crate::state::Volatiles::TRANSFORMED);
         // `clearVolatile(false)`: the `switchFlag` stays. `faint()` dropped
         // it, so only an Emergency Exit after the faint was queued (recoil
@@ -1470,7 +1493,7 @@ fn next_turn(battle: &mut Battle) {
     multiturn::end_turn(battle);
     for side in &mut battle.state.sides {
         for slot in 0..MAX_ACTIVE {
-            if let Some(mon) = side.active_mut(slot) {
+            if let Some(mut mon) = side.active_mut(slot) {
                 mon.active_turns = mon.active_turns.saturating_add(1);
             }
         }

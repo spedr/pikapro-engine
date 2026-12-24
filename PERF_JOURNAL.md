@@ -239,9 +239,9 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
-### 30. Volatile state only for the slots on the field: IN PROGRESS
+### 30. Volatile state only for the slots on the field: KEPT
 
-`Volatiles` (96 bytes) and `VolatileCounters` (226) are 322 of a
+`Volatiles` (96 bytes) and `VolatileCounters` (226) were 322 of a
 `PokemonState`'s 544 bytes, in all 12 Pokémon of a battle; only the 2 or 4 on
 the field ever have any. How much size matters, measured by adding 320 bytes to
 every `PokemonState` (3,840 per battle; 1 thread, best / med):
@@ -250,7 +250,42 @@ every `PokemonState` (3,840 per battle; 1 thread, best / med):
 |--:|--:|--:|--:|--:|
 | -29.2 / -29.8 | -39.3 / -39.1 | -0.1 / -0.1 | +0.1 / -0.3 | -3.5 / -2.5 |
 
-Moving that state to the slots takes about 2,400 bytes off a battle.
+Now the order, durations and data are `SideState::volatile_counters`, one per
+active slot; the bits stay in the Pokémon. `PokemonState` 544 to 320 bytes,
+`Battle` 8,432 to 6,736. `Mon` / `MonMut` (a Pokémon and its slot's counters)
+replace `&PokemonState` where the counters are needed.
+
+The split first cost the engine what the padding table says it can't win back.
+Instructions against main (HEAD is commit 17):
+
+| variant | battle/champ | vec-env-actions/champ | fork | construct |
+|---|--:|--:|--:|--:|
+| HEAD | -13.24% | -19.46% | -7.23% | -11.64% |
+| a: bits, order and counters in the slots, a three-pointer `Mon` | -11.52% | -17.98% | -25.33% | -18.83% |
+| b: bits back in the Pokémon, a two-pointer `Mon` | -11.96% | -18.33% | -24.20% | -16.76% |
+| c: b, plain `team[i]` wherever no counter is read | -12.12% | -18.41% | -24.20% | -16.76% |
+| d: c, types and transformed species in the Pokémon too | -11.51% | -18.39% | -23.07% | -16.18% |
+| e: d, `SideState` as `repr(C)` with the team first, one loop in `multiturn::end_turn` | **-13.61%** | **-19.69%** | **-23.07%** | **-16.52%** |
+
+What it took: the compiler had moved the counters to the front of `SideState`
+(so every access to the team, and `team.len`, needed an offset or another
+register), and passing two pointers where one did costs a few instructions at
+each of some 500 places per step. (e)'s two changes would have helped before the
+split too; they weren't measured alone.
+
+Time against commit 17 (best / med [quartiles]): fork +18.1 / +16.7
+[+15.2, +18.2]; Battle::new +13.8 / +13.8 [+12.0, +15.2]; battle/championsvgc
++0.3 / +1.2 [+0.5, +1.8]; battle/gen9ou +0.4 / +0.3 [-0.3, +1.1];
+vec-env championsvgc n = 16 +0.9 / +1.0 [-0.2, +2.2]; n = 1024 +2.2 / +2.2
+[-1.4, +5.5]; 4 threads, n = 1024 +1.5 / +1.6 [-1.1, +5.2]. Legal lists cost 1%
+more instructions than before it (-17.57% against main).
+
+Safety: benched Pokémon must have no volatiles. Debug builds check that after
+every action (`bench_is_clean`), which every test and fuzz run went through. A
+first version panicked in release when a Pokémon dragged out by Red Card was
+still looked up by its old position: reads of a benched Pokémon give new
+counters, writes of volatiles do nothing there. The legal lists of 300 battles
+in 5 formats are main's.
 
 ### 29. Speed ties counted once, without a branch per pair: DROPPED
 

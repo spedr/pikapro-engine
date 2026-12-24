@@ -44,7 +44,7 @@ use super::{HealSource, actor, apply_heal, boosts, direct_damage, field, status,
 use crate::battle::Battle;
 use crate::event::{Actor, BattleEvent, FailNote, ManipulationVolatile};
 use crate::format::Mechanics;
-use crate::state::{PokemonState, Position, SideId, Status, Terrain, Volatiles, Weather};
+use crate::state::{Mon, MonMut, PokemonState, Position, SideId, Status, Terrain, Volatiles, Weather};
 use crate::stats::{apply_stage, modify};
 use crate::util::StackVec;
 
@@ -107,11 +107,11 @@ pub(crate) const fn handles(move_id: MoveId) -> bool {
     )
 }
 
-fn alive(battle: &Battle, pos: Position) -> Option<&PokemonState> {
+fn alive(battle: &Battle, pos: Position) -> Option<Mon<'_>> {
     battle.state.at(pos).filter(|m| !m.is_fainted())
 }
 
-fn mon_mut(battle: &mut Battle, pos: Position) -> &mut PokemonState {
+fn mon_mut(battle: &mut Battle, pos: Position) -> MonMut<'_> {
     battle.state.at_mut(pos).expect("Pokémon is active")
 }
 
@@ -127,7 +127,7 @@ pub(crate) fn refresh_types(mon: &mut PokemonState) {
         mon.types = types;
         return;
     }
-    let types = mon.volatile_counters.types.unwrap_or(mon.base_types);
+    let types = mon.changed_types.unwrap_or(mon.base_types);
     mon.types = if mon.volatiles.has(Volatiles::ROOST) {
         match (types.primary, types.secondary) {
             (Type::Flying, Some(t)) | (t, Some(Type::Flying)) => TypeSet::mono(t),
@@ -141,19 +141,19 @@ pub(crate) fn refresh_types(mon: &mut PokemonState) {
 
 /// Showdown's `hasType`: `getTypes()`, including the added type.
 pub(crate) fn has_type(mon: &PokemonState, ty: Type) -> bool {
-    mon.types.contains(ty) || (!mon.terastallized && mon.volatile_counters.added_type == Some(ty))
+    mon.types.contains(ty) || (!mon.terastallized && mon.added_type == Some(ty))
 }
 
 /// Whether `getTypes(false, true)` (the types before Terastallization)
 /// includes `ty`: STAB also counts these.
 pub(crate) fn pre_tera_has_type(mon: &PokemonState, ty: Type) -> bool {
-    let types = if mon.terastallized { mon.volatile_counters.types.unwrap_or(mon.base_types) } else { mon.types };
-    types.contains(ty) || mon.volatile_counters.added_type == Some(ty)
+    let types = if mon.terastallized { mon.changed_types.unwrap_or(mon.base_types) } else { mon.types };
+    types.contains(ty) || mon.added_type == Some(ty)
 }
 
 /// The types of `getTypes()`: up to two, plus the added type.
 pub(crate) fn all_types(mon: &PokemonState) -> [Option<Type>; 3] {
-    let added = if mon.terastallized { None } else { mon.volatile_counters.added_type };
+    let added = if mon.terastallized { None } else { mon.added_type };
     [Some(mon.types.primary), mon.types.secondary, added]
 }
 
@@ -165,12 +165,12 @@ pub(crate) fn type_immune(battle: &Battle, pos: Position, ty: Type) -> bool {
         return !field::is_grounded(battle, pos);
     }
     let Some(mon) = battle.state.at(pos) else { return false };
-    all_types(mon).into_iter().flatten().any(|t| ty.against(t) == Effectiveness::Immune)
+    all_types(&mon).into_iter().flatten().any(|t| ty.against(t) == Effectiveness::Immune)
 }
 
 /// `getTypes().join()` is exactly `ty` (Soak, Magic Powder).
 pub(crate) fn is_exactly(mon: &PokemonState, ty: Type) -> bool {
-    mon.types == TypeSet::mono(ty) && (mon.terastallized || mon.volatile_counters.added_type.is_none())
+    mon.types == TypeSet::mono(ty) && (mon.terastallized || mon.added_type.is_none())
 }
 
 /// `setType`'s refusals: Arceus and Silvally (by species number) and
@@ -183,20 +183,20 @@ fn can_set_type(battle: &Battle, mon: &PokemonState) -> bool {
 
 /// Showdown's `setType` (not enforced): the new types, and no added type.
 pub(crate) fn set_type(battle: &mut Battle, pos: Position, types: TypeSet) -> bool {
-    if !can_set_type(battle, battle.state.at(pos).expect("Pokémon is active")) {
+    if !can_set_type(battle, &battle.state.at(pos).expect("Pokémon is active")) {
         return false;
     }
-    let mon = mon_mut(battle, pos);
-    mon.volatile_counters.types = Some(types);
-    mon.volatile_counters.added_type = None;
-    mon.volatile_counters.apparent_types = None;
+    let mut mon = mon_mut(battle, pos);
+    mon.changed_types = Some(types);
+    mon.added_type = None;
+    mon.apparent_types = None;
     // `apparentType = types`: a copied Tera type no longer shows either, nor
     // one an Illusion revealed.
     mon.volatile_counters.apparent_type_stale = false;
     mon.illusion_apparent = None;
     // `setType` makes the types known.
-    mon.volatile_counters.type_unknown = false;
-    refresh_types(mon);
+    mon.type_unknown = false;
+    refresh_types(&mut mon);
     true
 }
 
@@ -236,7 +236,7 @@ pub(crate) fn self_on_hit(battle: &mut Battle, user: Position, move_id: MoveId) 
     // `getTypes()`: at most two here (a refused `setType` leaves an added
     // type only on a mono-typed Arceus or Silvally; Terastallizing clears
     // it).
-    let mut shown = all_types(mon).into_iter().flatten();
+    let mut shown = all_types(&mon).into_iter().flatten();
     let primary = shown.next().expect("getTypes() is never empty");
     let types = TypeSet { primary, secondary: shown.next() };
     let target = actor(battle, user);
@@ -263,7 +263,7 @@ fn heal_from(battle: &mut Battle, pos: Position, amount: u32, from: Option<Manip
     };
     let Some(amount) = super::try_heal(battle, pos, amount.max(1), None, effect) else { return 0 };
     let target = actor(battle, pos);
-    let Some(mon) = battle.state.at_mut(pos).filter(|m| !m.is_fainted()) else { return 0 };
+    let Some(mut mon) = battle.state.at_mut(pos).filter(|m| !m.is_fainted()) else { return 0 };
     let healed = amount.max(1).min((mon.max_hp() - mon.hp) as u32) as u16;
     if healed == 0 {
         return 0;
@@ -307,7 +307,7 @@ fn cure_status(battle: &mut Battle, side: SideId, index: usize) -> bool {
 /// `Undefined` lets the move go on; `Failed` fails it with `-fail`; `Null`
 /// fails it silently (the callback logged its own message).
 pub(super) fn on_try(battle: &mut Battle, user: Position, move_id: MoveId) -> Outcome {
-    let Some(&mon) = alive(battle, user) else { return Outcome::Undefined };
+    let Some(mon) = alive(battle, user).map(Mon::copied) else { return Outcome::Undefined };
     let (hp, max) = (mon.hp as u32, mon.max_hp() as u32);
     match move_id {
         ids::CLANGOROUS_SOUL if 100 * hp <= 33 * max || max == 1 => Outcome::Failed,
@@ -555,7 +555,7 @@ pub(super) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
             Outcome::from_bool(healed || lowered)
         }
         ids::SOAK => {
-            let mon = *mon_mut(battle, target);
+            let mon = mon_mut(battle, target).as_ref().copied();
             if is_exactly(&mon, Type::Water) || !set_type(battle, target, TypeSet::mono(Type::Water)) {
                 let a = actor(battle, target);
                 battle.emit(BattleEvent::Fail { user: a });
@@ -566,7 +566,7 @@ pub(super) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
             Succeeded
         }
         ids::MAGIC_POWDER => {
-            let mon = *mon_mut(battle, target);
+            let mon = mon_mut(battle, target).as_ref().copied();
             if is_exactly(&mon, Type::Psychic) || !set_type(battle, target, TypeSet::mono(Type::Psychic)) {
                 return Some(Failed);
             }
@@ -575,7 +575,7 @@ pub(super) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
             Succeeded
         }
         ids::CONVERSION => {
-            let mon = *mon_mut(battle, target);
+            let mon = mon_mut(battle, target).as_ref().copied();
             let ty = battle.format.dex.move_(mon.moves[0].id).ty;
             if has_type(&mon, ty) || !set_type(battle, target, TypeSet::mono(ty)) {
                 return Some(Failed);
@@ -586,46 +586,46 @@ pub(super) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
         }
         ids::CONVERSION_2 => conversion_2(battle, target, user),
         ids::REFLECT_TYPE => {
-            let source = *mon_mut(battle, user);
+            let source = mon_mut(battle, user).as_ref().copied();
             // `source.species`: the species it transformed into.
             let num = battle.format.dex.species(super::tera::species_of(&source)).num;
             if num == 493 || num == 773 || source.terastallized {
                 return Some(Failed);
             }
-            let copied = *mon_mut(battle, target);
+            let copied = mon_mut(battle, target).as_ref().copied();
             // `target.getTypes(true).filter(type => type !== '???')`: with
             // nothing left, Normal if the target has an added type, or fail.
             let known = [Some(copied.types.primary), copied.types.secondary];
             let mut kept = known.into_iter().flatten().filter(|&t| t != Type::Unknown);
             let types = match (kept.next(), kept.next()) {
                 (Some(a), b) => TypeSet { primary: a, secondary: b },
-                (None, _) if copied.volatile_counters.added_type.is_some() => TypeSet::mono(Type::Normal),
+                (None, _) if copied.added_type.is_some() => TypeSet::mono(Type::Normal),
                 (None, _) => return Some(Failed),
             };
             let (a, of) = (actor(battle, user), actor(battle, target));
             battle.emit(BattleEvent::TypeCopy { target: a, of });
             set_type(battle, user, types);
-            let counters = &mut mon_mut(battle, user).volatile_counters;
-            counters.added_type = copied.volatile_counters.added_type;
+            let mut mon = mon_mut(battle, user);
+            mon.added_type = copied.added_type;
             // `knownType`: the copy stays unseen unless the target is an
             // ally whose types are known; the end of the turn reveals it.
-            let known = target.side == user.side && !copied.volatile_counters.type_unknown;
-            counters.type_unknown = !known;
+            let known = target.side == user.side && !copied.type_unknown;
+            mon.type_unknown = !known;
             if !known {
                 // `oldApparentType`: what the user showed before this move
                 // (still the pre-Reflect-Type types if it was used twice).
-                counters.apparent_types = Some(source.volatile_counters.apparent_types.unwrap_or(source.types));
+                mon.apparent_types = Some(source.apparent_types.unwrap_or(source.types));
             }
             Succeeded
         }
         ids::FORESTS_CURSE | ids::TRICK_OR_TREAT => {
             let ty = if move_id == ids::FORESTS_CURSE { Type::Grass } else { Type::Ghost };
-            let mon = mon_mut(battle, target);
+            let mut mon = mon_mut(battle, target);
             // `addType` fails on a terastallized Pokémon.
-            if has_type(mon, ty) || mon.terastallized {
+            if has_type(&mon, ty) || mon.terastallized {
                 return Some(Failed);
             }
-            mon.volatile_counters.added_type = Some(ty);
+            mon.added_type = Some(ty);
             let a = actor(battle, target);
             battle.emit(BattleEvent::TypeAdd { target: a, ty, move_id: Some(move_id) });
             if move_id == ids::TRICK_OR_TREAT && battle.format.active_per_side() == 2 && target.slot == 1 {
@@ -660,8 +660,8 @@ pub(super) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
             // `source.addVolatile('lockon', target)`: `TryAddVolatile`'s
             // ties draw.
             super::events::try_add_volatile(battle, user, "lockon");
-            let mon = mon_mut(battle, user);
-            mon.volatiles.add(Volatiles::LOCK_ON);
+            let mut mon = mon_mut(battle, user);
+            mon.add_volatile(Volatiles::LOCK_ON);
             mon.volatile_counters.lock_on = Some((target.side, locked));
             mon.volatile_counters.lock_on_turns = 2;
             let (a, of) = (actor(battle, user), actor(battle, target));
@@ -679,7 +679,7 @@ pub(super) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
 }
 
 fn acupressure(battle: &mut Battle, target: Position, user: Position) -> Outcome {
-    let mon = mon_mut(battle, target);
+    let mut mon = mon_mut(battle, target);
     let (mut stats, mut n) = ([BoostId::Atk; 7], 0);
     for id in BoostId::ALL {
         if *stage_mut(&mut mon.boosts, id) < 6 {
@@ -712,7 +712,7 @@ fn pain_split(battle: &mut Battle, target: Position, user: Position) -> Outcome 
     let (target_hp, user_hp) = (mon_mut(battle, target).hp as u32, mon_mut(battle, user).hp as u32);
     let average = ((target_hp + user_hp) / 2).max(1);
     for (pos, silent) in [(target, true), (user, false)] {
-        let mon = mon_mut(battle, pos);
+        let mut mon = mon_mut(battle, pos);
         // `sethp`: nothing for a fainted Pokémon, capped at max HP.
         if mon.hp > 0 {
             mon.hp = average.min(mon.max_hp() as u32) as u16;
@@ -725,7 +725,7 @@ fn pain_split(battle: &mut Battle, target: Position, user: Position) -> Outcome 
 }
 
 fn psych_up(battle: &mut Battle, target: Position, user: Position) -> Outcome {
-    let copied = *mon_mut(battle, target);
+    let copied = mon_mut(battle, target).as_ref().copied();
     mon_mut(battle, user).boosts = copied.boosts;
     // Crit-ratio volatiles are copied too (removed first, silently).
     for flag in [Volatiles::DRAGON_CHEER, Volatiles::FOCUS_ENERGY] {
@@ -811,7 +811,7 @@ fn rest(battle: &mut Battle, pos: Position) -> Outcome {
             battle.rng.random_range(2, 5);
         }
     }
-    let mon = mon_mut(battle, pos);
+    let mut mon = mon_mut(battle, pos);
     mon.status = Status::Sleep { turns: 3 };
     // `setStatus('slp', source, move)`: its own source.
     mon.sleep_source_ally = true;
@@ -859,7 +859,7 @@ fn conversion_2(battle: &mut Battle, target: Position, user: Position) -> Outcom
         Type::Steel,
         Type::Water,
     ];
-    let source = *mon_mut(battle, user);
+    let source = mon_mut(battle, user).as_ref().copied();
     let (mut possible, mut n) = ([Type::Normal; 18], 0);
     for ty in NAMES {
         if !has_type(&source, ty) && matches!(attack.against(ty), Effectiveness::Immune | Effectiveness::Exp(-1)) {
@@ -968,7 +968,7 @@ pub(crate) fn record_hit_targets(battle: &mut Battle, user: Position, move_id: M
         return;
     }
     let mask = targets.iter().fold(0u8, |m, t| m | 1 << (t.side.index() * 2 + t.slot as usize));
-    if let Some(mon) = battle.state.at_mut(user) {
+    if let Some(mut mon) = battle.state.at_mut(user) {
         mon.record.hit_targets = Some(mask);
     }
 }
@@ -976,7 +976,7 @@ pub(crate) fn record_hit_targets(battle: &mut Battle, user: Position, move_id: M
 /// `AfterMove`: the move's own (`singleEvent`: Spit Up, Sparkling Aria),
 /// then the user's volatiles' (`runEvent`: Charge).
 pub(crate) fn after_move(battle: &mut Battle, user: Position, move_id: MoveId) {
-    let hit_targets = battle.state.at_mut(user).and_then(|m| m.record.hit_targets.take());
+    let hit_targets = battle.state.at_mut(user).and_then(|mut m| m.record.hit_targets.take());
     match move_id {
         ids::SPIT_UP => {
             remove_volatile(battle, user, Volatiles::STOCKPILE);
@@ -1012,8 +1012,8 @@ fn sparkling_aria(battle: &mut Battle, user: Position, hit_targets: Option<u8>, 
     let user_down = battle.state.at(user).is_none() || battle.move_state.has_sheer_force;
     let Some(mask) = hit_targets.filter(|_| !user_down) else {
         for side in SideId::BOTH {
-            for mon in battle.state.side_mut(side).team.iter_mut() {
-                mon.volatile_counters.sparkling_aria = false;
+            for volatile_counters in &mut battle.state.side_mut(side).volatile_counters {
+                volatile_counters.sparkling_aria = false;
             }
         }
         return;
@@ -1056,7 +1056,7 @@ pub(crate) enum OwnVolatile {
 
 impl OwnVolatile {
     /// Whether `mon` has it.
-    pub(crate) fn present(self, mon: &PokemonState) -> bool {
+    pub(crate) fn present(self, mon: Mon<'_>) -> bool {
         match self {
             OwnVolatile::Flag(flag) => mon.volatiles.has(flag),
             OwnVolatile::SparklingAria => mon.volatile_counters.sparkling_aria,
@@ -1106,8 +1106,8 @@ pub(crate) fn add_volatile(battle: &mut Battle, target: Position, id: &str) -> O
 /// the user's own are removed, then the target's are added (`[silent]`),
 /// Dragon Cheer keeping the target's `hasDragonType`.
 /// (Showdown copies Laser Focus too, a Past move in Gen 9 and Champions.)
-pub(crate) fn transform_copy(battle: &mut Battle, user: Position, into: &PokemonState) {
-    mon_mut(battle, user).volatiles.clear(Volatiles::DRAGON_CHEER | Volatiles::FOCUS_ENERGY);
+pub(crate) fn transform_copy(battle: &mut Battle, user: Position, into: Mon<'_>) {
+    mon_mut(battle, user).clear_volatiles(Volatiles::DRAGON_CHEER | Volatiles::FOCUS_ENERGY);
     for flag in [Volatiles::DRAGON_CHEER, Volatiles::FOCUS_ENERGY] {
         if into.volatiles.has(flag) {
             add(battle, user, flag, true);
@@ -1122,7 +1122,7 @@ pub(crate) fn transform_copy(battle: &mut Battle, user: Position, into: &Pokemon
 /// `addVolatile`: `onRestart` if present (else fail), otherwise `onStart`.
 /// `copied`: a volatile copied by Psych Up or Transform (`[silent]` start).
 fn add(battle: &mut Battle, target: Position, flag: u128, copied: bool) -> Option<bool> {
-    let mon = *mon_mut(battle, target);
+    let mon = mon_mut(battle, target).as_ref().copied();
     if mon.volatiles.has(flag) {
         return match flag {
             Volatiles::CHARGE => {
@@ -1148,7 +1148,7 @@ fn add(battle: &mut Battle, target: Position, flag: u128, copied: bool) -> Optio
         Volatiles::DRAGON_CHEER => {
             start_message(battle, target, ManipulationVolatile::DragonCheer, copied);
             let mon = mon_mut(battle, target);
-            mon.volatile_counters.dragon_cheer_dragon = has_type(mon, Type::Dragon);
+            mon.volatile_counters.dragon_cheer_dragon = has_type(&mon, Type::Dragon);
             true
         }
         Volatiles::ROOST => {
@@ -1163,9 +1163,9 @@ fn add(battle: &mut Battle, target: Position, flag: u128, copied: bool) -> Optio
             } else {
                 let a = actor(battle, target);
                 battle.emit(BattleEvent::SingleTurn { actor: a, move_id: ids::ROOST });
-                let mon = mon_mut(battle, target);
-                mon.volatiles.add(flag);
-                refresh_types(mon);
+                let mut mon = mon_mut(battle, target);
+                mon.add_volatile(flag);
+                refresh_types(&mut mon);
                 true
             }
         }
@@ -1173,10 +1173,10 @@ fn add(battle: &mut Battle, target: Position, flag: u128, copied: bool) -> Optio
         Volatiles::TAR_SHOT => start_message(battle, target, ManipulationVolatile::TarShot, false),
         Volatiles::MINIMIZE | Volatiles::DEFENSE_CURL => true,
         Volatiles::STOCKPILE => {
-            let mon = mon_mut(battle, target);
+            let mut mon = mon_mut(battle, target);
             let counters = &mut mon.volatile_counters;
             (counters.stockpile_layers, counters.stockpile_def, counters.stockpile_spd) = (0, 0, 0);
-            mon.volatiles.add(flag);
+            mon.add_volatile(flag);
             stockpile_layer(battle, target)
         }
         Volatiles::POWER_TRICK | Volatiles::POWER_SHIFT => {
@@ -1186,7 +1186,7 @@ fn add(battle: &mut Battle, target: Position, flag: u128, copied: bool) -> Optio
                 ManipulationVolatile::PowerShift
             };
             start_message(battle, target, v, false);
-            swap_attack_defense(mon_mut(battle, target));
+            swap_attack_defense(&mut mon_mut(battle, target));
             true
         }
         Volatiles::ELECTRIFY => {
@@ -1197,7 +1197,7 @@ fn add(battle: &mut Battle, target: Position, flag: u128, copied: bool) -> Optio
         _ => false,
     };
     if started {
-        mon_mut(battle, target).volatiles.add(flag);
+        mon_mut(battle, target).add_volatile(flag);
     }
     Some(started)
 }
@@ -1244,7 +1244,7 @@ fn remove_volatile(battle: &mut Battle, pos: Position, flag: u128) -> bool {
     if !mon.volatiles.has(flag) {
         return false;
     }
-    let counters = mon.volatile_counters;
+    let counters = *mon.volatile_counters;
     match flag {
         Volatiles::CHARGE => {
             let a = actor(battle, pos);
@@ -1272,14 +1272,14 @@ fn remove_volatile(battle: &mut Battle, pos: Position, flag: u128) -> bool {
                 ManipulationVolatile::PowerShift
             };
             battle.emit(BattleEvent::ManipulationEnd { actor: a, volatile, silent: false });
-            swap_attack_defense(mon_mut(battle, pos));
+            swap_attack_defense(&mut mon_mut(battle, pos));
         }
         _ => {}
     }
-    let mon = mon_mut(battle, pos);
-    mon.volatiles.clear(flag);
+    let mut mon = mon_mut(battle, pos);
+    mon.clear_volatiles(flag);
     match flag {
-        Volatiles::ROOST => refresh_types(mon),
+        Volatiles::ROOST => refresh_types(&mut mon),
         Volatiles::STOCKPILE => {
             let c = &mut mon.volatile_counters;
             (c.stockpile_layers, c.stockpile_def, c.stockpile_spd) = (0, 0, 0);
@@ -1367,7 +1367,7 @@ fn end_residual(battle: &mut Battle, handler: &Handler) -> bool {
 /// gone is skipped too (its state is no longer the Pokémon's).
 fn lock_on_residual(battle: &mut Battle, handler: &Handler) -> bool {
     let Holder::Pokemon(pos) = handler.holder else { return true };
-    let Some(mon) = battle.state.at_mut(pos).filter(|m| m.volatiles.has(Volatiles::LOCK_ON)) else { return false };
+    let Some(mut mon) = battle.state.at_mut(pos).filter(|m| m.volatiles.has(Volatiles::LOCK_ON)) else { return false };
     let counters = &mut mon.volatile_counters;
     counters.lock_on_turns = counters.lock_on_turns.saturating_sub(1);
     if counters.lock_on_turns == 0 {
@@ -1385,7 +1385,7 @@ pub(crate) fn end_turn(battle: &mut Battle, pos: Position) {
     let (side, slot) = (pos.side, pos.slot as usize);
     // The Pokémon on the field, for pruning `attackedBy`.
     let mut active = 0u16;
-    if battle.state.side(side).active(slot).is_some_and(|m| m.volatile_counters.attacked_by != 0) {
+    if battle.state.side(side).active(slot).is_some_and(|m| m.attacked_by != 0) {
         for side in SideId::BOTH {
             for slot in 0..battle.format.active_per_side() {
                 if let Some(m) = battle.state.side(side).active(slot) {
@@ -1394,16 +1394,16 @@ pub(crate) fn end_turn(battle: &mut Battle, pos: Position) {
             }
         }
     }
-    let Some(mon) = battle.state.side_mut(side).active_mut(slot) else { return };
+    let Some(mut mon) = battle.state.side_mut(side).active_mut(slot) else { return };
     if !first {
         mon.volatile_counters.stats_raised_this_turn = false;
     }
     // `if (pokemon.getLastAttackedBy()) pokemon.knownType = true`,
     // then attackers that left the field drop out of `attackedBy`.
-    if mon.volatile_counters.attacked_by != 0 {
-        mon.volatile_counters.type_unknown = false;
+    if mon.attacked_by != 0 {
+        mon.type_unknown = false;
     }
-    mon.volatile_counters.attacked_by &= active;
+    mon.attacked_by &= active;
     // An Illusion shows the types of the Pokémon it looks
     // like (`pokemon.illusion || pokemon`).
     if mon.illusion.is_some() {
@@ -1414,14 +1414,14 @@ pub(crate) fn end_turn(battle: &mut Battle, pos: Position) {
     if mon.terastallized {
         return;
     }
-    let Some(apparent) = mon.volatile_counters.apparent_types.take() else { return };
+    let Some(apparent) = mon.apparent_types.take() else { return };
     if apparent == mon.types {
         return;
     }
     // One reveal: `apparentType` now matches (the check in
     // `order::end_turn` is the same one).
     mon.volatile_counters.apparent_type_stale = false;
-    let (types, added) = (mon.types, mon.volatile_counters.added_type);
+    let (types, added) = (mon.types, mon.added_type);
     let target = actor(battle, Position::new(side, slot as u8));
     battle.emit(BattleEvent::TypeChange { target, types, silent: true });
     if let Some(ty) = added {
@@ -1433,7 +1433,7 @@ pub(crate) fn end_turn(battle: &mut Battle, pos: Position) {
 // Damage, accuracy and switching hooks.
 
 /// Spit Up's `basePowerCallback`: 100 per Stockpile layer.
-pub(crate) fn base_power(attacker: &PokemonState, move_id: MoveId) -> Option<u16> {
+pub(crate) fn base_power(attacker: Mon<'_>, move_id: MoveId) -> Option<u16> {
     (move_id == ids::SPIT_UP).then(|| 100 * attacker.volatile_counters.stockpile_layers as u16)
 }
 
@@ -1449,7 +1449,7 @@ pub(crate) fn charge_base_power(_: &mut Battle, ev: &mut EventCtx<'_>, _: &Handl
 /// a Dragon type when it started).
 pub(crate) fn crit_ratio_handler(battle: &mut Battle, ev: &mut EventCtx<'_>, h: &Handler) -> Option<Relay> {
     let Holder::Pokemon(pos) = h.holder else { return None };
-    let mon = &battle.state.side(pos.side).team[pos.slot as usize];
+    let mon = battle.state.side(pos.side).mon(pos.slot as usize);
     let bonus = match h.volatile() {
         Volatiles::FOCUS_ENERGY => 2,
         _ if mon.volatile_counters.dragon_cheer_dragon => 2,
@@ -1544,7 +1544,7 @@ mod tests {
         assert_eq!(b.state.at(P2).unwrap().types, TypeSet::mono(Type::Water));
         // Already pure Water: `-fail` on the target, then `null`.
         assert_eq!(on_hit(&mut b, P2, P1, ids::SOAK), Some(Outcome::Null));
-        let mon = b.state.at_mut(P2).unwrap();
+        let mut mon = b.state.at_mut(P2).unwrap();
         mon.clear_volatile_state();
         assert_eq!(mon.types, mon.base_types);
     }
@@ -1554,12 +1554,12 @@ mod tests {
         let mut b = singles();
         // Incineroar (Fire/Dark) with Ghost added: `???/Dark`, and the
         // added type is gone.
-        b.state.at_mut(P1).unwrap().volatile_counters.added_type = Some(Type::Ghost);
+        b.state.at_mut(P1).unwrap().added_type = Some(Type::Ghost);
         self_on_hit(&mut b, P1, ids::BURN_UP);
         let mon = b.state.at(P1).unwrap();
         assert_eq!(mon.types, TypeSet::dual(Type::Unknown, Type::Dark));
-        assert_eq!(mon.volatile_counters.added_type, None);
-        assert!(!has_type(mon, Type::Fire));
+        assert_eq!(mon.added_type, None);
+        assert!(!has_type(&mon, Type::Fire));
         // `???` is neutral: Water hits only Dark now, neutrally.
         let data = *b.format.dex.move_(ids::WATER_GUN);
         assert_eq!(super::super::power::run_effectiveness(&mut b, P1, ids::WATER_GUN, &data), 0);
@@ -1572,10 +1572,10 @@ mod tests {
         assert_eq!(b.state.at(P1).unwrap().types, TypeSet::dual(Type::Unknown, Type::Dark));
         assert_eq!(b.log.drain().len(), 1);
         // Terastallized: `setType` refuses, the line shows the Tera type.
-        let mon = b.state.at_mut(P2).unwrap();
+        let mut mon = b.state.at_mut(P2).unwrap();
         mon.tera_type = Type::Fire;
         mon.terastallized = true;
-        refresh_types(mon);
+        refresh_types(&mut mon);
         self_on_hit(&mut b, P2, ids::BURN_UP);
         assert_eq!(b.state.at(P2).unwrap().types, TypeSet::mono(Type::Fire));
         assert!(matches!(
@@ -1593,11 +1593,11 @@ mod tests {
         };
         assert_eq!(eff(&mut b, ids::WATER_GUN), Effectiveness::Exp(1));
         assert_eq!(on_hit(&mut b, P2, P1, ids::FORESTS_CURSE), Some(Outcome::Succeeded));
-        assert!(has_type(b.state.at(P2).unwrap(), Type::Grass));
+        assert!(has_type(&b.state.at(P2).unwrap(), Type::Grass));
         // Fire/Dark/Grass: Water is neutral, Flying super effective.
         assert_eq!(eff(&mut b, ids::WATER_GUN), Effectiveness::Exp(0));
         assert_eq!(eff(&mut b, ids::GUST), Effectiveness::Exp(1));
-        b.state.at_mut(P2).unwrap().volatiles.add(Volatiles::TAR_SHOT);
+        b.state.at_mut(P2).unwrap().add_volatile(Volatiles::TAR_SHOT);
         assert_eq!(eff(&mut b, ids::EMBER), Effectiveness::Exp(1));
         // Psychic can't hit the Dark type.
         assert!(type_immune(&b, P2, Type::Psychic));
@@ -1605,10 +1605,12 @@ mod tests {
 
     #[test]
     fn roost_hides_flying_for_the_turn() {
-        let mut mon = PokemonState { base_types: TypeSet::dual(Type::Normal, Type::Flying), ..PokemonState::default() };
+        let mut b = singles();
+        let mut mon = b.state.at_mut(P1).unwrap();
+        mon.base_types = TypeSet::dual(Type::Normal, Type::Flying);
         refresh_types(&mut mon);
         assert_eq!(mon.types, TypeSet::dual(Type::Normal, Type::Flying));
-        mon.volatiles.add(Volatiles::ROOST);
+        mon.add_volatile(Volatiles::ROOST);
         refresh_types(&mut mon);
         assert_eq!(mon.types, TypeSet::mono(Type::Normal));
         mon.base_types = TypeSet::mono(Type::Flying);
@@ -1627,7 +1629,7 @@ mod tests {
         assert_eq!(add_volatile(&mut b, P1, "powertrick"), Some(true));
         assert_eq!(b.state.at(P1).unwrap().stats, before);
         on_hit(&mut b, P2, P1, ids::GUARD_SPLIT);
-        let mon = b.state.at_mut(P1).unwrap();
+        let mut mon = b.state.at_mut(P1).unwrap();
         mon.clear_volatile_state();
         assert_eq!(mon.stats, before);
     }
