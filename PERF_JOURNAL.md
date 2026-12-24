@@ -239,6 +239,33 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 50. Three small helpers that run many times a turn: KEPT (small)
+
+Self cost by source line, summed over every function a line is inlined into
+(instead of by function), showed three helpers that no function's profile had:
+
+- `position_of_mon` (642 instructions a turn, 20 calls): compares the two places'
+  ids straight away, without an `Option` for each.
+- `any_in_slots` (about 500: whether a Pokemon is to be dragged out, or is to
+  switch, after every action): first asks the first two of each team, in a slot
+  or not; only if one says yes does it look at who is in a slot.
+- `draw_target` (600; 78 a call): what a queued move draws for its target is a
+  constant table by kind of target, slot and location, with a bit per set of
+  standing foes. (Debug builds compare each with `get_target`'s draws, as before.)
+
+Instructions against 49: battle/championsvgc -1.12%, vec-env-actions/championsvgc
+-0.71%, the singles -0.03%. Time (a noisy hour):
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +0.8% | +0.8% [-7.8, +10.0] | 390/721 |
+| again | +0.9% | +0.3% [-8.3, +9.8] | 476/934 |
+| battle/championsvgc | +1.1% | +0.5% [-9.4, +11.8] | 175/343 |
+| again | +2.1% | +1.0% [-6.8, +8.1] | 256/472 |
+| battle/gen9doubles | +1.4% | +1.8% [-6.2, +11.3] | 251/440 |
+| battle/gen9ou | +2.2% | +1.5% [-6.2, +11.1] | 223/394 |
+| championsvgc, 4 threads, n = 1024 | +7.6% | +0.9% [-1.4, +3.5] | 177/303 |
+
 ### 49. The damage roll asks its events of one mask: KEPT
 
 `getDamage` runs up to 11 events, and most have no handler. Each worked that

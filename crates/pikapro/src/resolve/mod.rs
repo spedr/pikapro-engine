@@ -497,8 +497,10 @@ pub(crate) fn position_of_mon(battle: &Battle, mon: MonRef) -> Option<Position> 
     // and only whether it is in one is a branch. (1, 2 or 0: slot 0, slot 1
     // or neither. As a sum, which the compiler doesn't turn back into a
     // branch on the first.)
-    let first = u8::from(team.first().is_some_and(|m| m.id == mon.id));
-    let second = u8::from(battle.format.active_per_side() > 1 && team.get(1).is_some_and(|m| m.id == mon.id));
+    debug_assert!(!team.is_empty());
+    let first = u8::from(team.stored(0).id == mon.id);
+    let slots = battle.format.active_per_side().min(team.len());
+    let second = u8::from((slots > 1) & (team.stored(1).id == mon.id));
     match first + 2 * second {
         0 => None,
         slot => Some(Position::new(mon.side, slot >> 1)),

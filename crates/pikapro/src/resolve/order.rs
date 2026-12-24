@@ -305,6 +305,81 @@ pub(crate) fn standing(battle: &Battle, side: SideId) -> u32 {
     stands(0) | stands(1)
 }
 
+/// In [`DRAWS`]: aimed at its partner, which draws nothing, unless the
+/// team has one Pokémon or the move is a `smartTarget` one: then `ASK`.
+const AT_ALLY: u8 = 1 << 4;
+/// In [`DRAWS`]: [`get_target`] tells.
+const ASK: u8 = 1 << 5;
+
+/// What a move draws for its target in doubles, by its kind of target, the
+/// user's slot and the location aimed at plus 2: bit `n` (0 to 3) is
+/// whether it draws while the foes in `n` stand ([`standing`]), or
+/// [`AT_ALLY`] or [`ASK`].
+static DRAWS: [[[u8; 8]; 2]; 16] = {
+    let mut table = [[[ASK; 8]; 2]; 16];
+    let kinds = [
+        MoveTarget::Normal,
+        MoveTarget::AdjacentFoe,
+        MoveTarget::AdjacentAlly,
+        MoveTarget::AdjacentAllyOrSelf,
+        MoveTarget::Any,
+        MoveTarget::AllAdjacentFoes,
+        MoveTarget::AllAdjacent,
+        MoveTarget::User,
+        MoveTarget::Allies,
+        MoveTarget::AllySide,
+        MoveTarget::FoeSide,
+        MoveTarget::All,
+        MoveTarget::AllyTeam,
+        MoveTarget::RandomNormal,
+        MoveTarget::Scripted,
+    ];
+    let mut k = 0;
+    while k < kinds.len() {
+        let kind = kinds[k];
+        // `validTargetLoc`: the kinds that can name a foe, or the partner.
+        // Counter's is `scripted`, and can name one too.
+        let foe = matches!(kind, MoveTarget::Normal | MoveTarget::Any | MoveTarget::AdjacentFoe | MoveTarget::Scripted);
+        let ally =
+            matches!(kind, MoveTarget::Normal | MoveTarget::Any | MoveTarget::AdjacentAlly | MoveTarget::Scripted);
+        let fixed = matches!(
+            kind,
+            MoveTarget::User
+                | MoveTarget::All
+                | MoveTarget::AllySide
+                | MoveTarget::AllyTeam
+                | MoveTarget::AdjacentAllyOrSelf
+        );
+        let mut slot = 0;
+        while slot < 2 {
+            let mut loc = -2;
+            while loc <= 2 {
+                table[kind as usize][slot][(loc + 2) as usize] = if ally && loc < 0 && loc != -(slot as Loc + 1) {
+                    AT_ALLY
+                } else if matches!(kind, MoveTarget::AdjacentAlly) || foe && loc < 0 {
+                    ASK
+                } else {
+                    // `randomFoe()`, but for the foe it is aimed at.
+                    let mut bits = 0;
+                    let mut foes = 1;
+                    while foes < 4 {
+                        let there = loc > 0 && foes >> (loc - 1) & 1 != 0;
+                        if !fixed && !(foe && there) {
+                            bits |= 1 << foes;
+                        }
+                        foes += 1;
+                    }
+                    bits
+                };
+                loc += 1;
+            }
+            slot += 1;
+        }
+        k += 1;
+    }
+    table
+};
+
 /// The draws of [`get_target`] without an original target, for a caller
 /// that never reads the target. Most queued moves draw nothing (singles, a
 /// target that still stands, a move on its user) and are told apart here.
@@ -327,47 +402,19 @@ pub(crate) fn draw_target(
         copy.rng
     };
     // Neither the kind of target nor whether the foe aimed at still stands
-    // is easy to predict: all of it is worked out, and there is no branch
-    // on the answer.
-    const fn set(targets: &[MoveTarget]) -> u32 {
-        let (mut bits, mut i) = (0, 0);
-        while i < targets.len() {
-            bits |= 1 << targets[i] as u32;
-            i += 1;
-        }
-        bits
-    }
-    const FIXED: u32 = set(&[
-        MoveTarget::User,
-        MoveTarget::All,
-        MoveTarget::AllySide,
-        MoveTarget::AllyTeam,
-        MoveTarget::AdjacentAllyOrSelf,
-    ]);
-    // (`validTargetLoc`: the kinds that can name a foe, or the partner.
-    // Counter's is `scripted`, and can name one too.)
-    const AIMED: u32 = set(&[MoveTarget::Normal, MoveTarget::Any, MoveTarget::AdjacentFoe, MoveTarget::Scripted]);
-    const ALLY: u32 = set(&[MoveTarget::AdjacentAlly]);
-    const AT_ALLY: u32 = set(&[MoveTarget::Normal, MoveTarget::Any, MoveTarget::AdjacentAlly, MoveTarget::Scripted]);
+    // is easy to predict: a table has the answer, and there is no branch on
+    // it.
     if battle.format.active_per_side() > 1 {
-        let kind = 1 << target_type as u32;
-        let aimed = kind & AIMED != 0;
-        // (`loc` 1 or 2 is a foe's slot.)
-        let there = (loc > 0) & (foes >> ((loc as u8).wrapping_sub(1) & 1) & 1 != 0);
+        let case = DRAWS[target_type as usize & 15][user.slot as usize & 1][(loc + 2) as usize & 7];
         // At its partner, there or fainted.
-        let at_ally = (kind & AT_ALLY != 0)
-            & (loc < 0)
-            & (loc != -(user.slot as Loc + 1))
-            & (battle.state.side(user.side).team.len() > 1)
-            & !smart_target_move(move_id);
+        let alone = (battle.state.side(user.side).team.len() < 2) | smart_target_move(move_id);
         // (One branch: the compiler would make two, each hard to predict.)
-        if core::hint::black_box(((kind & ALLY != 0) | aimed & (loc < 0)) & !at_ally) {
+        if core::hint::black_box((case & ASK != 0) | (case & AT_ALLY != 0) & alone) {
             // At itself, or at no one with a move for its partner.
             get_target(battle, user, move_id, target_type, loc, None);
         } else {
             // `randomFoe()` draws even from one foe.
-            let draws = (kind & FIXED == 0) & !(aimed & there) & !at_ally & (foes != 0);
-            battle.rng.skip_if(draws, foes.count_ones());
+            battle.rng.skip_if(case >> (foes & 3) & 1 != 0, foes.count_ones());
         }
     }
     #[cfg(debug_assertions)]
