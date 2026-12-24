@@ -37,6 +37,12 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   such call as before; `EnvConfig::new` sets it. Implement `StepThreads`
   over a thread pool crate to save those starts.
 
+### Added
+
+- `Battle::restart` starts a new battle in the place of another one, in the
+  same format: what `Battle::new` returns, without allocating or copying
+  the 8 KB battle. For loops that play one battle after another.
+
 ### Changed
 
 - Checked against Pokémon Showdown's master at commit `7aa073f`

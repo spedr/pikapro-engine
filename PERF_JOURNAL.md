@@ -239,6 +239,50 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 22. A battle restarts in place: KEPT
+
+`Battle::new` copied the finished battle (8.4 KB) twice on its way out of the
+`Result`, and an episode's start once more into the environment, beside a clone
+of both teams. `Battle::restart` (new, public) starts a battle over another one:
+its fields are reset where they are, the event log keeps its buffer, and the
+teams are borrowed. `Env::restart` and `Env::reset` use it. `Battle::new` itself
+is inlined and shares the code (still two copies there: LLVM doesn't join the
+stack slots). A nature's multipliers come from a table, and Stat Points turn
+into EVs without a branch. Tests: a restarted battle's `Debug` output is that of
+a new one, over battles just begun, under way and over.
+
+Instructions, against main before and after: construct/championsvgc 0 (-1.8% at
+idea 14) to -11.64%, construct/gen9singles to -10.74%, vec-env-actions -18.61%
+to -19.26%, battle/championsvgc -13.04% to -13.24%. Wall clock against 21:
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| Battle::new, championsvgc | +6.6% | +7.2% [+2.0, +13.3] | 1927/2463 |
+| championsvgc, 1 thread, n = 16 | -0.3% | -0.1% [-4.7, +4.9] | 251/504 |
+| gen9singles, 1 thread, n = 16 | -0.1% | +0.1% [-6.8, +8.0] | 380/755 |
+| championsvgc, 1 thread, n = 1024 | -0.4% | +0.1% [-7.3, +3.3] | 43/85 |
+| battle/championsvgc, 1 thread | -0.3% | -0.4% [-7.5, +6.0] | 106/232 |
+
+The sampler sees `memmove` go from 0.9% to 0.6% of a vec-env step, which is what
+it can give there: an episode starts about every tenth step.
+
+### 22b. Other ways to bring in the observation rows; PGO training with many battles: DROPPED
+
+At n = 1024 on one thread, 12% to 17% of the time is spent reading the rows a
+step is about to overwrite (211 lines, about 13 GB/s: the memory's bandwidth for
+one core). Tried instead of the read, against 21 (1 thread / 4 threads, med):
+filling the rows with zeros -7.0% / -4.0%, one store per line -9.9% / -7.0%, not
+touching them -9.4% / -3.1%. The read stays.
+
+The PGO wheel's training never runs `warm` (its environments fit in the
+caches). Training with n = 1024 on 1 and 4 threads as well: +0.2% [-2.6, +3.5]
+and +0.2% [-5.2, +5.5] at n = 1024, +1.0% [-3.3, +6.0] at n = 16. Not worth a
+longer training run.
+
+PGO builds at 21, branch against main: championsvgc n = 16 +28.3% [+23.2, +33.1],
+gen9singles n = 16 +25.8% [+22.1, +30.1], battle/championsvgc +17.4% [+12.7,
++22.9], battle/gen9ou +18.9% [+12.9, +21.9] (1 thread).
+
 ### 21. Small structs are not copied right after they are written: KEPT
 
 A new way to look, because instruction counts and callgrind's simulations had

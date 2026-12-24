@@ -2050,6 +2050,36 @@ impl Default for BattleState {
 }
 
 impl BattleState {
+    /// `*self = BattleState::default()`, written in place.
+    pub(crate) fn reset(&mut self) {
+        // Every field, by name: a new one must be reset here.
+        let BattleState { turn, sides, field } = self;
+        *turn = 0;
+        *field = FieldState::default();
+        let mon = PokemonState::default();
+        for side in sides {
+            let SideState {
+                team,
+                active,
+                conditions,
+                gimmicks_used,
+                total_fainted,
+                fainted_this_turn,
+                fainted_last_turn,
+                future_moves,
+            } = side;
+            team.refill(mon);
+            *active = Default::default();
+            *conditions = SideConditions::default();
+            *gimmicks_used = Gimmicks::default();
+            *total_fainted = 0;
+            *fainted_this_turn = false;
+            *fainted_last_turn = false;
+            *future_moves = Default::default();
+        }
+        debug_assert!(*self == BattleState::default());
+    }
+
     /// One side's state.
     #[inline]
     pub fn side(&self, side: SideId) -> &SideState {

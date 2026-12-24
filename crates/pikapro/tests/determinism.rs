@@ -3,7 +3,8 @@
 mod common;
 
 use common::{new_battle, play_random};
-use pikapro::{Battle, Format, Seed};
+use pikapro::testing::sample_team;
+use pikapro::{Battle, BattleOptions, BattleRng, Format, Seed, SideId, Team};
 
 fn run(format: Format, seed: u64, policy: u64) -> Battle {
     let mut battle = new_battle(format, seed);
@@ -22,6 +23,42 @@ fn identical_inputs_give_identical_battles() {
             assert_eq!(a.result(), b.result());
         }
     }
+}
+
+/// `Battle::restart` over any battle leaves what `Battle::new` makes: every
+/// field (compared by its `Debug` output), then the same battle.
+#[test]
+fn a_restarted_battle_is_a_new_one() {
+    for format in Format::presets() {
+        let mut old = new_battle(format.clone(), 0);
+        for seed in 1..12u64 {
+            // Another team than the last battle's, some without events.
+            let mut team = sample_team(format);
+            team.sets.rotate_left(seed as usize % 5);
+            let teams = [sample_team(format), team];
+            let options = BattleOptions { log_events: seed % 4 != 0, ..BattleOptions::new(Seed::fast(seed)) };
+            let mut new = Battle::new(format.clone(), teams.clone(), options).unwrap();
+            old.restart([&teams[0], &teams[1]], options).unwrap();
+            assert_eq!(format!("{old:?}"), format!("{new:?}"), "{} seed {seed}", format.id);
+            // Over a battle just begun, one under way and one that ended.
+            for _ in 0..seed % 3 * 40 {
+                let Some(side) = SideId::BOTH.into_iter().find(|&s| !new.legal_actions(s).is_waiting()) else { break };
+                let choice = new.legal_actions(side).sample(&mut BattleRng::new(Seed::fast(seed)));
+                assert_eq!(old.submit(side, choice), new.submit(side, choice));
+            }
+            assert_eq!(format!("{old:?}"), format!("{new:?}"), "{} seed {seed}", format.id);
+        }
+    }
+}
+
+/// A team the format refuses leaves the battle as it was.
+#[test]
+fn a_refused_restart_changes_nothing() {
+    let mut battle = run(Format::gen9_doubles(), 3, 4);
+    let before = format!("{battle:?}");
+    let (good, empty) = (sample_team(battle.format()), Team::new(Vec::new()));
+    assert!(battle.restart([&good, &empty], BattleOptions::new(Seed::fast(5))).is_err());
+    assert_eq!(format!("{battle:?}"), before);
 }
 
 #[test]

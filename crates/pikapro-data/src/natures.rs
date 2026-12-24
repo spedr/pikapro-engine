@@ -39,13 +39,24 @@ impl Nature {
     }
 
     /// Multiplier for `stat` as a fraction over 10 (`11`, `10` or `9`).
+    #[inline]
     pub const fn multiplier_tenths(self, stat: Stat) -> u16 {
-        match self.modifiers() {
-            Some((plus, _)) if plus as u8 == stat as u8 => 11,
-            Some((_, minus)) if minus as u8 == stat as u8 => 9,
-            _ => 10,
-        }
+        Self::TENTHS[self as usize][stat as usize] as u16
     }
+
+    /// [`Nature::multiplier_tenths`] of every nature and stat.
+    const TENTHS: [[u8; 6]; 25] = {
+        let mut table = [[10; 6]; 25];
+        let mut i = 0;
+        while i < 25 {
+            if let Some((plus, minus)) = Nature::ALL[i].modifiers() {
+                table[i][plus as usize] = 11;
+                table[i][minus as usize] = 9;
+            }
+            i += 1;
+        }
+        table
+    };
 
     /// Its name (`"Adamant"`).
     pub fn name(self) -> &'static str {

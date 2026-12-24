@@ -182,11 +182,40 @@ impl Battle {
     /// # Errors
     ///
     /// The first [`TeamError`] of player 1's team, then of player 2's.
+    // Inlined, so that the caller doesn't copy the battle (8 KB) once more
+    // out of a returned `Result`.
+    #[inline]
     pub fn new(format: Format, teams: [Team; 2], options: BattleOptions) -> Result<Battle, TeamError> {
         for team in &teams {
             team.validate(&format)?;
         }
-        let mut battle = Battle {
+        let mut battle = Battle::blank(format, options);
+        battle.set_up([&teams[0], &teams[1]]);
+        Ok(battle)
+    }
+
+    /// Starts a new battle in this one's place, in its format: afterwards
+    /// it is what [`Battle::new`] returns for the same teams and options,
+    /// but the event log keeps its buffer (emptied). For a loop that plays
+    /// one battle after another: nothing is allocated, and the new battle
+    /// (8 KB) isn't built somewhere else and then copied.
+    ///
+    /// # Errors
+    ///
+    /// As [`Battle::new`]; the battle under way is then unchanged.
+    pub fn restart(&mut self, teams: [&Team; 2], options: BattleOptions) -> Result<(), TeamError> {
+        for team in teams {
+            team.validate(&self.format)?;
+        }
+        self.reset(options);
+        self.set_up(teams);
+        Ok(())
+    }
+
+    /// A battle without Pokémon, for [`Battle::set_up`].
+    #[inline(never)]
+    fn blank(format: Format, options: BattleOptions) -> Battle {
+        Battle {
             rng: options.rng(),
             seed: options.seed,
             state: BattleState::default(),
@@ -211,11 +240,73 @@ impl Battle {
             fresh_speeds: 0,
             legal: [LegalActions::default(); 2],
             format,
-        };
+        }
+    }
+
+    /// Makes this battle [`Battle::blank`], in place, with its own format
+    /// and the event log's buffer.
+    fn reset(&mut self, options: BattleOptions) {
+        // Every field, by name: a new one must be reset here.
+        let Battle {
+            format: _,
+            rng,
+            seed,
+            state,
+            requests,
+            pending,
+            log,
+            result,
+            faint_queue,
+            queue,
+            mid_turn,
+            active_move,
+            order,
+            move_state,
+            event_filter,
+            prefixed_filter,
+            masks_cache,
+            masks_cached,
+            conditions_version,
+            masks_memo,
+            handler_sorts,
+            handler_calls,
+            fresh_speeds,
+            legal,
+        } = self;
+        *rng = options.rng();
+        *seed = options.seed;
+        state.reset();
+        *requests = [Request::Wait; 2];
+        *pending = [None; 2];
+        log.restart(options.log_events);
+        *result = None;
+        *faint_queue = StackVec::new();
+        *queue = resolve::Queue::default();
+        *mid_turn = false;
+        *active_move = None;
+        *order = resolve::OrderState::default();
+        *move_state = resolve::MoveState::default();
+        *event_filter = 0;
+        *prefixed_filter = 0;
+        *masks_cache = resolve::events::Masks::NONE;
+        *masks_cached = resolve::events::Cached::No;
+        *conditions_version = 0;
+        *masks_memo = resolve::events::MasksMemo::EMPTY;
+        *handler_sorts = 0;
+        *handler_calls = 0;
+        *fresh_speeds = 0;
+        *legal = [LegalActions::default(); 2];
+    }
+
+    /// The rest of [`Battle::new`], for a [`Battle::blank`] one and teams
+    /// that pass [`Team::validate`].
+    #[inline(never)]
+    fn set_up(&mut self, teams: [&Team; 2]) {
+        let battle = self;
         // Showdown builds p1's Pokémon, then p2's (`setPlayer`), drawing a
         // gender for each set that has none; each player's
         // `|player|` line follows its draws.
-        for (side, team) in SideId::BOTH.into_iter().zip(&teams) {
+        for (side, team) in SideId::BOTH.into_iter().zip(teams) {
             // Into the default side built in place (no second side to
             // build and copy in).
             let built = &mut battle.state.side_mut(side).team;
@@ -229,11 +320,12 @@ impl Battle {
             }
             battle.emit(BattleEvent::Player { side });
         }
-        (battle.event_filter, battle.prefixed_filter) = resolve::events::filters(&battle);
+        (battle.event_filter, battle.prefixed_filter) = resolve::events::filters(battle);
         for side in SideId::BOTH {
             for i in 0..battle.state.side(side).team.len() {
-                let p = battle.state.side(side).team[i];
-                battle.emit(BattleEvent::Poke { side, species: p.species, level: p.level, gender: p.gender });
+                let p = &battle.state.side(side).team[i];
+                let event = BattleEvent::Poke { side, species: p.species, level: p.level, gender: p.gender };
+                battle.emit(event);
             }
         }
         let preview = battle.format.team_preview;
@@ -245,9 +337,8 @@ impl Battle {
                 Request::TeamPreview { bring }
             });
         }
-        resolve::start(&mut battle);
+        resolve::start(battle);
         battle.refresh_legal();
-        Ok(battle)
     }
 
     /// The format the battle is played in.
@@ -626,7 +717,7 @@ pub(crate) fn fixed_gender(rule: GenderRule) -> Option<Gender> {
 /// A set's Pokémon as the battle starts with it (Showdown's `Pokemon`
 /// constructor), drawing its gender if the set and the species give none:
 /// written over `mon`, a default Pokémon (the fields not named here keep
-/// their defaults). Always inlined into [`Battle::new`], its one caller.
+/// their defaults). Always inlined into [`Battle::set_up`], its one caller.
 #[inline(always)]
 fn build_pokemon(mon: &mut PokemonState, format: &Format, set: &PokemonSet, id: u8, rng: &mut BattleRng) {
     let gender = gender(format, set, rng);

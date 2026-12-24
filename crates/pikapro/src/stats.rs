@@ -24,12 +24,9 @@ pub fn calc_stat(stat: Stat, base: u8, iv: u8, ev: u8, level: u8, nature: Nature
 /// the Champions mod's `statModify` term `max(2 * evs - 1, 0)`, where its
 /// `evs` are Stat Points (`data/mods/champions/scripts.ts`).
 pub const fn stat_points_to_evs(sp: u8) -> u8 {
-    if sp == 0 {
-        0
-    } else {
-        let evs = 4 + 8 * (sp as u16 - 1);
-        if evs > 252 { 252 } else { evs as u8 }
-    }
+    // (`4 + 8 * (sp - 1)`; no branch on `sp == 0`.)
+    let evs = (8 * sp as u16).saturating_sub(4);
+    if evs > 252 { 252 } else { evs as u8 }
 }
 
 /// Applies a stat stage (-6..=6) to a stat, as Showdown does:

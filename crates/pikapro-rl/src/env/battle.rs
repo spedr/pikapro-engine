@@ -9,13 +9,14 @@ use pikapro::legal::format_actions;
 use pikapro::util;
 use pikapro::{
     Battle, BattleEvent, BattleRng, Choice, ChoiceError, Gimmick, LegalActions, Progress, Request, Seed, SideId,
+    TeamError,
 };
 use pikapro_protocol::TeamSheet;
 use pikapro_view::{OpenSheet, OwnOverlay, OwnTeam, PlayerView, PublicTracker, SeriesView};
 
 use super::{Ctx, EpisodeRecord, OpponentSpec, OtsView, Profile};
 use crate::eval::POLICY_TRIES;
-use crate::pool::{BattleError, Env, PoolConfig, Slot, episode_seed, new_battle, panic_message};
+use crate::pool::{BattleError, Env, PoolConfig, Slot, battle_options, episode_seed, new_battle, panic_message};
 use crate::reward::RewardPreset;
 use crate::series::{SERIES_WIDTH, Series};
 use crate::vec::{Autoreset, EnvEndReason, Opponent, PreviewMode, RANDOM_ACTION, StepBuffers, StepOut, status};
@@ -624,7 +625,7 @@ enum Place<'a> {
 /// Battle `i`'s episode number `started` (its first is 0): a series' next
 /// game with `carry`, put in `place`. On an error `place` is left as it
 /// was.
-fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, mut place: Place<'_>) -> Result<(), String> {
+fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, place: Place<'_>) -> Result<(), String> {
     let ctx = job.ctx;
     let config = job.config;
     let episode = i as u64 + started * config.n as u64;
@@ -649,28 +650,26 @@ fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, mut plac
             (sheets, agent_side, opponent, ctx.series.map(|b| Box::new(Series::new(b))))
         }
     };
-    let battle = new_battle(config, &sheets, seed).map_err(|e| format!("episode {episode}: {e}"))?;
+    let failed = |e: TeamError| format!("episode {episode}: {e}");
     // The sheets player 0 sees, by side.
     let open = ots.then(|| [&sheets[0], &sheets[1]]);
     let closed = ots && ctx.ots_view != OtsView::Both;
     let start = Start { opponent, agent_side, series };
-    // The new battle goes on with the shard's event buffer, which the last
-    // one had (`lend_events`), rather than the one it started with.
-    let mut events = Vec::new();
-    if let Place::Over(env) = &mut place {
-        env.battle.swap_events(&mut events);
-        events.clear();
-    }
-    let slot = |battle: &mut Battle| {
-        let slot = EnvSlot::new(battle, ctx, open, closed, &sheets, seed, start);
-        battle.swap_events(&mut events);
-        slot
-    };
+    // (A battle that restarts goes on with the shard's event buffer, which
+    // the last one had: `lend_events`.)
+    let slot = |battle: &mut Battle| EnvSlot::new(battle, ctx, open, closed, &sheets, seed, start);
     match place {
         Place::Over(env) => {
-            env.restart(battle, sheets.clone(), episode, started + 1, seed, slot);
+            let options = battle_options(config, seed);
+            env.restart(options, sheets.clone(), episode, started + 1, seed, slot).map_err(failed)?;
         }
-        Place::New(new) => *new = Some(Env::with_battle(battle, sheets.clone(), episode, started + 1, seed, slot)),
+        Place::New(new) => {
+            let mut battle = new_battle(config, &sheets, seed).map_err(failed)?;
+            // (Nor does a new one keep the buffer it starts with.)
+            let slot = slot(&mut battle);
+            battle.swap_events(&mut Vec::new());
+            *new = Some(Env::with_battle(battle, sheets.clone(), episode, started + 1, seed, |_| slot));
+        }
     }
     Ok(())
 }

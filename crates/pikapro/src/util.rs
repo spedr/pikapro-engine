@@ -37,6 +37,14 @@ impl<T: Copy + Default, const N: usize> StackVec<T, N> {
         StackVec { items: [filler; N], len: 0 }
     }
 
+    /// Empties the vector and puts `filler` in every place, as
+    /// [`StackVec::empty_of`] does.
+    #[inline]
+    pub(crate) fn refill(&mut self, filler: T) {
+        self.items.fill(filler);
+        self.len = 0;
+    }
+
     /// Appends `item`. Panics if full: capacities are fixed by game rules, so
     /// overflowing one is a logic error, not a runtime condition.
     #[inline]

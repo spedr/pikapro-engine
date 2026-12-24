@@ -227,20 +227,19 @@ impl<S: Slot> Env<S> {
         }
     }
 
-    /// [`Env::with_battle`] in place: every field is set as `with_battle`
-    /// sets it (building one and moving it into place would copy an
-    /// episode, several kilobytes, several times). The payload is made before
-    /// anything is replaced, so a `slot` that panics leaves the old
-    /// episode whole.
+    /// [`Env::with_battle`] in place, with a new battle of `sheets`: every
+    /// field is set as `with_battle` sets it (building one and moving it
+    /// into place would copy an episode, several kilobytes, several times).
+    /// On an error the old episode is whole.
     pub(crate) fn restart(
         &mut self,
-        mut new_battle: Battle,
+        options: BattleOptions,
         sheets: Arc<[TeamSheet; 2]>,
         episode: u64,
         started: u64,
         seed: u64,
         slot: impl FnOnce(&mut Battle) -> S,
-    ) {
+    ) -> Result<(), TeamError> {
         // Every field, by name: a new one must say what a restart sets.
         let Env {
             battle,
@@ -255,9 +254,8 @@ impl<S: Slot> Env<S> {
             unreported,
             slot: payload,
         } = self;
-        let new_payload = slot(&mut new_battle);
-        *battle = new_battle;
-        *payload = new_payload;
+        battle.restart([&sheets[0].team, &sheets[1].team], options)?;
+        *payload = slot(battle);
         *policy = BattleRng::new(Seed::fast(!seed));
         *kept_sheets = sheets;
         *kept_episode = episode;
@@ -267,6 +265,7 @@ impl<S: Slot> Env<S> {
         *revealed = [Revealed::default(); 2];
         *poisoned = None;
         *unreported = false;
+        Ok(())
     }
 
     /// The battle seed of the episode being played: a plain [`Battle`]
@@ -281,15 +280,17 @@ impl<S: Slot> Env<S> {
     pub(crate) fn reset(&mut self, config: &PoolConfig, index: usize) -> Result<(), String> {
         let started = self.started;
         self.started += 1;
-        match Env::start(config, index, started) {
-            Ok(env) => *self = env,
-            Err(e) => {
-                self.episode = index as u64 + started * config.n as u64;
-                self.seed = config.battle_seed(self.episode);
-                return Err(e);
-            }
-        }
-        Ok(())
+        let episode = index as u64 + started * config.n as u64;
+        let seed = config.battle_seed(episode);
+        let begun = config.teams.teams(episode, seed).and_then(|sheets| {
+            let options = battle_options(config, seed);
+            self.restart(options, sheets, episode, started + 1, seed, |battle| S::start(battle))
+                .map_err(|e| e.to_string())
+        });
+        begun.map_err(|e| {
+            (self.episode, self.seed) = (episode, seed);
+            format!("episode {episode}: {e}")
+        })
     }
 
     /// The actions `side`'s request shows it within the format's action space:
@@ -361,10 +362,13 @@ fn reveal(battle: &Battle, side: SideId, slot: usize, action: SlotAction, reveal
 /// A new battle for `sheets` (p1's, p2's) with battle seed `seed`, events
 /// as the pool records them.
 pub(crate) fn new_battle(config: &PoolConfig, sheets: &[TeamSheet; 2], seed: u64) -> Result<Battle, TeamError> {
-    let mut options = BattleOptions::new(Seed::fast(seed));
-    options.log_events = config.log;
     let teams = [sheets[0].team.clone(), sheets[1].team.clone()];
-    Battle::new(config.format.clone(), teams, options)
+    Battle::new(config.format.clone(), teams, battle_options(config, seed))
+}
+
+/// The options of the battle with battle seed `seed`.
+pub(crate) fn battle_options(config: &PoolConfig, seed: u64) -> BattleOptions {
+    BattleOptions { log_events: config.log, ..BattleOptions::new(Seed::fast(seed)) }
 }
 
 /// A battle that failed during a call: its episode ended (the pool's

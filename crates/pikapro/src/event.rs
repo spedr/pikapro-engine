@@ -1896,6 +1896,13 @@ impl EventLog {
         EventLog { enabled, events: Vec::new(), sent: 0 }
     }
 
+    /// [`EventLog::new`], keeping the buffer.
+    pub(crate) fn restart(&mut self, enabled: bool) {
+        self.events.clear();
+        self.enabled = enabled;
+        self.sent = 0;
+    }
+
     /// A resolution begins: the events so far are sent.
     #[inline]
     pub(crate) fn mark_sent(&mut self) {
