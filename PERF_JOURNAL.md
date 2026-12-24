@@ -130,7 +130,12 @@ package's lasting threads), and **PGO against PGO** (with the threads
 
 - rustfmt, clippy, the dependency rule, notices, docs: clean.
 - Rust: 769 tests passed, 0 failed, 1 ignored (golden replays, determinism and doc
-  tests among them). No fixture, digest or tolerance was changed.
+  tests among them). All 1,841 recorded files (fixtures, `insns-baseline.txt` and
+  the rest that isn't source or text) are byte for byte main's; no digest or
+  tolerance was changed, and no test was removed (14 Rust and 2 Python ones are
+  new). Tests that use a changed API follow it with the same expected values; the one
+  expectation that changed is a layout: `volatiles_hold_every_flag` pinned
+  `Volatiles` at 96 bytes and now pins 16, and 80 for the order (`fd82e0f`).
 - Python, editable build and released wheel: 683 passed, 21 skipped, 1 failed each:
   `test_a_redirect_never_sends_the_token_in_clear_to_another_machine`, which fails
   on main too in this sandbox (its proxy). Skipped: tests that need torch,
@@ -236,16 +241,23 @@ five, so those have nothing to gain (58 changes how the environment writes its
 masks, not `legal/*`: that phase takes 5 to 6% less at n = 16 and 10 to 19% less at
 n = 1024, which is 0.1% and 0.3 to 0.7% of a step).
 
-**`Battle::new` needed a closer look**, being over 1% for 54 and 56. Turned round,
-against the second build of the same source, 56 is at -0.64% and 54 at +2.39%, still
-over. But 54 runs the same instructions there (+0.00%, +0.01% in two formats): what
-it skips is in the hit loop, which a new battle doesn't reach. So both sides were
-built in three other placements of the code (all functions aligned to 32 bytes, to
-64, and blocks to 32), two runs each: +0.99, +0.96%; +0.00, +1.01%; +0.03,
-+0.14%. That is 0.5% on average: the 3% was where the linker put that one binary's
-code. **Learned:** on something as short as `Battle::new` (0.8 us) placement
-alone is worth up to 3%, so a gain below that needs the same comparison in several
-placements. The gains credited there to 16 and 19 (+7% and +14%) are well above it.
+**`Battle::new` needed a closer look**, being over 1% for 54 and 56 (54 again at
++2.39% against the second build of the same source). But 54 runs exactly the same
+instructions there (2,817,956 with and without it in championsvgc): what it skips
+is in the hit loop, which a new battle doesn't reach. So both sides were linked
+with the order of all functions shuffled (lld's `--shuffle-sections`, fixed seeds,
+every seed counted, two runs each, median of the pairs):
+
+| idea | placements | per placement | mean | 95% interval |
+|---|--:|---|--:|---|
+| 54 | 16 | -0.93% to +1.67% | +0.24% | -0.18% to +0.66% |
+| 56 | 8 | -2.87% to +0.47% | -1.27% | -2.27% to -0.27% |
+
+(54 was at +0.42%, -0.30% to +1.14%, after the first 8; the other 8 were added
+once, to narrow that.) The 3% was where the linker put that one binary's code.
+**Learned:** on something as short as `Battle::new` (0.8 us) placement alone moves
+one binary by up to 3%, so a gain below that needs the comparison over shuffled
+links. The gains credited there to 16 and 19 (+7% and +14%) are well above it.
 
 ## Proposals (measured, not made)
 
