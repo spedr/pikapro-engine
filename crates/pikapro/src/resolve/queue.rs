@@ -123,6 +123,26 @@ pub(crate) struct Action {
     /// Custap Berry +1, Lagging Tail, Full Incense, Stall and Mycelium
     /// Might -1), added to `priority` when sorting.
     pub fractional_priority: i8,
+    /// What a refresh of the queue has to know of it ([`mark`]).
+    pub mark: u16,
+}
+
+/// The bits of [`Action::mark`]: enough for [`refresh`] to tell that working
+/// out the action's priority and speed again would change neither, and what
+/// that would draw.
+mod mark {
+    /// The kinds of foes standing with which it draws the move's target
+    /// (`order::draw_target`).
+    pub const DRAWS: u16 = 0b1111;
+    /// The Pokémon's slot, as `2 * side + slot`, from this bit on.
+    pub const SLOT: u32 = 4;
+    /// The action has a Pokémon.
+    pub const MON: u16 = 1 << 6;
+    /// Its move is Grassy Glide, whose priority depends on the terrain.
+    pub const GLIDE: u16 = 1 << 7;
+    /// The rest holds, and the priority is fixed (but for `GLIDE`) while
+    /// nothing in the battle handles `ModifyPriority`.
+    pub const KNOWN: u16 = 1 << 8;
 }
 
 /// What Showdown's `getActionSpeed` works out: an action's priority and
@@ -135,6 +155,7 @@ pub(crate) struct Action {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ActionSpeed {
     priority: i8,
+    mark: u16,
     speed: i32,
 }
 
@@ -147,6 +168,12 @@ impl Action {
     pub fn set_speed(&mut self, speed: ActionSpeed) {
         self.priority = speed.priority;
         self.speed = speed.speed;
+        self.mark = speed.mark;
+    }
+
+    /// Something its [`mark`] was worked out from changes.
+    pub fn forget(&mut self) {
+        self.mark = 0;
     }
 
     /// Showdown's `comparePriority` for actions: order ascending, then
@@ -163,7 +190,7 @@ impl Action {
     /// ±1,407) descending, then the speed descending.
     #[inline]
     pub fn sort_key(&self) -> u64 {
-        self.sort_key_with(ActionSpeed { priority: self.priority, speed: self.speed })
+        self.sort_key_with(ActionSpeed { priority: self.priority, speed: self.speed, mark: 0 })
     }
 
     /// The [`sort_key`](Action::sort_key) with `speed` set.
@@ -186,10 +213,39 @@ pub(crate) const QUEUE_CAPACITY: usize = 24;
 
 /// The queued actions, front first. Shifting advances a head index instead
 /// of moving the rest of the list.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Queue {
     items: StackVec<Action, QUEUE_CAPACITY>,
     head: u8,
+    /// Each action is known to come before the next one, with no ties:
+    /// sorting leaves the queue as it is.
+    strict: bool,
+}
+
+/// An empty queue: copied whole, where a default made in place is written
+/// field by field, 24 actions long.
+static EMPTY: Queue = Queue {
+    items: StackVec::empty_of(Action {
+        kind: ActionKind::Residual,
+        mon: None,
+        order: 0,
+        priority: 0,
+        speed: 0,
+        original_target: None,
+        source_effect: None,
+        source_ignores_ability: false,
+        fractional_priority: 0,
+        mark: 0,
+    }),
+    head: 0,
+    strict: false,
+};
+
+impl Default for Queue {
+    #[inline]
+    fn default() -> Queue {
+        EMPTY
+    }
 }
 
 /// Compares the queued actions only (not those already shifted), as
@@ -229,6 +285,7 @@ impl Queue {
 
     #[inline]
     pub fn as_mut_slice(&mut self) -> &mut [Action] {
+        self.strict = false;
         self.items.tail_mut(self.head as usize)
     }
 
@@ -254,10 +311,12 @@ impl Queue {
     pub fn clear(&mut self) {
         self.items.clear();
         self.head = 0;
+        self.strict = false;
     }
 
     pub fn push(&mut self, action: Action) {
         self.make_room();
+        self.strict = false;
         self.items.push(action);
     }
 
@@ -265,6 +324,8 @@ impl Queue {
     #[inline]
     fn push_with(&mut self, action: &Action, speed: ActionSpeed) {
         self.make_room();
+        self.strict =
+            self.strict && self.as_slice().last().is_none_or(|last| last.sort_key() < action.sort_key_with(speed));
         let slot = self.items.push_slot();
         *slot = *action;
         slot.set_speed(speed);
@@ -273,16 +334,29 @@ impl Queue {
     /// Inserts at `index` counted from the front of the queue.
     pub fn insert(&mut self, index: usize, action: Action) {
         self.make_room();
+        self.strict = false;
         self.items.insert(self.head as usize + index, action);
     }
 
-    /// [`Queue::insert`] with the action's speed.
+    /// [`Queue::insert`] with the action's speed, where it is sorted.
+    /// `tie`: it may tie with the one before or after.
     #[inline]
-    fn insert_with(&mut self, index: usize, action: &Action, speed: ActionSpeed) {
+    fn insert_with(&mut self, index: usize, action: &Action, speed: ActionSpeed, tie: bool) {
         self.make_room();
+        self.strict &= !tie;
         let slot = self.items.insert_slot(self.head as usize + index);
         *slot = *action;
         slot.set_speed(speed);
+    }
+
+    /// Its actions of `mon`, or of all if `None`, change places
+    /// ([`Action::forget`]).
+    pub fn forget(&mut self, mon: Option<MonRef>) {
+        for action in self.items.tail_mut(self.head as usize) {
+            if mon.is_none() || action.mon == mon {
+                action.forget();
+            }
+        }
     }
 
     pub fn retain(&mut self, keep: impl FnMut(&Action) -> bool) {
@@ -772,10 +846,95 @@ pub(crate) fn get_action_speed(battle: &mut Battle, action: &Action) -> ActionSp
     action_speed(battle, action, quiet, order::standing)
 }
 
-/// [`get_action_speed`] of every queued action, stored in each: Gen 8+'s
-/// refresh before a move. Nothing in here changes what stands on the field
-/// or which events have handlers: both are worked out once.
-pub(crate) fn refresh_speeds(battle: &mut Battle) {
+/// Gen 8+'s refresh of the queue before a move, `update_speed` having just
+/// returned `fresh`: every action gets its priority and speed again, and
+/// the queue is sorted.
+///
+/// Most moves change nothing of that. While every action is marked as known
+/// ([`mark`]) and its Pokémon has the speed the action has, all that is left
+/// of it is to draw the targets that it would draw, and to sort actions
+/// that tie. Debug builds refresh a copy in full and compare.
+pub(crate) fn refresh(battle: &mut Battle, fresh: u8) {
+    let [a, b] = SideId::BOTH.map(|side| &battle.state.side(side).team);
+    let speeds = [a.stored(0).speed, a.stored(1).speed, b.stored(0).speed, b.stored(1).speed];
+    let (mut all, mut any, mut same) = (mark::KNOWN, 0, true);
+    for action in battle.queue.as_slice() {
+        let mark = action.mark;
+        let slot = mark >> mark::SLOT & 3;
+        let speed = (action.speed == speeds[slot as usize]) & (fresh >> slot & 1 != 0);
+        same &= (mark & mark::MON == 0) | speed;
+        all &= mark;
+        any |= mark;
+    }
+    // (With a Pokémon revived in its slot or a stale switch, a slot may
+    // not hold the Pokémon it should.)
+    let known = (all != 0)
+        & super::events::filtered(battle, pikapro_data::Event::ModifyPriority)
+        & !battle.order.revived_in_slot
+        & (battle.order.stale_slots == 0);
+    if !(known & same) || any & mark::GLIDE != 0 && !glides_as_before(battle) {
+        refresh_all(battle, fresh);
+        return;
+    }
+    #[cfg(debug_assertions)]
+    let expected = {
+        let mut copy = battle.clone();
+        refresh_all(&mut copy, fresh);
+        copy
+    };
+    if any & mark::DRAWS != 0 {
+        draw_targets(battle);
+    }
+    if !battle.queue.strict {
+        sort(battle);
+    }
+    #[cfg(debug_assertions)]
+    assert!(
+        expected.queue == battle.queue && expected.state == battle.state && expected.rng == battle.rng,
+        "a refresh that would change nothing is skipped"
+    );
+}
+
+/// [`refresh`], in full.
+fn refresh_all(battle: &mut Battle, fresh: u8) {
+    // Speed and priority handlers only compute: one set of event masks
+    // serves them all.
+    let any = Position::new(SideId::P1, 0);
+    super::events::with_cached_masks(battle, super::events::Target::Pokemon(any), None, |battle| {
+        // Nothing changes the state in here: each queued action of a
+        // Pokémon whose speed `update_speed` computed without sorting
+        // handlers takes the speed it stored.
+        super::with_fresh_speeds(battle, fresh, refresh_speeds);
+    });
+    sort(battle);
+}
+
+/// Whether every queued Grassy Glide, all marked as known, still has its
+/// priority.
+fn glides_as_before(battle: &Battle) -> bool {
+    battle.queue.as_slice().iter().filter(|a| a.mark & mark::GLIDE != 0).all(|action| {
+        let slot = action.mark >> mark::SLOT & 3;
+        let user = Position::new(SideId::BOTH[slot as usize >> 1], slot as u8 & 1);
+        let glide = pikapro_data::gen9::moves::GRASSY_GLIDE;
+        action.priority == action_move(battle, action).0 + super::power::modify_priority(battle, user, glide)
+    })
+}
+
+/// The draws of a refresh of the queue, whose actions are all marked as
+/// known.
+fn draw_targets(battle: &mut Battle) {
+    let standing = SideId::BOTH.map(|side| order::standing(battle, side));
+    for i in 0..battle.queue.as_slice().len() {
+        let mark = battle.queue.as_slice()[i].mark;
+        let foes = standing[(!mark >> (mark::SLOT + 1) & 1) as usize];
+        battle.rng.skip_if(mark >> (foes & 3) & 1 != 0, foes.count_ones());
+    }
+}
+
+/// [`get_action_speed`] of every queued action, stored in each. Nothing in
+/// here changes what stands on the field or which events have handlers: both
+/// are worked out once.
+fn refresh_speeds(battle: &mut Battle) {
     let quiet = super::events::filtered(battle, pikapro_data::Event::ModifyPriority);
     let standing = SideId::BOTH.map(|side| order::standing(battle, side));
     for i in 0..battle.queue.as_slice().len() {
@@ -798,6 +957,11 @@ fn action_speed(
 ) -> ActionSpeed {
     let pos = action.mon.and_then(|m| position_of_mon(battle, m));
     let mut priority = action.priority;
+    let mut mark = match (action.mon, pos) {
+        (None, _) => mark::KNOWN,
+        (Some(_), Some(pos)) => mark::KNOWN | mark::MON | (pos.side.index() as u16 * 2 + pos.slot as u16) << mark::SLOT,
+        (Some(_), None) => 0,
+    };
     if let (ActionKind::Move { move_id, target_loc, .. }, Some(_)) = (action.kind, action.mon) {
         let target_type;
         (priority, target_type) = action_move(battle, action);
@@ -808,9 +972,16 @@ fn action_speed(
             let event = pikapro_data::Event::ModifyPriority;
             if quiet {
                 let foes = standing(battle, user.side.foe());
-                order::draw_target(battle, foes, user, move_id, target_type, target_loc);
+                mark = match order::draw_target(battle, foes, user, move_id, target_type, target_loc) {
+                    Some(draws) => {
+                        let glide = move_id == pikapro_data::gen9::moves::GRASSY_GLIDE;
+                        mark | draws as u16 | if glide { mark::GLIDE } else { 0 }
+                    }
+                    None => 0,
+                };
                 priority += super::power::modify_priority(battle, user, move_id);
             } else {
+                mark = 0;
                 let target = order::get_target(battle, user, move_id, target_type, target_loc, None);
                 priority += super::power::modify_priority(battle, user, move_id);
                 if move_id.index() < battle.format.dex.moves.len() {
@@ -848,7 +1019,7 @@ fn action_speed(
         },
         None => 1,
     };
-    ActionSpeed { priority, speed }
+    ActionSpeed { priority, speed, mark }
 }
 
 /// Showdown's `addChoice`: resolve and append.
@@ -899,11 +1070,12 @@ pub(crate) fn insert_choice(battle: &mut Battle, mut action: Action, mid_turn: b
         }
     };
     let mut index = index;
+    let tie = extra.is_some() || first.is_some_and(|first| last != Some(first));
     for (a, speed) in extra.iter().flat_map(|e| e.iter()) {
-        battle.queue.insert_with(index, a, *speed);
+        battle.queue.insert_with(index, a, *speed, tie);
         index += 1;
     }
-    battle.queue.insert_with(index, &action, speed);
+    battle.queue.insert_with(index, &action, speed, tie);
 }
 
 /// Showdown's `queue.sort()`.
@@ -922,6 +1094,7 @@ pub(crate) fn sort(battle: &mut Battle) {
     let len = list.len();
     if !(2..=8).contains(&len) {
         speed_sort(list, &mut battle.rng, Action::compare);
+        battle.queue.strict = len < 2;
         return;
     }
     #[cfg(debug_assertions)]
@@ -934,16 +1107,31 @@ pub(crate) fn sort(battle: &mut Battle) {
     };
     let mut keys = [0u64; 8];
     let mut rank = [0u8; 8];
-    // Already in order, no two equal (as most often when the actions left
-    // only had their speeds refreshed): nothing moves.
-    let mut ordered = true;
+    // Already in order (as most often when the actions left only had their
+    // speeds refreshed): nothing moves, but for the ties, which are
+    // shuffled among themselves.
+    let (mut ordered, mut strict) = (true, true);
     for i in 0..len {
         keys[i] = list[i].sort_key();
-        ordered &= i == 0 || keys[i - 1] < keys[i];
+        let last = keys[i.saturating_sub(1)];
+        ordered &= last <= keys[i];
+        strict &= (i == 0) | (last != keys[i]);
     }
     if ordered {
+        let mut start = 0;
+        while !strict && start < len {
+            let mut end = start + 1;
+            while end < len && keys[end] == keys[start] {
+                end += 1;
+            }
+            if end - start > 1 {
+                battle.rng.shuffle(&mut list[start..end]);
+            }
+            start = end;
+        }
         #[cfg(debug_assertions)]
-        assert!(check[..len] == *list && check_rng == battle.rng, "a queue in order is left as it is");
+        assert!(check[..len] == *list && check_rng == battle.rng, "a queue in order is sorted as speed_sort does");
+        battle.queue.strict = strict;
         return;
     }
     let mut tie = false;
@@ -967,6 +1155,7 @@ pub(crate) fn sort(battle: &mut Battle) {
             list[rank as usize & 7] = *a;
         }
     }
+    battle.queue.strict = !tie;
     #[cfg(debug_assertions)]
     {
         assert_eq!(&check[..len], battle.queue.as_slice(), "queue::sort sorts as speed_sort");

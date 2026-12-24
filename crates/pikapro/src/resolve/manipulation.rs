@@ -637,6 +637,7 @@ pub(super) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
                         && let ActionKind::Move { move_id: ids::CURSE, target_loc, .. } = &mut action.kind
                     {
                         *target_loc = -1;
+                        action.forget();
                         break;
                     }
                 }

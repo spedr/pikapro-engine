@@ -384,7 +384,9 @@ static DRAWS: [[[u8; 8]; 2]; 16] = {
 /// that never reads the target. Most queued moves draw nothing (singles, a
 /// target that still stands, a move on its user) and are told apart here.
 ///
-/// `foes`: [`standing`] of the user's foes.
+/// `foes`: [`standing`] of the user's foes. Returns when it draws, while the
+/// user and what it aims at stay where they are: bit `n` is whether it does
+/// with the foes in `n` standing. `None` if that depends on more.
 #[inline(always)]
 pub(crate) fn draw_target(
     battle: &mut Battle,
@@ -393,7 +395,7 @@ pub(crate) fn draw_target(
     move_id: MoveId,
     target_type: MoveTarget,
     loc: Loc,
-) {
+) -> Option<u8> {
     debug_assert_eq!(foes, standing(battle, user.side.foe()));
     #[cfg(debug_assertions)]
     let expected = {
@@ -404,6 +406,7 @@ pub(crate) fn draw_target(
     // Neither the kind of target nor whether the foe aimed at still stands
     // is easy to predict: a table has the answer, and there is no branch on
     // it.
+    let mut draws = Some(0);
     if battle.format.active_per_side() > 1 {
         let case = DRAWS[target_type as usize & 15][user.slot as usize & 1][(loc + 2) as usize & 7];
         // At its partner, there or fainted.
@@ -412,13 +415,16 @@ pub(crate) fn draw_target(
         if core::hint::black_box((case & ASK != 0) | (case & AT_ALLY != 0) & alone) {
             // At itself, or at no one with a move for its partner.
             get_target(battle, user, move_id, target_type, loc, None);
+            draws = None;
         } else {
+            draws = Some(case & 0b1111);
             // `randomFoe()` draws even from one foe.
             battle.rng.skip_if(case >> (foes & 3) & 1 != 0, foes.count_ones());
         }
     }
     #[cfg(debug_assertions)]
     assert!(battle.rng == expected, "draw_target draws as get_target");
+    draws
 }
 
 /// Showdown's `priorityEvent('RedirectTarget')` in `getMoveTargets` (the
@@ -560,6 +566,7 @@ fn swap_position(battle: &mut Battle, user: Position, slot: u8, move_id: MoveId)
     battle.emit(BattleEvent::Swap { actor: a, slot, move_id });
     let side = battle.state.side_mut(user.side);
     side.team.swap(user.slot as usize, slot as usize);
+    battle.queue.forget(None);
     side.volatile_counters.swap(user.slot as usize, slot as usize);
     // The move goes on from the user's new position.
     if let Some((pos, m)) = battle.active_move

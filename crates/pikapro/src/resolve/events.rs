@@ -3609,16 +3609,27 @@ fn quiet(battle: &Battle, event: Event, target: Position, source: Option<Positio
     true
 }
 
-/// Whether an active Pokémon, a side or the field could handle one of
-/// `list` (`eachEvent`'s and `updateSpeed`'s check before running an event
-/// on every active Pokémon).
-pub(crate) fn any_active_handles(battle: &mut Battle, list: &[Event]) -> bool {
+/// Runs `f` if an active Pokémon, a side or the field could handle one of
+/// `list` (`updateSpeed`'s check before running events on every active
+/// Pokémon), with the event masks computed once for all its events, as
+/// [`with_cached_masks`]. `None`, and nothing run, if none could.
+#[inline(always)]
+pub(crate) fn if_active_handles<R>(battle: &mut Battle, list: &[Event], f: impl FnOnce(&mut Battle) -> R) -> Option<R> {
     if list.iter().all(|&e| filtered(battle, e)) {
-        return false;
+        return None;
     }
     let at = Masks::locate(battle, Target::Field, None);
     let masks = at.get(battle);
-    list.iter().any(|&e| masks.any(e))
+    if !list.iter().any(|&e| masks.any(e)) {
+        return None;
+    }
+    if battle.masks_cached.is_cached() {
+        return Some(f(battle));
+    }
+    cache(battle, at);
+    let result = f(battle);
+    battle.masks_cached = Cached::No;
+    Some(result)
 }
 
 /// Runs `f` with the event masks computed once for all its events (for

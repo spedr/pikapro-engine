@@ -444,17 +444,8 @@ fn run_action(battle: &mut Battle, action: Action) {
     }
     // Gen 8+: speeds are refreshed and the queue re-sorted before each move.
     if matches!(battle.queue.peek().map(|a| a.kind), Some(ActionKind::Move { .. })) {
-        // Speed and priority handlers only compute: one set of event masks
-        // serves them all.
-        let any = Position::new(SideId::P1, 0);
-        events::with_cached_masks(battle, events::Target::Pokemon(any), None, |battle| {
-            // Nothing changes the state in here: each queued action of a
-            // Pokémon whose speed `update_speed` computed without sorting
-            // handlers takes the speed it stored.
-            let fresh = update_speed(battle);
-            with_fresh_speeds(battle, fresh, queue::refresh_speeds);
-        });
-        queue::sort(battle);
+        let fresh = update_speed(battle);
+        queue::refresh(battle, fresh);
     }
 }
 
@@ -597,34 +588,29 @@ fn action_speed(battle: &Battle, speed: u32) -> i32 {
 /// doesn't change, computing it again gives the same speed and draws
 /// nothing.
 fn update_speed(battle: &mut Battle) -> u8 {
-    // Without a `ModifyBoost` or `ModifySpe` handler on the field, the
-    // speeds need no events.
-    let events =
-        events::any_active_handles(battle, &[pikapro_data::Event::ModifyBoost, pikapro_data::Event::ModifySpe]);
-    if !events {
-        let mut fresh = 0;
-        for side in SideId::BOTH {
-            for slot in 0..battle.format.active_per_side() {
-                // (Which slots are empty is hard to predict: an empty one's
-                // is worked out too, and what is there written back.)
-                let s = battle.state.side(side);
-                let (filled, mon) = (s.active[slot].is_some(), s.team.stored(slot));
-                // (Hidden from the compiler, which would branch on it.)
-                let write = core::hint::black_box(i32::from(filled).wrapping_neg());
-                let speed = mon.speed ^ (mon.speed ^ stage_speed(battle, mon)) & write;
-                fresh |= u8::from(filled) << (side.index() * 2 + slot);
-                battle.state.side_mut(side).team.stored_mut(slot).speed = speed;
-            }
-        }
-        return fresh;
-    }
     // The speed handlers only compute (no effect changes), so the four
     // Pokémon share one set of event masks.
-    if battle.masks_cached.is_cached() {
-        return update_speed_events(battle);
+    let handled = [pikapro_data::Event::ModifyBoost, pikapro_data::Event::ModifySpe];
+    if let Some(fresh) = events::if_active_handles(battle, &handled, update_speed_events) {
+        return fresh;
     }
-    let any = Position::new(SideId::P1, 0);
-    events::with_cached_masks(battle, events::Target::Pokemon(any), None, update_speed_events)
+    // Without a `ModifyBoost` or `ModifySpe` handler on the field, the
+    // speeds need no events.
+    let mut fresh = 0;
+    for side in SideId::BOTH {
+        for slot in 0..battle.format.active_per_side() {
+            // (Which slots are empty is hard to predict: an empty one's
+            // is worked out too, and what is there written back.)
+            let s = battle.state.side(side);
+            let (filled, mon) = (s.active[slot].is_some(), s.team.stored(slot));
+            // (Hidden from the compiler, which would branch on it.)
+            let write = core::hint::black_box(i32::from(filled).wrapping_neg());
+            let speed = mon.speed ^ (mon.speed ^ stage_speed(battle, mon)) & write;
+            fresh |= u8::from(filled) << (side.index() * 2 + slot);
+            battle.state.side_mut(side).team.stored_mut(slot).speed = speed;
+        }
+    }
+    fresh
 }
 
 /// A Pokémon's action speed when no `ModifyBoost` or `ModifySpe` handler
@@ -839,6 +825,8 @@ pub(crate) fn switch_in(battle: &mut Battle, incoming: MonRef, slot: usize, from
     }
     let side = battle.state.side_mut(incoming.side);
     let position = side.position_of(incoming.id).expect("incoming Pokémon is on the team");
+    // (What is still queued for the Pokémon that was in the slot.)
+    battle.queue.forget(Some(MonRef { side: incoming.side, id: side.team[slot].id }));
     side.team.swap(slot, position);
     // The incoming Pokémon has no volatile conditions yet, or those of the
     // slot it comes from.
