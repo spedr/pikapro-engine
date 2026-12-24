@@ -239,6 +239,48 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 20. Coin-flip branches replaced by arithmetic: KEPT
+
+After 19, about 360 of the 880 simulated mispredictions per step were on
+branches missed at least 28% of the time (the rest are mostly aliasing in the
+simulated predictor). The commonest that have a cheap alternative:
+
+- `position_of_mon` (which of the two slots a Pokemon is in: 23 per step of
+  battle/championsvgc, half of them wrong) compares both slots and adds up the
+  answers. Written with `|` and `then`, the compiler made it a branch on the
+  first again; as `first + 2 * second` it stays arithmetic.
+- `emergency_exit` first asks whether anything in the battle handles the
+  event, which has the same answer all battle long.
+- the masks' memo compares a Pokemon's three fields with one branch.
+- the own overlay's `reviving` flag comes from a mask made once per side.
+
+Instructions, against main before and after: battle/championsvgc -11.54% to
+-11.67%, gen9ou -12.46% to -12.59%, gen9doubles -10.54% to -10.70%,
+vec-env-actions/championsvgc -17.67% to -17.79%, vec-env/gen9singles -14.22%
+to -14.50%. Wall clock against 19 (same code, several runs):
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| battle/championsvgc, 1 thread | +2.6% | +2.6% [-5.7, +7.1] | 112/176 |
+| the same, second run | +3.0% | +2.9% [-3.3, +7.7] | 114/167 |
+| the same, third run | +3.6% | +2.1% [-9.2, +8.4] | 148/262 |
+| battle/gen9doubles, 1 thread | +2.6% | +2.4% [-4.9, +9.4] | 196/316 |
+| battle/gen9ou, 1 thread (three runs) | -0.6 to -1.1% | -0.4 to -0.8% | 308/683 |
+| championsvgc, 1 thread, n = 16 | +2.7% | +2.4% [-3.7, +10.7] | 333/522 |
+| gen9singles, 1 thread, n = 16 | -0.2% | -0.1% [-7.7, +7.5] | 263/539 |
+| championsvgc, 1 thread, n = 1024 | +3.4% | +1.3% [-7.1, +5.6] | 52/92 |
+| championsvgc, 4 threads, n = 1024 | +3.7% | +2.7% [-2.2, +6.6] | 114/173 |
+
+A gain in doubles; in singles, where the slot is always 0 and the branch was
+free, a loss smaller than the spread. A version with the old branch for
+singles only was worse in both (gen9ou -1.5% to -1.9%). Each part alone was
+inside the noise of moving code around (about 1.5%).
+
+What this says about the method: the simulated predictor has a short history,
+and the real one learns many branches it misses. The gain per simulated
+misprediction was much smaller here than in 19, where the branches depended
+on which move is used.
+
 ### 19. One table says which moves have hooks of their own: KEPT
 
 A new way of looking for ideas: callgrind with branch simulation

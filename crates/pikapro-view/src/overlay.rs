@@ -244,6 +244,13 @@ impl OwnOverlay {
             }
         };
         let s = battle.state().side(side);
+        // The slots a Revival Blessing waits in, a bit each.
+        let mut reviving_slots = 0u8;
+        for slot in 0..n_active {
+            if s.conditions.slots[slot].has(SlotCondition::RevivalBlessing) && s.active(slot).is_some() {
+                reviving_slots |= 1 << slot;
+            }
+        }
         // The Pokémon are written where they are, field by field.
         if out.mons.len() != s.team.len() {
             out.mons.clear();
@@ -279,7 +286,8 @@ impl OwnOverlay {
             *hp = mon.hp;
             *max_hp = mon.max_hp();
             // `0 fnt`: a fainted Pokémon's request shows no status.
-            *status = if mon.hp == 0 { StatusKind::None } else { StatusKind::of(mon.status) };
+            let shown = StatusKind::of(mon.status);
+            *status = if mon.hp == 0 { StatusKind::None } else { shown };
             *active = i < n_active;
             let transformed = mon.volatiles.has(Volatiles::TRANSFORMED);
             // `baseStoredStats`: the current forme's (the one it
@@ -306,7 +314,7 @@ impl OwnOverlay {
             *tera_type = battle.shown_tera_type(mon);
             *terastallized = mon.terastallized.then_some(mon.tera_type);
             *commanding = mon.volatiles.has(Volatiles::COMMANDING) && !mon.is_fainted();
-            *reviving = *active && s.active(i).is_some() && s.conditions.slots[i].has(SlotCondition::RevivalBlessing);
+            *reviving = reviving_slots & 1 << i != 0;
         }
     }
 

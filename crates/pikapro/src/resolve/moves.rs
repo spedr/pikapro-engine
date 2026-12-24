@@ -1087,7 +1087,12 @@ pub(crate) fn suppressing_secondaries(battle: &Battle) -> bool {
 /// above `hp_before`. Their own check, so recoil or crash damage that
 /// knocks the user out no longer triggers them. (The event has at most
 /// one handler, the Pokémon's ability: no sort, no draw.)
+#[inline]
 pub(super) fn emergency_exit(battle: &mut Battle, pos: Position, source: Option<Position>, hp_before: u16) {
+    // Asked first: the same answer all battle long, where the HP's is not.
+    if events::filtered(battle, Event::EmergencyExit) {
+        return;
+    }
     let Some(m) = battle.state.at(pos).filter(|m| m.hp > 0) else { return };
     let max = m.max_hp() as u32;
     if (m.hp as u32) * 2 <= max && (hp_before as u32) * 2 > max {

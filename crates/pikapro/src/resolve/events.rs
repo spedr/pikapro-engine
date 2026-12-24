@@ -2735,10 +2735,12 @@ impl MonKey {
     /// `MonKey::of(m) == self`, field by field (cheaper than building it).
     #[inline(always)]
     fn matches(&self, m: &PokemonState) -> bool {
+        // One branch for the three fields, not one each: which of them
+        // changed can't be foreseen.
         let v = m.volatiles.bits();
-        self.volatiles_high == (v >> 64) as u64
-            && self.volatiles_low == v as u64 & VOLATILES_WITH_HANDLERS as u64
-            && self.packed == MonKey::pack(m)
+        let high = self.volatiles_high ^ (v >> 64) as u64;
+        let low = self.volatiles_low ^ v as u64 & VOLATILES_WITH_HANDLERS as u64;
+        high | low | (self.packed ^ MonKey::pack(m)) == 0
     }
 }
 

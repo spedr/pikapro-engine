@@ -485,14 +485,16 @@ fn stale_index(battle: &Battle, side: SideId, slot: usize) -> usize {
 pub(crate) fn position_of_mon(battle: &Battle, mon: MonRef) -> Option<Position> {
     const _: () = assert!(MAX_ACTIVE == 2);
     let team = &battle.state.side(mon.side).team;
-    let position = if team.first().is_some_and(|m| m.id == mon.id) {
-        0
-    } else if battle.format.active_per_side() > 1 && team.get(1).is_some_and(|m| m.id == mon.id) {
-        1
-    } else {
-        return None;
-    };
-    Some(Position::new(mon.side, position))
+    // Which of the two slots it is in goes either way: both are compared,
+    // and only whether it is in one is a branch. (1, 2 or 0: slot 0, slot 1
+    // or neither. As a sum, which the compiler doesn't turn back into a
+    // branch on the first.)
+    let first = u8::from(team.first().is_some_and(|m| m.id == mon.id));
+    let second = u8::from(battle.format.active_per_side() > 1 && team.get(1).is_some_and(|m| m.id == mon.id));
+    match first + 2 * second {
+        0 => None,
+        slot => Some(Position::new(mon.side, slot >> 1)),
+    }
 }
 
 /// Where a Pokémon stands if it is active and has not fainted.
