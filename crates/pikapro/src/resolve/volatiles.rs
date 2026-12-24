@@ -120,7 +120,7 @@ pub(crate) fn add_volatile_from(
             super::events::Target::Pokemon(target),
             Some(source.unwrap_or(target)),
             effect,
-            super::events::Relay::Id(id),
+            super::events::Relay::id(id),
         );
         match super::events::run_event(battle, &mut ev, None) {
             super::events::Relay::Null => return None,
@@ -187,7 +187,7 @@ pub(crate) fn add_volatile_from(
         super::events::Target::Pokemon(target),
         Some(source.unwrap_or(target)),
         effect,
-        super::events::Relay::Id(id),
+        super::events::Relay::id(id),
     );
     match super::events::run_event(battle, &mut ev, None) {
         super::events::Relay::Null => return None,

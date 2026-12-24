@@ -27,7 +27,7 @@ use crate::battle::Battle;
 use crate::event::{BattleEvent, Cause, EffectName, LineArg};
 use crate::format::Mechanics;
 use crate::resolve::boosts::one_boost;
-use crate::resolve::events::{self, Boosts, Condition, Effect, EventCtx, Relay};
+use crate::resolve::events::{self, Boosts, Condition, Effect, EventCtx, Relay, RelayId};
 use crate::resolve::{actor, boosts, damage_by, field, heal_by, hp_fraction, manipulation, status, switching};
 use crate::state::{Position, Status, SwitchFlag, Volatiles, Weather};
 
@@ -213,8 +213,10 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         }
         // `onImmunity`: no sandstorm damage; Ice Body's and Snow Cloak's
         // `hail` immunity has nothing to block in Gen 9.
-        (a::SAND_VEIL, Event::Immunity, On) => (ev.relay == Relay::Id("sandstorm")).then_some(Relay::False),
-        (a::SNOW_CLOAK | a::ICE_BODY, Event::Immunity, On) => (ev.relay == Relay::Id("hail")).then_some(Relay::False),
+        (a::SAND_VEIL, Event::Immunity, On) => (ev.relay == Relay::Id(RelayId::Sandstorm)).then_some(Relay::False),
+        (a::SNOW_CLOAK | a::ICE_BODY, Event::Immunity, On) => {
+            (ev.relay == Relay::Id(RelayId::Hail)).then_some(Relay::False)
+        }
 
         // -------------------------------------------------------------------
         // Damage.
@@ -394,7 +396,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             if matches!(ev.effect, Effect::Ability(a::OPPORTUNIST) | Effect::Item(i::MIRROR_HERB)) {
                 return None;
             }
-            let Relay::Boosts(boost) = ev.relay else { return None };
+            let boost = ev.boosts()?;
             let mon = battle.state.at_mut(holder)?;
             let mut stored = mon
                 .volatile_counters
@@ -569,7 +571,7 @@ fn illuminate_try_boost(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Posi
     if ev.source.is_some() && ev.source == ev.target_pos() {
         return None;
     }
-    let Relay::Boosts(mut boost) = ev.relay else { return None };
+    let mut boost = ev.boosts()?;
     if boost.get(BoostId::Accuracy).is_none_or(|n| n >= 0) {
         return None;
     }
@@ -583,7 +585,7 @@ fn illuminate_try_boost(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Posi
             cause: Cause::ability(a::ILLUMINATE).of(target),
         });
     }
-    Some(Relay::Boosts(boost))
+    Some(ev.relay_boosts(boost))
 }
 
 /// Moody's `onResidual` (order 28, sub-order 2): a random stat below +6

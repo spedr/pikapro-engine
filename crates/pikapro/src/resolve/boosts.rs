@@ -14,7 +14,7 @@
 
 use pikapro_data::{BoostId, Event, MoveId, StatBoosts};
 
-use super::events::{self, Boosts, Effect, Relay};
+use super::events::{self, Boosts, Effect, EventCtx, Relay, Target};
 use super::power;
 use crate::battle::Battle;
 use crate::event::{AbilityNote, BattleEvent, Cause};
@@ -207,8 +207,12 @@ fn boost_event(
     effect: Effect,
     boosts: Boosts,
 ) -> Boosts {
-    match events::run_event_on(battle, event, target, source, effect, Relay::Boosts(boosts), None) {
-        Relay::Boosts(b) => b,
+    if events::unhandled(battle, event, Target::Pokemon(target), source) {
+        return boosts;
+    }
+    let mut ev = EventCtx::with_boosts(event, target, source, effect, boosts);
+    match events::run_event_unfiltered(battle, &mut ev, None) {
+        Relay::Boosts => ev.boosts,
         // A handler stopped the event: nothing is left to apply.
         _ => Boosts { changes: StatBoosts::default(), keys: 0 },
     }

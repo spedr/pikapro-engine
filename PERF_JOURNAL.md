@@ -239,6 +239,57 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 21. Small structs are not copied right after they are written: KEPT
+
+A new way to look, because instruction counts and callgrind's simulations had
+stopped pointing at the time: **a wall-clock sampler**. There is no `perf`
+here, but a small preloaded C library can set a high-resolution timer
+(`timer_create(CLOCK_MONOTONIC)`, `SIGEV_THREAD_ID`, every 97 us) whose signal
+handler stores the interrupted instruction's address: 200,000 samples in 20 s,
+about one instruction in place. (`samp.c`, `samp.py`, `rep.py`, `stalls.py` in
+the scratchpad, about 150 lines in all; easy to write again.)
+
+It showed about 12% of battle/championsvgc and 10% of vec-env on single
+instructions right after a load, 7.3% and 5.4% of it on 8 or 16 byte loads.
+Those are store-forwarding stalls: a small struct is written field by field
+and copied at once with one large load, which has to wait until every small
+store has reached the cache (12 to 15 cycles). Callgrind counts such a copy
+as two instructions. The places, and what was done:
+
+- `eachEvent`'s list (`active_order`), returned by value: written where the
+  caller reads it. (1.0% of the time in battle/championsvgc.)
+- Queued actions: `get_action_speed` wrote two fields of a copy, which was
+  copied back. It returns them (`ActionSpeed`, one register), and they are set
+  in the queue's own slot. (1.5%)
+- `Relay`, what an event passes on, was 24 bytes and went through memory even
+  when nothing handles the event. It is 8 bytes, one register: the ID of a
+  condition is an enum of the 13 IDs a handler asks for, and a boosts object
+  stays in the event's context. (1.1%, and 1 point of instructions.)
+- `MoveState`, `VolatileCounters`, `AbilityState`, `ItemState`, `MoveSlot` and
+  `StatBoosts` take their default from a constant. The derived one was put
+  together on the stack and copied. (0.7%)
+- `get_move_targets`, `try_primary_hit` and `run_move_effects` add to the
+  caller's list instead of returning one, and `add_choices` reads the choices
+  where they are. (0.8%)
+
+Instructions, against main before and after: battle/championsvgc -11.67% to
+-13.04%, gen9ou -12.59% to -14.02%, gen9doubles -10.70% to -12.18%,
+vec-env-actions/championsvgc -17.79% to -18.61%, vec-env/gen9singles -14.50%
+to -15.43%. Wall clock against 20:
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| battle/championsvgc, 1 thread | +3.0% | +1.4% [-9.9, +11.8] | 94/166 |
+| battle/gen9ou, 1 thread | +5.9% | +4.7% [-9.0, +14.8] | 135/206 |
+| battle/gen9doubles, 1 thread | +2.3% | +2.8% [-2.1, +11.7] | 226/342 |
+| championsvgc, 1 thread, n = 16 | +1.1% | +1.4% [-5.7, +10.2] | 207/349 |
+| gen9singles, 1 thread, n = 16 | +2.1% | +2.7% [-1.8, +6.6] | 426/611 |
+| championsvgc, 1 thread, n = 1024 | +0.8% | +0.7% [-5.5, +9.9] | 55/102 |
+| championsvgc, 4 threads, n = 1024 | +1.6% | +1.6% [-0.7, +3.5] | 125/184 |
+
+After it, wide loads right after a store take 4.2% (they were 7.3%) of
+battle/championsvgc.
+
 ### 20. Coin-flip branches replaced by arithmetic: KEPT
 
 After 19, about 360 of the 880 simulated mispredictions per step were on

@@ -308,6 +308,9 @@ pub struct StatBoosts {
 }
 
 impl StatBoosts {
+    /// No change to any stat, in [`BoostId::ALL`] order.
+    pub const NONE: StatBoosts = StatBoosts::new([0; 7]);
+
     /// Changes listed in [`BoostId::ALL`] order.
     pub const fn new(stages: [i8; 7]) -> StatBoosts {
         StatBoosts { stages, order: BoostId::ALL }
@@ -337,8 +340,9 @@ impl StatBoosts {
 }
 
 impl Default for StatBoosts {
+    #[inline]
     fn default() -> StatBoosts {
-        StatBoosts::new([0; 7])
+        StatBoosts::NONE
     }
 }
 

@@ -18,7 +18,7 @@ use pikapro_data::{Event, EventPrefix, ItemId, MoveCategory, MoveFlags, MoveId, 
 use super::{has_item, holder_of};
 use crate::battle::Battle;
 use crate::event::{BattleEvent, Cause, EffectName, LineArg};
-use crate::resolve::events::{self, Condition, Effect, EventCtx, Relay, Spec, Target};
+use crate::resolve::events::{self, Condition, Effect, EventCtx, Relay, RelayId, Spec, Target};
 use crate::resolve::handlers::Handler;
 use crate::resolve::manipulation::has_type;
 use crate::resolve::{actor, damage_by, heal_by, hp_fraction, queue};
@@ -501,7 +501,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             if ev.source == Some(target) {
                 return None;
             }
-            let Relay::Boosts(mut boosts) = ev.relay else { return None };
+            let mut boosts = ev.boosts()?;
             let mut blocked = false;
             for id in pikapro_data::BoostId::ALL {
                 if boosts.get(id).is_some_and(|v| v < 0) {
@@ -509,7 +509,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
                     blocked = true;
                 }
             }
-            ev.relay = Relay::Boosts(boosts);
+            ev.relay = ev.relay_boosts(boosts);
             if blocked
                 && !events::effect_has_secondaries(battle, ev.effect)
                 && ev.effect != Effect::Move(moves::OCTOLOCK)
@@ -524,7 +524,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // `onTryHit`: a powder move from another Pokémon is blocked (`null`)
         // unless the holder is immune to powder anyway (Grass).
         (i::SAFETY_GOGGLES, Event::Immunity, On) => {
-            matches!(ev.relay, Relay::Id("sandstorm" | "hail" | "powder")).then_some(Relay::False)
+            matches!(ev.relay, Relay::Id(RelayId::Sandstorm | RelayId::Hail | RelayId::Powder)).then_some(Relay::False)
         }
         (i::SAFETY_GOGGLES, Event::TryHit, On) => {
             let target = ev.target_pos()?;

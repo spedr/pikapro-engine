@@ -125,9 +125,28 @@ pub(crate) struct Action {
     pub fractional_priority: i8,
 }
 
+/// What Showdown's `getActionSpeed` works out: an action's priority and
+/// speed.
+///
+/// On its own until the action is in the queue: an action copied right
+/// after two of its fields were written makes the CPU wait (it can't pass
+/// small writes on to the copy's large reads before they have reached the
+/// cache), at every action and every refresh of the queue.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ActionSpeed {
+    priority: i8,
+    speed: i32,
+}
+
 impl Action {
     pub fn new(kind: ActionKind, mon: Option<MonRef>) -> Action {
         Action { kind, mon, ..Action::default() }
+    }
+
+    #[inline(always)]
+    pub fn set_speed(&mut self, speed: ActionSpeed) {
+        self.priority = speed.priority;
+        self.speed = speed.speed;
     }
 
     /// Showdown's `comparePriority` for actions: order ascending, then
@@ -144,12 +163,22 @@ impl Action {
     /// ±1,407) descending, then the speed descending.
     #[inline]
     pub fn sort_key(&self) -> u64 {
-        let priority = self.priority as i32 * 10 + self.fractional_priority as i32;
+        self.sort_key_with(ActionSpeed { priority: self.priority, speed: self.speed })
+    }
+
+    /// The [`sort_key`](Action::sort_key) with `speed` set.
+    #[inline]
+    fn sort_key_with(&self, speed: ActionSpeed) -> u64 {
+        let priority = speed.priority as i32 * 10 + self.fractional_priority as i32;
         let priority = (i16::MAX as i32 - priority) as u64 & 0xffff;
-        let speed = !((self.speed as u32) ^ 0x8000_0000) as u64;
+        let speed = !((speed.speed as u32) ^ 0x8000_0000) as u64;
         (self.order as u64) << 48 | priority << 32 | speed
     }
 }
+
+/// `resolveAction`'s list: an action after its extra ones, each with its
+/// speed (not set in the action yet).
+pub(crate) type Resolved = StackVec<(Action, ActionSpeed), 4>;
 
 /// Upper bound on queued actions: 12 team picks + start, or a turn's
 /// before-turn, 4 x (gimmick + move), residual and 4 switch-ins.
@@ -221,10 +250,28 @@ impl Queue {
         self.items.push(action);
     }
 
+    /// [`Queue::push`] with the action's speed.
+    #[inline]
+    fn push_with(&mut self, action: &Action, speed: ActionSpeed) {
+        self.make_room();
+        let slot = self.items.push_slot();
+        *slot = *action;
+        slot.set_speed(speed);
+    }
+
     /// Inserts at `index` counted from the front of the queue.
     pub fn insert(&mut self, index: usize, action: Action) {
         self.make_room();
         self.items.insert(self.head as usize + index, action);
+    }
+
+    /// [`Queue::insert`] with the action's speed.
+    #[inline]
+    fn insert_with(&mut self, index: usize, action: &Action, speed: ActionSpeed) {
+        self.make_room();
+        let slot = self.items.insert_slot(self.head as usize + index);
+        *slot = *action;
+        slot.set_speed(speed);
     }
 
     pub fn retain(&mut self, keep: impl FnMut(&Action) -> bool) {
@@ -516,11 +563,11 @@ fn speed_sort_by_speed_ties(list: &mut [(Position, i32)], rng: &mut BattleRng) {
 /// own action (unless `mid_turn`), resolves a move's target location
 /// (`getRandomTarget` when none was chosen) and computes priority and speed.
 /// The actions in queue order: the extra ones, then `action`.
-pub(crate) fn resolve_action(battle: &mut Battle, action: Action, mid_turn: bool) -> StackVec<Action, 4> {
+pub(crate) fn resolve_action(battle: &mut Battle, mut action: Action, mid_turn: bool) -> Resolved {
     let mut extra = None;
-    let action = resolve_action_parts(battle, action, mid_turn, &mut extra);
+    let speed = resolve_action_parts(battle, &mut action, mid_turn, &mut extra);
     let mut actions = extra.unwrap_or_default();
-    actions.push(action);
+    actions.push((action, speed));
     actions
 }
 
@@ -529,13 +576,13 @@ pub(crate) fn resolve_action(battle: &mut Battle, action: Action, mid_turn: bool
 /// is only made when there are some (most actions have none).
 fn resolve_action_parts(
     battle: &mut Battle,
-    mut action: Action,
+    action: &mut Action,
     mid_turn: bool,
-    extra: &mut Option<StackVec<Action, 4>>,
-) -> Action {
+    extra: &mut Option<Resolved>,
+) -> ActionSpeed {
     // Showdown `unshift`s each extra action (with its own extra ones), so
     // the last one resolved comes first.
-    let unshift = |extra: &mut Option<StackVec<Action, 4>>, resolved: StackVec<Action, 4>| {
+    let unshift = |extra: &mut Option<Resolved>, resolved: Resolved| {
         let actions = extra.get_or_insert_default();
         for &a in resolved.iter().rev() {
             actions.insert(0, a);
@@ -547,7 +594,7 @@ fn resolve_action_parts(
     }
     if !mid_turn {
         // `beforeTurnMove` is resolved first.
-        if let Some(before) = multiturn::before_turn_action(&action) {
+        if let Some(before) = multiturn::before_turn_action(action) {
             unshift(extra, resolve_action(battle, before, mid_turn));
         }
         // `megaEvo` (Sky Drop, which would stop it, is not in Gen 9).
@@ -563,7 +610,7 @@ fn resolve_action_parts(
             }
         }
         // `priorityChargeMove`, resolved (and unshifted) last.
-        if let Some(charge) = multiturn::priority_charge_action(&action) {
+        if let Some(charge) = multiturn::priority_charge_action(action) {
             unshift(extra, resolve_action(battle, charge, mid_turn));
         }
         // `runEvent('FractionalPriority', pokemon, null, move, 0)` (Quick
@@ -601,7 +648,7 @@ fn resolve_action_parts(
     }
     // The extra actions of Counter, Focus Punch, ... carry
     // the move and resolve a target the same way.
-    multiturn::resolve_target_loc(battle, &mut action);
+    multiturn::resolve_target_loc(battle, action);
     // Champions (`BattleQueue.resolveAction`): a non-Ghost's Curse
     // targets its user (`action.move.target = 'self'`), so the random
     // target it is given is the user (no draw), which becomes its
@@ -626,9 +673,8 @@ fn resolve_action_parts(
         }
     }
     // `action.originalTarget = pokemon.getAtLoc(targetLoc)`.
-    order::set_original_target(battle, &mut action);
-    get_action_speed(battle, &mut action);
-    action
+    order::set_original_target(battle, action);
+    get_action_speed(battle, action)
 }
 
 /// The priority and target type of the move action's `ActiveMove`
@@ -659,10 +705,12 @@ pub(crate) fn targets_self(battle: &Battle, move_id: MoveId, mon: Option<MonRef>
 ///
 /// A Pokémon whose slot is in `Battle::fresh_speeds` takes the speed it
 /// stored: computing it again gives the same speed and draws nothing.
-pub(crate) fn get_action_speed(battle: &mut Battle, action: &mut Action) {
+pub(crate) fn get_action_speed(battle: &mut Battle, action: &Action) -> ActionSpeed {
     let pos = action.mon.and_then(|m| position_of_mon(battle, m));
+    let mut priority = action.priority;
     if let (ActionKind::Move { move_id, target_loc, .. }, Some(_)) = (action.kind, action.mon) {
-        let (mut priority, target_type) = action_move(battle, action);
+        let target_type;
+        (priority, target_type) = action_move(battle, action);
         if let Some(user) = pos {
             // The move's own `onModifyPriority` (Grassy Glide), then
             // `runEvent('ModifyPriority', pokemon, target, move, priority)`
@@ -686,9 +734,8 @@ pub(crate) fn get_action_speed(battle: &mut Battle, action: &mut Action) {
                 }
             }
         }
-        action.priority = priority;
     }
-    action.speed = match action.mon {
+    let speed = match action.mon {
         Some(m) => match pos {
             Some(pos) if battle.fresh_speeds & (1 << (pos.side.index() * 2 + pos.slot as usize)) != 0 => {
                 let stored = battle.state.side(pos.side).team[pos.slot as usize].speed;
@@ -710,37 +757,41 @@ pub(crate) fn get_action_speed(battle: &mut Battle, action: &mut Action) {
         },
         None => 1,
     };
+    ActionSpeed { priority, speed }
 }
 
 /// Showdown's `addChoice`: resolve and append.
-pub(crate) fn add_choice(battle: &mut Battle, action: Action) {
+pub(crate) fn add_choice(battle: &mut Battle, mut action: Action) {
     let mut extra = None;
-    let action = resolve_action_parts(battle, action, false, &mut extra);
-    for &a in extra.iter().flat_map(|e| e.iter()) {
-        battle.queue.push(a);
+    let speed = resolve_action_parts(battle, &mut action, false, &mut extra);
+    for (a, speed) in extra.iter().flat_map(|e| e.iter()) {
+        battle.queue.push_with(a, *speed);
     }
-    battle.queue.push(action);
+    battle.queue.push_with(&action, speed);
 }
 
 /// Showdown's `insertChoice`: resolve and insert where the action would
 /// have been sorted, without re-sorting the rest. Among tied actions the
 /// position is random (a draw).
-pub(crate) fn insert_choice(battle: &mut Battle, action: Action, mid_turn: bool) {
+pub(crate) fn insert_choice(battle: &mut Battle, mut action: Action, mid_turn: bool) {
     let fresh = match action.mon {
         Some(mon) => update_speed_of(battle, mon),
         None => 0,
     };
-    let (extra, action) = super::with_fresh_speeds(battle, fresh, |battle| {
-        let mut extra = None;
-        let action = resolve_action_parts(battle, action, mid_turn, &mut extra);
-        (extra, action)
+    let mut extra = None;
+    let speed = super::with_fresh_speeds(battle, fresh, |battle| {
+        resolve_action_parts(battle, &mut action, mid_turn, &mut extra)
     });
     // The first of the actions in queue order.
-    let head = extra.as_ref().and_then(|e| e.first()).unwrap_or(&action);
+    let (head, head_speed) = match extra.as_ref().and_then(|e| e.first()) {
+        Some((a, speed)) => (a, *speed),
+        None => (&action, speed),
+    };
+    let head = head.sort_key_with(head_speed);
     let mut first = None;
     let mut last = None;
     for (i, current) in battle.queue.as_slice().iter().enumerate() {
-        let compared = head.compare(current);
+        let compared = head.cmp(&current.sort_key());
         if compared != Ordering::Greater && first.is_none() {
             first = Some(i);
         }
@@ -756,9 +807,12 @@ pub(crate) fn insert_choice(battle: &mut Battle, action: Action, mid_turn: bool)
             if first == last { first } else { battle.rng.random_range(first as u32, last as u32 + 1) as usize }
         }
     };
-    for (k, a) in extra.iter().flat_map(|e| e.iter()).chain([&action]).enumerate() {
-        battle.queue.insert(index + k, *a);
+    let mut index = index;
+    for (a, speed) in extra.iter().flat_map(|e| e.iter()) {
+        battle.queue.insert_with(index, a, *speed);
+        index += 1;
     }
+    battle.queue.insert_with(index, &action, speed);
 }
 
 /// Showdown's `queue.sort()`.

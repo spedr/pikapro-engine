@@ -34,7 +34,7 @@ use pikapro_data::{AbilityId, BoostId, Event, EventPrefix, MoveCategory, MoveDat
 use crate::battle::Battle;
 use crate::event::{BattleEvent, Cause, LineArg};
 use crate::format::Mechanics;
-use crate::resolve::events::{self, Effect, EventCtx, Relay};
+use crate::resolve::events::{self, Effect, EventCtx, Relay, RelayId};
 use crate::resolve::status::poisoned;
 use crate::resolve::{actor, boosts, damage_by, manipulation, queue, status};
 use crate::state::{PokemonState, Position, Status, Terrain, Weather};
@@ -613,13 +613,13 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
 
         // Scrappy: Intimidate's Attack drop fails.
         (a::SCRAPPY, Event::TryBoost, On) => {
-            let Relay::Boosts(mut b) = ev.relay else { return None };
+            let mut b = ev.boosts()?;
             if ev.effect != Effect::Ability(a::INTIMIDATE) || b.get(BoostId::Atk).unwrap_or(0) == 0 {
                 return None;
             }
             b.delete(BoostId::Atk);
             fail_unboost(battle, holder, ability, BoostId::Atk.id());
-            Some(Relay::Boosts(b))
+            Some(ev.relay_boosts(b))
         }
         // Mind's Eye: accuracy can't be lowered by others (the message only
         // for an effect without secondaries).
@@ -627,7 +627,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             if ev.source == Some(holder) {
                 return None;
             }
-            let Relay::Boosts(mut b) = ev.relay else { return None };
+            let mut b = ev.boosts()?;
             if b.get(BoostId::Accuracy).unwrap_or(0) >= 0 {
                 return None;
             }
@@ -635,7 +635,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             if !events::effect_has_secondaries(battle, ev.effect) {
                 fail_unboost(battle, holder, ability, BoostId::Accuracy.id());
             }
-            Some(Relay::Boosts(b))
+            Some(ev.relay_boosts(b))
         }
         // Eelevate (`onSourceAfterFaint`): knocking out Pokémon with a move
         // raises the holder's best stat by the number of them.
@@ -655,7 +655,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
 
         // Sand Force and Sand Rush: no sandstorm damage.
         (a::SAND_FORCE | a::SAND_RUSH, Event::Immunity, On) => {
-            if ev.relay == Relay::Id("sandstorm") {
+            if ev.relay == Relay::Id(RelayId::Sandstorm) {
                 Some(Relay::False)
             } else {
                 None
@@ -792,7 +792,7 @@ fn unaware(battle: &Battle, ev: &mut EventCtx<'_>, holder: Position) -> Option<R
     if pokemon == holder {
         return None;
     }
-    let Relay::Boosts(mut b) = ev.relay else { return None };
+    let mut b = ev.boosts()?;
     let active_pokemon = battle.active_move.map(|(user, _)| user);
     let active_target = battle.move_state.active_target;
     let mut changed = false;
@@ -808,7 +808,7 @@ fn unaware(battle: &Battle, ev: &mut EventCtx<'_>, holder: Position) -> Option<R
         }
         changed = true;
     }
-    changed.then_some(Relay::Boosts(b))
+    changed.then(|| ev.relay_boosts(b))
 }
 
 #[cfg(test)]

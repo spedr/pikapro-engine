@@ -912,7 +912,8 @@ fn instruct(battle: &mut Battle, target: Position, user: Position) -> Outcome {
     battle.emit(BattleEvent::MoveSingleTurn { target: t, move_id: ids::INSTRUCT, of: Some(of) });
     let kind = ActionKind::Move { slot: slot.unwrap_or(0) as u8, move_id: last, target_loc, gimmick: None };
     let action = Action::new(kind, Some(mon_ref(battle, target)));
-    let action = queue::resolve_action(battle, action, false)[0];
+    let (mut action, speed) = queue::resolve_action(battle, action, false)[0];
+    action.set_speed(speed);
     battle.queue.insert(0, Action { order: 3, source_effect: None, ..action });
     Outcome::Succeeded
 }

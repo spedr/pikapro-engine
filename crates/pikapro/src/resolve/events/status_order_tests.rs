@@ -209,7 +209,7 @@ fn status_handler_lists_and_tie_draws_match_showdown() {
                                 let relay = if event == Event::SetStatus {
                                     Relay::Status(StatusId::Sleep)
                                 } else {
-                                    Relay::Id("flinch")
+                                    Relay::Id(RelayId::Flinch)
                                 };
                                 let mut ev = EventCtx::new(
                                     event,

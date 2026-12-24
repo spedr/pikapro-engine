@@ -16,7 +16,7 @@ use super::{ability_state, ability_state_mut, mon, mon_mut};
 use crate::battle::Battle;
 use crate::event::{BattleEvent, Cause, DamageSource, EffectName, LineArg};
 use crate::format::Mechanics;
-use crate::resolve::events::{self, Condition, Effect, EventCtx, Relay};
+use crate::resolve::events::{self, Condition, Effect, EventCtx, Relay, RelayId};
 use crate::resolve::{abilities, actor, boosts, forme, manipulation};
 use crate::state::{PokemonState, Position, Terrain, Volatiles, Weather};
 
@@ -162,7 +162,7 @@ pub(super) fn run(
         }
         (a::SHIELDS_DOWN, Event::TryAddVolatile, On) => {
             let m = mon(battle, holder);
-            if m.species != s::MINIOR_METEOR || transformed(m) || ev.relay != Relay::Id("yawn") {
+            if m.species != s::MINIOR_METEOR || transformed(m) || ev.relay != Relay::Id(RelayId::Yawn) {
                 return Some(None);
             }
             immune(battle, holder, a::SHIELDS_DOWN);

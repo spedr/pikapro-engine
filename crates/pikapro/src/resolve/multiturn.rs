@@ -31,7 +31,7 @@
 use pikapro_data::gen9::moves as ids;
 use pikapro_data::{MoveCategory, MoveData, MoveFlags, MoveId, StatBoosts, StatusId, Type};
 
-use super::events::{EventCtx, Relay};
+use super::events::{EventCtx, Relay, RelayId};
 use super::handlers::{Callback, Handler, Handlers, Holder, sub_order, vol};
 use super::queue::{Action, ActionKind, MonRef};
 use super::targeting::{self, Loc};
@@ -442,7 +442,7 @@ pub(crate) fn dig_immunity(
     ev: &mut super::events::EventCtx<'_>,
     _: &Handler,
 ) -> Option<super::events::Relay> {
-    matches!(ev.relay, super::events::Relay::Id("sandstorm" | "hail")).then_some(super::events::Relay::False)
+    matches!(ev.relay, Relay::Id(RelayId::Sandstorm | RelayId::Hail)).then_some(super::events::Relay::False)
 }
 
 // ---------------------------------------------------------------------
@@ -768,7 +768,7 @@ pub(crate) fn before_move_callback(battle: &mut Battle, user: Position, move_id:
 /// not flinch. Collected even for other volatiles, before the ability
 /// and item, so their ties are sorted before any handler can stop it.
 pub(crate) fn focus_punch_try_add_volatile(_: &mut Battle, ev: &mut EventCtx<'_>, _: &Handler) -> Option<Relay> {
-    (ev.relay == Relay::Id("flinch")).then_some(Relay::Null)
+    (ev.relay == Relay::Id(RelayId::Flinch)).then_some(Relay::Null)
 }
 
 /// `runEvent('Hit')` on a target of a move: a hit (not by a status move)
@@ -1404,7 +1404,8 @@ fn future_move_hit(battle: &mut Battle, target: Position, fm: FutureMove) {
     battle.move_state.hit_number = 1;
     let user = source_pos.unwrap_or(Position::new(SideId::P1, MAX_ACTIVE as u8));
     let targets: super::targeting::Targets = [target].into_iter().collect();
-    let primary = super::conditions::try_primary_hit(battle, &targets, user, fm.move_id, &data, |battle, t| {
+    let mut primary = super::conditions::PrimaryHit::default();
+    super::conditions::try_primary_hit(battle, &targets, user, fm.move_id, &data, &mut primary, |battle, t| {
         // In half points.
         super::moves::roll_damage(battle, damage_pos, t, fm.move_id, &data, false, false, 1).map(|d| 2 * d)
     });

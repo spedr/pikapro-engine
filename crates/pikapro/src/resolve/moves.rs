@@ -453,7 +453,8 @@ pub(super) fn use_move(
         no_target(battle);
         return false;
     };
-    let (targets, retarget) = targeting::get_move_targets(battle, user, data, target);
+    let mut targets = Targets::new();
+    let retarget = targeting::get_move_targets(battle, user, data, target, &mut targets);
     if let Some(t) = retarget {
         let t = actor(battle, t);
         battle.flush_rng_trace();
@@ -1025,8 +1026,14 @@ fn move_hit_loop(
         // active) and `checkFainted` has not cleared its status, so a
         // fainted frozen target's `frz` handler takes part in the
         // `speedSort` and its ties.
-        let hit: Targets =
-            if order::smart_target(battle) { *targets } else { last_hit.hits.iter().map(|&(t, _)| t).collect() };
+        let mut hit = Targets::new();
+        if order::smart_target(battle) {
+            hit = *targets;
+        } else {
+            for &(t, _) in last_hit.hits.iter() {
+                hit.push(t);
+            }
+        }
         let mut relays = [events::Relay::True; 4];
         let n = hit.len();
         events::run_event_multi(
@@ -1292,13 +1299,14 @@ fn spread_move_hit(
     let typeless = move_id == ids::STRUGGLE;
     // A substitute's `onTryPrimaryHit` calls `getDamage`: `false` (immune)
     // fails like `undefined`.
-    let primary = conditions::try_primary_hit(battle, targets, user, move_id, data, |battle, t| {
+    let mut primary = conditions::PrimaryHit::default();
+    conditions::try_primary_hit(battle, targets, user, move_id, data, &mut primary, |battle, t| {
         if !damage_immunity(battle, t, move_id, data) {
             return None;
         }
         get_damage(battle, user, t, move_id, data, spread, typeless, hit)
     });
-    let mut targets = primary.hit;
+    let targets = &mut primary.hit;
     // The damage dealt to each target (a number in Showdown).
     let mut dealt_to = [None::<u16>; 4];
     // Damage is `undefined` for status moves and Pollen Puff on an ally.
@@ -1354,11 +1362,11 @@ fn spread_move_hit(
             multiturn::damaged(battle, t, user, data, dealt);
         }
     }
-    let all = targets;
-    let (kept, not_fail) = run_move_effects(battle, &targets, user, move_id, data, damaging);
+    let mut kept = Targets::new();
+    let not_fail = run_move_effects(battle, targets, user, move_id, data, damaging, &mut kept);
     last_hit.hits.clear();
     for &t in kept.iter() {
-        let i = all.iter().position(|&a| a == t).expect("kept targets come from the hit's targets");
+        let i = targets.iter().position(|&a| a == t).expect("kept targets come from the hit's targets");
         last_hit.hits.push((t, dealt_to[i]));
     }
     last_hit.substitute.clear();
@@ -1400,7 +1408,7 @@ fn spread_move_hit(
         let mut damaged = Targets::new();
         let mut relays = [events::Relay::Num(0); 4];
         for &t in targets.iter() {
-            let i = all.iter().position(|&a| a == t).expect("kept targets come from the hit's targets");
+            let i = primary.hit.iter().position(|&a| a == t).expect("kept targets come from the hit's targets");
             if let Some(d) = dealt_to[i] {
                 relays[damaged.len()] = events::Relay::Num(d as i32);
                 damaged.push(t);
@@ -1551,11 +1559,11 @@ fn has_self(move_id: MoveId, data: &MoveData) -> bool {
 }
 
 /// Showdown's `runMoveEffects`: a move's primary effects on each target, in
-/// Showdown's order. Returns the targets it did not fail on, and whether
-/// some target's result was `NOT_FAIL` (Heal Pulse at full HP, Ally Switch,
-/// Pollen Puff on a healthy ally), which drops the target but does not fail
-/// the hit. `damaging` is whether the targets took damage (a number) this
-/// hit.
+/// Showdown's order. Adds the targets it did not fail on to `kept`, and
+/// returns whether some target's result was `NOT_FAIL` (Heal Pulse at full
+/// HP, Ally Switch, Pollen Puff on a healthy ally), which drops the target
+/// but does not fail the hit. `damaging` is whether the targets took damage
+/// (a number) this hit.
 fn run_move_effects(
     battle: &mut Battle,
     targets: &Targets,
@@ -1563,8 +1571,8 @@ fn run_move_effects(
     move_id: MoveId,
     data: &MoveData,
     damaging: bool,
-) -> (Targets, bool) {
-    let mut kept = Targets::new();
+    kept: &mut Targets,
+) -> bool {
     let mut not_fail = false;
     let mut did_anything = Outcome::Undefined;
     // Whether the move still switches its user out (Parting Shot's `onHit`
@@ -1677,7 +1685,7 @@ fn run_move_effects(
     } else if self_switch {
         switching::self_switch(battle, user, move_id);
     }
-    (kept, not_fail)
+    not_fail
 }
 
 /// An effect's result in `runMoveEffects`, ordered as Showdown's

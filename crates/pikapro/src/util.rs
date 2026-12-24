@@ -30,6 +30,13 @@ impl<T: Copy + Default, const N: usize> StackVec<T, N> {
         StackVec { items: [T::default(); N], len: 0 }
     }
 
+    /// An empty vector, its places holding `filler`: [`StackVec::new`] for a
+    /// constant.
+    pub(crate) const fn empty_of(filler: T) -> Self {
+        const { assert!(N <= u8::MAX as usize) };
+        StackVec { items: [filler; N], len: 0 }
+    }
+
     /// Appends `item`. Panics if full: capacities are fixed by game rules, so
     /// overflowing one is a logic error, not a runtime condition.
     #[inline]
@@ -85,10 +92,19 @@ impl<T: Copy + Default, const N: usize> StackVec<T, N> {
 
     /// Inserts `item` at `index`, shifting later elements right.
     pub fn insert(&mut self, index: usize, item: T) {
+        *self.insert_slot(index) = item;
+    }
+
+    /// Shifts the elements from `index` on right and returns the place for a
+    /// new one there, which holds an unspecified value until it is written.
+    #[inline]
+    pub(crate) fn insert_slot(&mut self, index: usize) -> &mut T {
         let len = self.len as usize;
         assert!(index <= len, "insert index {index} out of bounds (len {len})");
-        self.push(item);
-        self.items[index..=len].rotate_right(1);
+        assert!(len < N, "StackVec capacity {N} exceeded");
+        self.items.copy_within(index..len, index + 1);
+        self.len += 1;
+        &mut self.items[index]
     }
 
     /// Removes and returns the element at `index`, shifting later elements left.

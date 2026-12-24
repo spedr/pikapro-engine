@@ -16,7 +16,7 @@ use crate::battle::Battle;
 use crate::event::{BattleEvent, Cause, EffectName, LineArg};
 use crate::resolve::abilities;
 use crate::resolve::events::effect_has_secondaries;
-use crate::resolve::events::{Boosts, Condition, Effect, EventCtx, Relay};
+use crate::resolve::events::{Boosts, Condition, Effect, EventCtx, Relay, RelayId};
 use crate::resolve::{actor, boosts, conditions, manipulation, status, volatiles};
 use crate::state::{Position, Status, Volatiles, Weather};
 
@@ -111,26 +111,36 @@ pub(super) fn try_add_volatile(
     let target = ev.target_pos()?;
     let Relay::Id(id) = ev.relay else { return None };
     match (ability, ev.prefix) {
-        (a::INNER_FOCUS, On) => (id == "flinch").then_some(Relay::Null),
-        (a::OWN_TEMPO, On) => (id == "confusion").then_some(Relay::Null),
-        (a::INSOMNIA | a::VITAL_SPIRIT | a::PURIFYING_SALT, On) if id == "yawn" => {
+        (a::INNER_FOCUS, On) => (id == RelayId::Flinch).then_some(Relay::Null),
+        (a::OWN_TEMPO, On) => (id == RelayId::Confusion).then_some(Relay::Null),
+        (a::INSOMNIA | a::VITAL_SPIRIT | a::PURIFYING_SALT, On) if id == RelayId::Yawn => {
             immune(battle, target, ability);
             Some(Relay::Null)
         }
-        (a::LEAF_GUARD, On) if id == "yawn" && sunny(battle, target) => {
+        (a::LEAF_GUARD, On) if id == RelayId::Yawn && sunny(battle, target) => {
             immune(battle, target, ability);
             Some(Relay::Null)
         }
-        (a::SWEET_VEIL, Ally) if id == "yawn" => {
+        (a::SWEET_VEIL, Ally) if id == RelayId::Yawn => {
             block(battle, target, ability, holder);
             Some(Relay::Null)
         }
-        (a::FLOWER_VEIL, Ally) if id == "yawn" && grass(battle, target) => {
+        (a::FLOWER_VEIL, Ally) if id == RelayId::Yawn && grass(battle, target) => {
             block(battle, target, ability, holder);
             Some(Relay::Null)
         }
         // The mental volatiles; announced when a move causes them.
-        (a::AROMA_VEIL, Ally) if matches!(id, "attract" | "disable" | "encore" | "healblock" | "taunt" | "torment") => {
+        (a::AROMA_VEIL, Ally)
+            if matches!(
+                id,
+                RelayId::Attract
+                    | RelayId::Disable
+                    | RelayId::Encore
+                    | RelayId::HealBlock
+                    | RelayId::Taunt
+                    | RelayId::Torment
+            ) =>
+        {
             if ev.effect.is_move() {
                 block(battle, target, ability, holder);
             }
@@ -144,9 +154,9 @@ pub(super) fn try_add_volatile(
 pub(super) fn immunity(ev: &mut EventCtx<'_>, ability: AbilityId) -> Option<Relay> {
     let Relay::Id(id) = ev.relay else { return None };
     let immune = match ability {
-        a::MAGMA_ARMOR => id == "frz",
-        a::OVERCOAT => matches!(id, "sandstorm" | "hail" | "powder"),
-        a::OBLIVIOUS => id == "attract",
+        a::MAGMA_ARMOR => id == RelayId::Frz,
+        a::OVERCOAT => matches!(id, RelayId::Sandstorm | RelayId::Hail | RelayId::Powder),
+        a::OBLIVIOUS => id == RelayId::Attract,
         _ => false,
     };
     immune.then_some(Relay::False)
@@ -282,7 +292,7 @@ pub(super) fn try_boost(
 ) -> Option<Relay> {
     use EventPrefix::{Ally, On};
     let target = ev.target_pos()?;
-    let Relay::Boosts(mut b) = ev.relay else { return None };
+    let mut b = ev.boosts()?;
     let source = ev.source;
     let by_self = source == Some(target);
     let effect = ev.effect;
@@ -309,7 +319,7 @@ pub(super) fn try_boost(
                     fail_unboost(battle, target, Some(id.id()), ability);
                 }
             }
-            Some(Relay::Boosts(b))
+            Some(ev.relay_boosts(b))
         }
         // Every drop.
         (a::CLEAR_BODY | a::WHITE_SMOKE | a::FULL_METAL_BODY, On) => {
@@ -319,7 +329,7 @@ pub(super) fn try_boost(
             if delete_drops(&mut b) && !secondaries && !octolock {
                 fail_unboost(battle, target, None, ability);
             }
-            Some(Relay::Boosts(b))
+            Some(ev.relay_boosts(b))
         }
         // Intimidate's Attack drop.
         (a::INNER_FOCUS | a::OBLIVIOUS | a::OWN_TEMPO, On) => {
@@ -328,7 +338,7 @@ pub(super) fn try_boost(
             }
             b.delete(BoostId::Atk);
             fail_unboost(battle, target, Some(BoostId::Atk.id()), ability);
-            Some(Relay::Boosts(b))
+            Some(ev.relay_boosts(b))
         }
         // Priority 2: Intimidate raises Attack instead.
         (a::GUARD_DOG, On) => {
@@ -338,7 +348,7 @@ pub(super) fn try_boost(
             b.delete(BoostId::Atk);
             let atk = StatBoosts::new([1, 0, 0, 0, 0, 0, 0]);
             boosts::boost_from(battle, target, atk, Some(target), Effect::Ability(ability), false, true);
-            Some(Relay::Boosts(b))
+            Some(ev.relay_boosts(b))
         }
         // Each drop (not at -6 already) goes back to its source.
         (a::MIRROR_ARMOR, On) => {
@@ -361,7 +371,7 @@ pub(super) fn try_boost(
                     boosts::boost_from(battle, source, reflected, Some(target), Effect::Ability(ability), true, false);
                 }
             }
-            Some(Relay::Boosts(b))
+            Some(ev.relay_boosts(b))
         }
         // A Grass ally's drops caused by someone else.
         (a::FLOWER_VEIL, Ally) => {
@@ -371,7 +381,7 @@ pub(super) fn try_boost(
             if delete_drops(&mut b) && !secondaries {
                 block(battle, target, ability, holder);
             }
-            Some(Relay::Boosts(b))
+            Some(ev.relay_boosts(b))
         }
         _ => None,
     }
@@ -379,12 +389,12 @@ pub(super) fn try_boost(
 
 /// `onChangeBoost`: Contrary reverses the changes, Simple doubles them.
 pub(super) fn change_boost(ev: &mut EventCtx<'_>, ability: AbilityId) -> Option<Relay> {
-    let Relay::Boosts(mut b) = ev.relay else { return None };
+    let mut b = ev.boosts()?;
     let (named, n) = entries(&b);
     for &(id, v) in &named[..n] {
         b.set(id, if ability == a::CONTRARY { -v } else { v.saturating_mul(2) });
     }
-    Some(Relay::Boosts(b))
+    Some(ev.relay_boosts(b))
 }
 
 /// Competitive and Defiant's `onAfterEachBoost`: a stat lowered by a foe
@@ -399,7 +409,7 @@ pub(super) fn after_each_boost(
     if source.side == holder.side {
         return None;
     }
-    let Relay::Boosts(b) = ev.relay else { return None };
+    let b = ev.boosts()?;
     if b.iter().any(|(_, v)| v < 0) {
         let raise = if ability == a::COMPETITIVE {
             StatBoosts::new([0, 0, 2, 0, 0, 0, 0])
@@ -413,7 +423,7 @@ pub(super) fn after_each_boost(
 
 /// Rattled's `onAfterBoost`: Intimidate lowering Attack raises Speed.
 pub(super) fn rattled_after_boost(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position) -> Option<Relay> {
-    let Relay::Boosts(b) = ev.relay else { return None };
+    let b = ev.boosts()?;
     if ev.effect == Effect::Ability(a::INTIMIDATE) && b.get(BoostId::Atk).is_some_and(|v| v != 0) {
         boost(battle, holder, StatBoosts::new([0, 0, 0, 0, 1, 0, 0]), ev.source, a::RATTLED);
     }

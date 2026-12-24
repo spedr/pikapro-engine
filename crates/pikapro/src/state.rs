@@ -535,7 +535,7 @@ impl Volatiles {
 /// Turn counters and data of the volatiles in [`Volatiles`] (Showdown's
 /// per-volatile `effectState`). Meaningful only while the volatile's bit is
 /// set.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VolatileCounters {
     /// Confusion's `time`: checks left, counted down before each move.
     pub confusion: u8,
@@ -769,11 +769,115 @@ pub struct VolatileCounters {
     pub gem: u8,
 }
 
+impl VolatileCounters {
+    /// Every counter as it is when a Pokémon switches in.
+    ///
+    /// Written out, and not derived: a constant is copied as a whole,
+    /// where a derived default is put together field by field and then
+    /// copied, which the CPU can't do before the writes have reached the
+    /// cache.
+    const NEW: VolatileCounters = VolatileCounters {
+        confusion: 0,
+        must_recharge: 0,
+        taunt: 0,
+        encore: 0,
+        encore_move: MoveId(0),
+        disable: 0,
+        disable_move: MoveId(0),
+        fury_cutter: 0,
+        fury_cutter_duration: 0,
+        hurt_this_turn: false,
+        stats_lowered_this_turn: false,
+        damaged_by: 0,
+        settled: false,
+        move_this_turn: MoveResult::Undefined,
+        move_last_turn: MoveResult::Undefined,
+        times_attacked: 0,
+        two_turn: 0,
+        charge_move: MoveId(0),
+        charging: 0,
+        charge_target_loc: 0,
+        locked_move: 0,
+        locked_true_duration: 0,
+        locked_move_id: MoveId(0),
+        uproar: 0,
+        rollout: 0,
+        rollout_hits: 0,
+        priority_charge: MoveId(0),
+        lost_focus: false,
+        counter_slot: None,
+        counter_damage: 0,
+        mirror_coat_slot: None,
+        mirror_coat_damage: 0,
+        substitute_hp_halves: 0,
+        partially_trapped: 0,
+        partially_trapped_move: MoveId(0),
+        partially_trapped_by: (SideId::P1, 0),
+        trapped_by: (SideId::P1, 0),
+        leech_seed_slot: Position::new(SideId::P1, 0),
+        yawn: 0,
+        yawn_source: Position::new(SideId::P1, 0),
+        perish_song: 0,
+        attract_by: (SideId::P1, 0),
+        syrup_bomb: 0,
+        syrup_bomb_by: (SideId::P1, 0),
+        octolock_by: (SideId::P1, 0),
+        throat_chop: 0,
+        heal_block: 0,
+        magnet_rise: 0,
+        destiny_bond_ko_by: None,
+        types: None,
+        added_type: None,
+        apparent_types: None,
+        type_unknown: false,
+        attacked_by: 0,
+        last_move_used: None,
+        stockpile_layers: 0,
+        stockpile_def: 0,
+        stockpile_spd: 0,
+        dragon_cheer_dragon: false,
+        lock_on: None,
+        lock_on_turns: 0,
+        sparkling_aria: false,
+        stats_raised_this_turn: false,
+        helping_hand: 0,
+        redirect_order: 0,
+        ally_switch: 0,
+        ally_switch_counter: 0,
+        transform: None,
+        mimic_slot: 0,
+        mimic_original: MoveSlot::EMPTY,
+        apparent_type_stale: false,
+        tera_apparent: false,
+        ability_order: 0,
+        item_order: 0,
+        choice_lock: MoveId(0),
+        ability_state: AbilityState::NEW,
+        item_state: ItemState::NEW,
+        hurt_hp: 0,
+        bound_divisor: 0,
+        metronome_move: None,
+        metronome_count: 0,
+        paradox_stat: 0,
+        paradox_booster: false,
+        commanded_by: None,
+        micle_berry: 0,
+        gem: 0,
+    };
+}
+
+impl Default for VolatileCounters {
+    #[inline]
+    fn default() -> VolatileCounters {
+        VolatileCounters::NEW
+    }
+}
+
 /// Showdown's `abilityState` beyond its `effectOrder`
 /// ([`VolatileCounters::ability_order`]): each ability's own data. Reset
 /// when the Pokémon switches in and when its ability changes
 /// (`set_ability`), not when it leaves the field.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AbilityState {
     // Abilities and items.
     /// `abilityState.ending`: the ability is being removed (Neutralizing
@@ -825,12 +929,41 @@ pub struct AbilityState {
     pub cud_chew_counter: u8,
 }
 
+impl AbilityState {
+    /// The state of an ability that has done nothing yet.
+    const NEW: AbilityState = AbilityState {
+        ending: false,
+        unnerved: false,
+        fallen: 0,
+        busted: false,
+        seek: false,
+        embodied: false,
+        resisted: false,
+        slow_start: 0,
+        choice_lock: None,
+        checked: None,
+        type_changed: false,
+        opportunist: None,
+        gluttony: false,
+        berry_weaken: false,
+        cud_chew_berry: None,
+        cud_chew_counter: 0,
+    };
+}
+
+impl Default for AbilityState {
+    #[inline]
+    fn default() -> AbilityState {
+        AbilityState::NEW
+    }
+}
+
 /// Showdown's `itemState` beyond its `effectOrder`
 /// ([`VolatileCounters::item_order`]): each item's own data. Reset when the
 /// Pokémon switches in and when its item changes or is used up
 /// (`set_item`, `take_item`, `use_item`, `eat_item`), not when it leaves
 /// the field.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ItemState {
     // Held items that stay held.
     /// Utility Umbrella's `inactive`: its `End` ran, so its next `Update`
@@ -852,6 +985,26 @@ pub struct ItemState {
     pub mirror_herb_keys: u8,
     /// Booster Energy's `effectState.started` (its `onStart` ran).
     pub booster_started: bool,
+}
+
+impl ItemState {
+    /// The state of an item that has done nothing yet.
+    const NEW: ItemState = ItemState {
+        umbrella_inactive: false,
+        white_herb: 0,
+        eject: false,
+        mirror_herb_ready: false,
+        mirror_herb_boosts: pikapro_data::StatBoosts::NONE,
+        mirror_herb_keys: 0,
+        booster_started: false,
+    };
+}
+
+impl Default for ItemState {
+    #[inline]
+    fn default() -> ItemState {
+        ItemState::NEW
+    }
 }
 
 /// What Transform replaces and switching out restores (Showdown's
@@ -990,7 +1143,7 @@ impl SwitchFlag {
 }
 
 /// One move slot of a Pokémon (Showdown's `moveSlot`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MoveSlot {
     /// The move in the slot.
     pub id: MoveId,
@@ -1006,6 +1159,18 @@ pub struct MoveSlot {
     /// (Curse from a non-Ghost: `self`), and Transform copies the slot's.
     /// Requests and choice validation read it.
     pub target: Option<MoveTarget>,
+}
+
+impl MoveSlot {
+    /// A slot without a move.
+    const EMPTY: MoveSlot = MoveSlot { id: MoveId(0), pp: 0, max_pp: 0, disabled: false, target: None };
+}
+
+impl Default for MoveSlot {
+    #[inline]
+    fn default() -> MoveSlot {
+        MoveSlot::EMPTY
+    }
 }
 
 /// Showdown's staleness values, which its Endless Battle Clause reads

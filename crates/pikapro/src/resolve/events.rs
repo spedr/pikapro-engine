@@ -84,8 +84,9 @@ pub(crate) enum Relay {
     /// 0 is falsy.
     Num(i32),
     /// Stat-stage changes (`ChangeBoost`, `TryBoost`, `AfterEachBoost`,
-    /// `AfterBoost`) or stages (`ModifyBoost`). An object: always truthy.
-    Boosts(Boosts),
+    /// `AfterBoost`) or stages (`ModifyBoost`): the event's
+    /// [`EventCtx::boosts`]. An object: always truthy.
+    Boosts,
     /// A status (`SetStatus`, `AfterSetStatus`).
     Status(StatusId),
     /// An item (`TakeItem`, `UseItem`, `TryEatItem`, `EatItem`, ...).
@@ -94,7 +95,7 @@ pub(crate) enum Relay {
     Ability(AbilityId),
     /// A condition by Showdown ID (`TryAddVolatile`, `Immunity` for a
     /// status or `sandstorm`, ...).
-    Id(&'static str),
+    Id(RelayId),
     /// `ModifySecondaries`: the move's secondaries that still apply (bit
     /// `i` for the `i`-th one rolled, `secondaries::ordered`: with Fling,
     /// the pushed flinch is bit 0).
@@ -103,19 +104,75 @@ pub(crate) enum Relay {
     Pokemon(Position),
 }
 
+/// A relay fits a register, as most events only pass it through. (Returned in
+/// memory, its two parts are written and then copied at once, which the CPU
+/// can only do when the writes have reached the cache.)
+const _: () = assert!(size_of::<Relay>() <= 8 && size_of::<Option<Relay>>() <= 8);
+
+/// The Showdown ID a [`Relay::Id`] holds, as far as a handler asks: each ID
+/// one compares with has a variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RelayId {
+    Attract,
+    Confusion,
+    Disable,
+    Encore,
+    Flinch,
+    Frz,
+    Hail,
+    HealBlock,
+    Powder,
+    Sandstorm,
+    Taunt,
+    Torment,
+    Yawn,
+    /// Any other ID: no handler asks for it.
+    Other,
+}
+
+impl RelayId {
+    /// The variant for the Showdown ID `id`.
+    #[inline]
+    const fn of(id: &str) -> RelayId {
+        match id.as_bytes() {
+            b"attract" => RelayId::Attract,
+            b"confusion" => RelayId::Confusion,
+            b"disable" => RelayId::Disable,
+            b"encore" => RelayId::Encore,
+            b"flinch" => RelayId::Flinch,
+            b"frz" => RelayId::Frz,
+            b"hail" => RelayId::Hail,
+            b"healblock" => RelayId::HealBlock,
+            b"powder" => RelayId::Powder,
+            b"sandstorm" => RelayId::Sandstorm,
+            b"taunt" => RelayId::Taunt,
+            b"torment" => RelayId::Torment,
+            b"yawn" => RelayId::Yawn,
+            _ => RelayId::Other,
+        }
+    }
+}
+
 impl Relay {
+    /// The condition with the Showdown ID `id`.
+    #[inline]
+    pub(crate) fn id(id: &'static str) -> Relay {
+        Relay::Id(RelayId::of(id))
+    }
+
     /// JavaScript truthiness.
     #[inline(always)]
     pub(crate) fn is_truthy(self) -> bool {
         match self {
             Relay::True
-            | Relay::Boosts(_)
+            | Relay::Boosts
             | Relay::Status(_)
             | Relay::Item(_)
             | Relay::Ability(_)
             | Relay::Secondaries(_)
+            // (An ID is never empty.)
+            | Relay::Id(_)
             | Relay::Pokemon(_) => true,
-            Relay::Id(id) => !id.is_empty(),
             Relay::Num(n) => n != 0,
             Relay::False | Relay::Null => false,
         }
@@ -149,6 +206,9 @@ pub(crate) struct Boosts {
 }
 
 impl Boosts {
+    /// No change to any stat.
+    pub(crate) const NONE: Boosts = Boosts { changes: StatBoosts::NONE, keys: 0 };
+
     /// The object for `changes` (naming its non-zero stats).
     pub(crate) fn new(changes: StatBoosts) -> Boosts {
         let mut keys = 0;
@@ -317,6 +377,8 @@ pub(crate) struct EventCtx<'m> {
     /// The type an `Effectiveness` handler is asked about (Showdown passes
     /// it as the event's source).
     pub ty: Option<Type>,
+    /// What [`Relay::Boosts`] stands for.
+    pub boosts: Boosts,
     mv: MoveArg<'m>,
 }
 
@@ -331,8 +393,35 @@ impl<'m> EventCtx<'m> {
             relay,
             modifier: 4096,
             ty: None,
+            boosts: Boosts::NONE,
             mv: MoveArg::None,
         }
+    }
+
+    /// An event on a Pokémon whose relay is a boosts object.
+    pub(crate) fn with_boosts(
+        event: Event,
+        target: Position,
+        source: Option<Position>,
+        effect: Effect,
+        boosts: Boosts,
+    ) -> Self {
+        let mut ev = EventCtx::new(event, Target::Pokemon(target), source, effect, Relay::Boosts);
+        ev.boosts = boosts;
+        ev
+    }
+
+    /// The relay, if it is a boosts object.
+    #[inline]
+    pub(crate) fn boosts(&self) -> Option<Boosts> {
+        (self.relay == Relay::Boosts).then_some(self.boosts)
+    }
+
+    /// The relay of a handler that returns `boosts`.
+    #[inline]
+    pub(crate) fn relay_boosts(&mut self, boosts: Boosts) -> Relay {
+        self.boosts = boosts;
+        Relay::Boosts
     }
 
     /// The same event with the active move's data (the move `effect` is).
@@ -409,7 +498,7 @@ impl<'m> EventCtx<'m> {
 /// The fields of Showdown's `ActiveMove` that abilities and items read or
 /// set, for the move being used (`Battle::move_state`). Reset whenever a
 /// move becomes the active move.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct MoveState {
     // Shared by many abilities and items.
     /// `move.ignoreAbility` (Mold Breaker, Teravolt, Turboblaze): the
@@ -527,6 +616,56 @@ pub(crate) struct MoveState {
     /// fixed by its `onModifyMove` and shifted off one per hit, so a status
     /// inflicted mid-move changes nothing.
     pub beat_up: StackVec<pikapro_data::SpeciesId, 6>,
+}
+
+impl MoveState {
+    /// The state of a move that has done nothing yet.
+    ///
+    /// Written out, as [`VolatileCounters`](crate::state::VolatileCounters)'
+    /// one: each move starts with a copy.
+    const NEW: MoveState = MoveState {
+        ignore_ability: false,
+        infiltrates: false,
+        bypass_sub: false,
+        active_target: None,
+        hit: [MoveHitData { crit: false, type_mod: 0 }; 4],
+        has_sheer_force: false,
+        ignore_accuracy: false,
+        ignore_evasion: false,
+        chance_doublings: 0,
+        hit_number: 0,
+        ruined: [None; 4],
+        aura_booster: None,
+        has_aura_break: false,
+        category: None,
+        ty: None,
+        type_changer: None,
+        ignore_immunity_fighting_normal: false,
+        added_flinch: false,
+        spread_hit: false,
+        parental_bond: false,
+        bypass_protect: 0,
+        bypass_ability: None,
+        has_bounced: false,
+        is_external: false,
+        total_damage: 0,
+        last_damage: [0; 4],
+        accuracy_true: false,
+        tracks_target: false,
+        no_multiaccuracy: false,
+        total_damage_of: (MoveId(0), 0),
+        fling: None,
+        smart_hit_target: None,
+        stellar_boosted: false,
+        beat_up: StackVec::empty_of(pikapro_data::SpeciesId(0)),
+    };
+}
+
+impl Default for MoveState {
+    #[inline]
+    fn default() -> MoveState {
+        MoveState::NEW
+    }
 }
 
 /// Showdown's `moveHitData` for one target.
@@ -1154,7 +1293,7 @@ pub(crate) fn run_event(battle: &mut Battle, ev: &mut EventCtx<'_>, own: Option<
 
 /// [`run_event`] past the event filter.
 #[inline(never)]
-fn run_event_unfiltered(battle: &mut Battle, ev: &mut EventCtx<'_>, own: Option<Spec>) -> Relay {
+pub(crate) fn run_event_unfiltered(battle: &mut Battle, ev: &mut EventCtx<'_>, own: Option<Spec>) -> Relay {
     let at = Masks::locate_event(battle, ev.event, ev.target, ev.source);
     if own.is_none() && !at.get(battle).relevant(battle.format.active_per_side(), ev.target, ev.event) {
         return ev.relay;
@@ -1651,7 +1790,7 @@ pub(crate) fn try_add_volatile(battle: &mut Battle, pos: Position, id: &'static 
         Target::Pokemon(pos),
         Some(pos),
         Effect::None,
-        Relay::Id(id),
+        Relay::id(id),
     );
     run_event(battle, &mut ev, None);
 }
@@ -1677,7 +1816,7 @@ pub(crate) fn add_volatile_flag(
         return false;
     }
     let mut ev =
-        EventCtx::new(Event::TryAddVolatile, Target::Pokemon(pos), source.or(Some(pos)), effect, Relay::Id(id));
+        EventCtx::new(Event::TryAddVolatile, Target::Pokemon(pos), source.or(Some(pos)), effect, Relay::id(id));
     if !run_event(battle, &mut ev, None).is_truthy() {
         return false;
     }
@@ -1938,7 +2077,7 @@ pub(crate) fn immunity_event(battle: &mut Battle, pos: Position, id: &'static st
     if !at.get(battle).relevant(battle.format.active_per_side(), Target::Pokemon(pos), Event::Immunity) {
         return Some(true);
     }
-    let mut ev = EventCtx::new(Event::Immunity, Target::Pokemon(pos), None, Effect::None, Relay::Id(id));
+    let mut ev = EventCtx::new(Event::Immunity, Target::Pokemon(pos), None, Effect::None, Relay::id(id));
     match run_located(battle, &mut ev, None, &at) {
         Relay::Null => None,
         r => Some(r.is_truthy()),
@@ -2134,9 +2273,9 @@ fn stage_of(boosts: &Boosts, stat: Stat) -> i8 {
 /// `runEvent('ModifyBoost', pokemon, null, null, boosts)`: the stages the
 /// Pokémon at `pos` uses (Unaware ignores some).
 pub(crate) fn modify_boost(battle: &mut Battle, pos: Position, boosts: Boosts) -> Boosts {
-    let mut ev = EventCtx::new(Event::ModifyBoost, Target::Pokemon(pos), None, Effect::None, Relay::Boosts(boosts));
+    let mut ev = EventCtx::with_boosts(Event::ModifyBoost, pos, None, Effect::None, boosts);
     match run_event(battle, &mut ev, None) {
-        Relay::Boosts(b) => b,
+        Relay::Boosts => ev.boosts,
         _ => boosts,
     }
 }
@@ -2153,9 +2292,9 @@ pub(crate) fn boost_stage(battle: &mut Battle, pos: Position, b: crate::state::B
     }
     // `modify_boost`, with the masks located.
     let boosts = all_boosts(b);
-    let mut ev = EventCtx::new(Event::ModifyBoost, Target::Pokemon(pos), None, Effect::None, Relay::Boosts(boosts));
+    let mut ev = EventCtx::with_boosts(Event::ModifyBoost, pos, None, Effect::None, boosts);
     let modified = match run_located(battle, &mut ev, None, &at) {
-        Relay::Boosts(m) => m,
+        Relay::Boosts => ev.boosts,
         _ => boosts,
     };
     modified.get(stat).unwrap_or(0)

@@ -118,13 +118,13 @@ pub(crate) fn start(battle: &mut Battle) {
 /// resumes.
 pub(crate) fn resolve(battle: &mut Battle, requests: [Request; 2], choices: [Option<Choice>; 2]) {
     let fresh = update_speed(battle);
-    with_fresh_speeds(battle, fresh, |battle| add_choices(battle, requests, choices));
+    with_fresh_speeds(battle, fresh, |battle| add_choices(battle, &requests, &choices));
     turn_loop(battle);
 }
 
 /// The choices become queued actions, sorted ahead of what is left of the
 /// queue (`commitChoices` between `updateSpeed` and `turnLoop`).
-fn add_choices(battle: &mut Battle, requests: [Request; 2], choices: [Option<Choice>; 2]) {
+fn add_choices(battle: &mut Battle, requests: &[Request; 2], choices: &[Option<Choice>; 2]) {
     // What is left of the queue (after a mid-turn switch request), set
     // aside; usually nothing, which needs no copy of the whole queue.
     let old = if battle.queue.is_empty() {
@@ -134,10 +134,10 @@ fn add_choices(battle: &mut Battle, requests: [Request; 2], choices: [Option<Cho
         Some(core::mem::take(&mut battle.queue))
     };
     for side in SideId::BOTH {
-        let Some(choice) = choices[side.index()] else { continue };
-        match (requests[side.index()], choice) {
+        let Some(choice) = &choices[side.index()] else { continue };
+        match (&requests[side.index()], choice) {
             (Request::TeamPreview { bring }, Choice::Team(order)) => {
-                for (index, &position) in order.iter().take(bring as usize).enumerate() {
+                for (index, &position) in order.iter().take(*bring as usize).enumerate() {
                     let mon = mon_ref(battle, side, position as usize);
                     let kind = ActionKind::Team { index: index as u8 };
                     let action = Action { priority: -(index as i8), ..Action::new(kind, Some(mon)) };
@@ -438,10 +438,10 @@ fn run_action(battle: &mut Battle, action: Action) {
             let fresh = update_speed(battle);
             with_fresh_speeds(battle, fresh, |battle| {
                 for i in 0..battle.queue.as_slice().len() {
-                    let mut queued = battle.queue.as_slice()[i];
+                    let queued = battle.queue.as_slice()[i];
                     if queued.mon.is_some() {
-                        queue::get_action_speed(battle, &mut queued);
-                        battle.queue.as_mut_slice()[i] = queued;
+                        let speed = queue::get_action_speed(battle, &queued);
+                        battle.queue.as_mut_slice()[i].set_speed(speed);
                     }
                 }
             });
@@ -669,7 +669,8 @@ pub(crate) fn update_speed_of(battle: &mut Battle, mon: MonRef) -> u8 {
 /// (a sort that draws on ties), runs the event (`runEvent(event, pokemon,
 /// null, effect)`).
 pub(crate) fn each_event(battle: &mut Battle, event: Option<pikapro_data::Event>, effect: events::Effect) {
-    let (mut order, n) = active_order(battle);
+    let mut order = [(Position::default(), 0); 2 * MAX_ACTIVE];
+    let n = active_order(battle, &mut order);
     // `BeforeTurn` has no handlers yet: only its sort's draws (on ties)
     // matter.
     let Some(event) = event else {
@@ -679,11 +680,16 @@ pub(crate) fn each_event(battle: &mut Battle, event: Option<pikapro_data::Event>
     events::each_event_run(battle, event, effect, &mut order[..n]);
 }
 
-/// `eachEvent`'s list: every active Pokémon's position and stored speed
-/// (`getAllActive()`), and how many there are.
+/// `eachEvent`'s list, written to the front of `order`: every active
+/// Pokémon's position and stored speed (`getAllActive()`). Returns how many
+/// there are.
+///
+/// (Written where the caller reads it: a returned list is copied, 16 bytes
+/// at a time, right after its entries are written, and the CPU can't pass
+/// several small writes on to one large read; it waits until they have
+/// reached the cache. See `queue::ActionSpeed`, too.)
 #[inline(always)]
-fn active_order(battle: &Battle) -> ([(Position, i32); 2 * MAX_ACTIVE], usize) {
-    let mut order = [(Position::default(), 0); 2 * MAX_ACTIVE];
+fn active_order(battle: &Battle, order: &mut [(Position, i32); 2 * MAX_ACTIVE]) -> usize {
     let mut n = 0;
     let active = battle.format.active_per_side();
     for side in SideId::BOTH {
@@ -695,7 +701,7 @@ fn active_order(battle: &Battle) -> ([(Position, i32); 2 * MAX_ACTIVE], usize) {
             }
         }
     }
-    (order, n)
+    n
 }
 
 /// Showdown's `eachEvent('Update')`: Attract and Syrup Bomb ending, items
@@ -703,7 +709,8 @@ fn active_order(battle: &Battle) -> ([(Position, i32); 2 * MAX_ACTIVE], usize) {
 /// copy of [`each_event`], with the event's tests folded: it runs after
 /// every action and every hit, and almost never finds a handler.
 pub(crate) fn each_update(battle: &mut Battle) {
-    let (mut order, n) = active_order(battle);
+    let mut order = [(Position::default(), 0); 2 * MAX_ACTIVE];
+    let n = active_order(battle, &mut order);
     events::each_event_run(battle, pikapro_data::Event::Update, events::Effect::None, &mut order[..n]);
 }
 

@@ -44,7 +44,7 @@
 use pikapro_data::gen9::{abilities, moves as ids};
 use pikapro_data::{MoveCategory, MoveData, MoveFlags, MoveId, MoveTarget, Stat, StatusId, Type};
 
-use super::events::{Effect, EventCtx, Relay};
+use super::events::{Effect, EventCtx, Relay, RelayId};
 use super::handlers::{Callback, Handler, Handlers, Holder, sub_order};
 use super::manipulation::has_type;
 use super::moves::Outcome;
@@ -349,7 +349,7 @@ pub(crate) fn sun_immunity(battle: &mut Battle, ev: &mut EventCtx<'_>, h: &Handl
     if super::mega::pokemon_weather(battle, pos, super::mega::WeatherAsker::Weather) != Some(weather) {
         return None;
     }
-    (ev.relay == Relay::Id("frz")).then_some(Relay::False)
+    (ev.relay == Relay::Id(RelayId::Frz)).then_some(Relay::False)
 }
 
 /// `primordialsea`'s and `desolateland`'s `onTryMove` (priority 1,
@@ -796,7 +796,7 @@ pub(crate) fn safeguard_status(battle: &mut Battle, ev: &mut EventCtx<'_>, _: &H
     match ev.relay {
         Relay::Status(_) if ev.effect == Effect::volatile(Volatiles::YAWN) => return None,
         Relay::Status(_) => {}
-        Relay::Id("confusion" | "yawn") => {}
+        Relay::Id(RelayId::Confusion | RelayId::Yawn) => {}
         _ => return None,
     }
     // `effect.infiltrates`: the active move's (Baneful Bunker's own
@@ -826,8 +826,8 @@ pub(crate) fn terrain_status(battle: &mut Battle, ev: &mut EventCtx<'_>, h: &Han
             (super::abilities::effect_has_status(battle, ev.effect) || yawn, Relay::False)
         }
         (Terrain::Electric, Relay::Status(StatusId::Sleep)) => (yawn || move_without_secondaries, Relay::False),
-        (Terrain::Misty, Relay::Id("confusion")) => (move_without_secondaries, Relay::Null),
-        (Terrain::Electric, Relay::Id("yawn")) => (true, Relay::Null),
+        (Terrain::Misty, Relay::Id(RelayId::Confusion)) => (move_without_secondaries, Relay::Null),
+        (Terrain::Electric, Relay::Id(RelayId::Yawn)) => (true, Relay::Null),
         _ => return None,
     };
     if !is_grounded(battle, target) || super::multiturn::is_semi_invulnerable(battle, target) {
@@ -856,7 +856,7 @@ pub(crate) fn mist_try_boost(battle: &mut Battle, ev: &mut EventCtx<'_>, _: &Han
     if source == target {
         return None;
     }
-    let Relay::Boosts(mut boosts) = ev.relay else { return None };
+    let mut boosts = ev.boosts()?;
     let mut blocked = false;
     for id in pikapro_data::BoostId::ALL {
         if boosts.get(id).is_some_and(|v| v < 0) {
@@ -864,7 +864,7 @@ pub(crate) fn mist_try_boost(battle: &mut Battle, ev: &mut EventCtx<'_>, _: &Han
             blocked = true;
         }
     }
-    ev.relay = Relay::Boosts(boosts);
+    ev.relay = ev.relay_boosts(boosts);
     if blocked && !super::events::effect_has_secondaries(battle, ev.effect) {
         let target_actor = actor(battle, target);
         battle.emit(BattleEvent::MoveActivate { actor: target_actor, move_id: ids::MIST, of: None });

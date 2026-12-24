@@ -126,7 +126,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // Adrenaline Orb: `onAfterBoost` from Intimidate (if Attack was named
         // and Speed can rise).
         (i::ADRENALINE_ORB, Event::AfterBoost, On) => {
-            let Relay::Boosts(b) = ev.relay else { return None };
+            let b = ev.boosts()?;
             if battle.state.at(holder)?.boosts.spe == 6 || b.get(BoostId::Atk) == Some(0) {
                 return None;
             }
@@ -187,7 +187,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // switch-ins, the move or the end of the turn, if its holder can
         // switch out.
         (i::EJECT_PACK, Event::AfterBoost, On) => {
-            let Relay::Boosts(b) = ev.relay else { return None };
+            let b = ev.boosts()?;
             let parting_shot = battle.active_move.is_some_and(|(_, m)| m == moves::PARTING_SHOT);
             if item_state(battle, holder).eject || parting_shot {
                 return None;
@@ -321,7 +321,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             if matches!(ev.effect, Effect::Ability(a::OPPORTUNIST) | Effect::Item(i::MIRROR_HERB)) {
                 return None;
             }
-            let Relay::Boosts(b) = ev.relay else { return None };
+            let b = ev.boosts()?;
             let state = &mut battle.state.side_mut(holder.side).team[holder.slot as usize].volatile_counters.item_state;
             let mut plus = Boosts { changes: state.mirror_herb_boosts, keys: state.mirror_herb_keys };
             for (id, n) in b.iter() {
@@ -533,7 +533,7 @@ fn add_gem(battle: &mut Battle, pos: Position) {
     if events::immunity_event(battle, pos, "gem") != Some(true) {
         return;
     }
-    let mut ev = EventCtx::new(Event::TryAddVolatile, Target::Pokemon(pos), Some(pos), effect, Relay::Id("gem"));
+    let mut ev = EventCtx::new(Event::TryAddVolatile, Target::Pokemon(pos), Some(pos), effect, Relay::id("gem"));
     if !events::run_event(battle, &mut ev, None).is_truthy() {
         return;
     }
@@ -770,7 +770,7 @@ pub(crate) fn run_ability(
         }
         (a::RIPEN, Event::ChangeBoost, On) => {
             let Effect::Item(item) = ev.effect else { return None };
-            let Relay::Boosts(mut b) = ev.relay else { return None };
+            let mut b = ev.boosts()?;
             if !battle.format.dex.item(item).is_berry {
                 return None;
             }
@@ -779,7 +779,7 @@ pub(crate) fn run_ability(
                     b.set(id, n * 2);
                 }
             }
-            Some(Relay::Boosts(b))
+            Some(ev.relay_boosts(b))
         }
         (a::RIPEN, Event::ModifyDamage, Source) => {
             if mon.volatile_counters.ability_state.berry_weaken {

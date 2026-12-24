@@ -270,7 +270,7 @@ pub(crate) fn start(
                     super::events::Target::Pokemon(source),
                     Some(target),
                     effect,
-                    super::events::Relay::Id("trapper"),
+                    super::events::Relay::id("trapper"),
                 );
                 super::events::run_event(battle, &mut ev, None);
             }
@@ -667,6 +667,7 @@ pub(crate) fn try_immunity(battle: &mut Battle, target: Position, user: Position
 }
 
 /// The targets of a hit after [`try_primary_hit`].
+#[derive(Default)]
 pub(crate) struct PrimaryHit {
     /// Targets the move hits normally.
     pub hit: Targets,
@@ -685,15 +686,17 @@ pub(crate) struct PrimaryHit {
 /// damage rolls and messages; Metal Burst's and Comeuppance's `damage *
 /// 1.5` is not truncated), the substitute loses that much HP (and breaks
 /// at 0), and recoil and drain apply to it; a status move fails.
+///
+/// Fills `out`, which is empty.
 pub(crate) fn try_primary_hit(
     battle: &mut Battle,
     targets: &Targets,
     user: Position,
     move_id: MoveId,
     data: &MoveData,
+    out: &mut PrimaryHit,
     mut damage: impl FnMut(&mut Battle, Position) -> Option<u32>,
-) -> PrimaryHit {
-    let mut out = PrimaryHit { hit: Targets::new(), substitute: Targets::new(), blocked: false };
+) {
     for &t in targets.iter() {
         // `runEvent('TryPrimaryHit', target, pokemon, moveData)`: the gems'
         // `onSourceTryPrimaryHit` (priority 0) before the substitute's (-1).
@@ -762,7 +765,6 @@ pub(crate) fn try_primary_hit(
         super::events::move_event(battle, pikapro_data::Event::AfterSubDamage, t, Some(user), move_id, data, relay);
         out.substitute.push(t);
     }
-    out
 }
 
 /// Moves with an `onHit` implemented by [`on_hit`].
@@ -1767,7 +1769,7 @@ pub(crate) fn attract_from(
         super::events::Target::Pokemon(target),
         Some(source),
         super::abilities::effect_of(effect),
-        super::events::Relay::Id("attract"),
+        super::events::Relay::id("attract"),
     );
     if !super::events::run_event(battle, &mut ev, None).is_truthy() {
         return false;

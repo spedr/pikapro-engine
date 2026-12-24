@@ -206,16 +206,16 @@ pub(crate) fn get_target(battle: &mut Battle, user: Position, target_type: MoveT
     get_random_target(battle, user, target_type)
 }
 
-/// Showdown's `getMoveTargets`: every Pokémon the move will try to hit,
-/// plus the target to show on the `|move|` line if it changed
-/// (`retargetLastMove`).
+/// Showdown's `getMoveTargets`: adds every Pokémon the move will try to hit
+/// to `targets`, which is empty, and returns the target to show on the
+/// `|move|` line if it changed (`retargetLastMove`).
 pub(crate) fn get_move_targets(
     battle: &mut Battle,
     user: Position,
     data: &MoveData,
     target: Position,
-) -> (Targets, Option<Position>) {
-    let mut targets = Targets::new();
+    targets: &mut Targets,
+) -> Option<Position> {
     let foe = user.side.foe();
     // The Champions mod's leaves a commanding Tatsugiri out of its side's
     // `alliesAndSelf()`, `adjacentAllies()` and `adjacentFoes()` (not out of
@@ -236,18 +236,19 @@ pub(crate) fn get_move_targets(
                     .filter(|&p| held(battle, p))
                     .for_each(|p| targets.push(p));
             }
-            let retarget = targets.last().copied().filter(|_| !targets.contains(&target));
-            (targets, retarget)
+            targets.last().copied().filter(|_| !targets.contains(&target))
         }
         MoveTarget::AllAdjacent | MoveTarget::AllAdjacentFoes => {
             if data.target == MoveTarget::AllAdjacent {
                 not_commanding(battle, adjacent_allies(battle, user)).iter().for_each(|&p| targets.push(p));
             }
             not_commanding(battle, live_on(battle, foe)).iter().for_each(|&p| targets.push(p));
-            let retarget = targets.last().copied().filter(|_| !targets.contains(&target));
-            (targets, retarget)
+            targets.last().copied().filter(|_| !targets.contains(&target))
         }
-        MoveTarget::Allies => (not_commanding(battle, live_on(battle, user.side)), None),
+        MoveTarget::Allies => {
+            *targets = not_commanding(battle, live_on(battle, user.side));
+            None
+        }
         _ => {
             let selected = target;
             let mut target = target;
@@ -255,7 +256,7 @@ pub(crate) fn get_move_targets(
             if (is_fainted(battle, target) || commanding_skipped(battle, target)) && target.side != user.side {
                 match get_random_target(battle, user, data.target) {
                     Some(t) => target = t,
-                    None => return (targets, None),
+                    None => return None,
                 }
             }
             // `RedirectTarget` (Follow Me and Rage Powder;
@@ -268,13 +269,13 @@ pub(crate) fn get_move_targets(
             if (is_fainted(battle, target) || commanding_skipped(battle, target))
                 && !data.flags.contains(MoveFlags::FUTURE_MOVE)
             {
-                return (targets, None);
+                return None;
             }
             targets.push(target);
             if let Some(second) = second {
                 targets.push(second);
             }
-            (targets, (selected != target).then_some(target))
+            (selected != target).then_some(target)
         }
     }
 }
