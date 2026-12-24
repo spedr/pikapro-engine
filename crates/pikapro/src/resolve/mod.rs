@@ -611,11 +611,13 @@ fn update_speed(battle: &mut Battle) -> u8 {
         let mut fresh = 0;
         for side in SideId::BOTH {
             for slot in 0..battle.format.active_per_side() {
-                let pos = Position::new(side, slot as u8);
-                let Some(m) = battle.state.at(pos) else { continue };
-                let speed = stage_speed(battle, &m);
-                fresh |= 1 << (side.index() * 2 + slot);
-                battle.state.at_mut(pos).expect("checked above").speed = speed;
+                // (Which slots are empty is hard to predict: an empty one's
+                // is worked out too, and what is there written back.)
+                let s = battle.state.side(side);
+                let (filled, mon) = (s.active[slot].is_some(), s.team.stored(slot));
+                let speed = if filled { stage_speed(battle, mon) } else { mon.speed };
+                fresh |= u8::from(filled) << (side.index() * 2 + slot);
+                battle.state.side_mut(side).team.stored_mut(slot).speed = speed;
             }
         }
         return fresh;
@@ -1339,7 +1341,7 @@ fn heal_inner(
         return None;
     }
     let mut mon = battle.state.at_mut(pos)?;
-    if mon.is_fainted() || mon.hp >= mon.max_hp() {
+    if mon.is_fainted() | (mon.hp >= mon.max_hp()) {
         return None;
     }
     let healed = amount.min((mon.max_hp() - mon.hp) as u32) as u16;

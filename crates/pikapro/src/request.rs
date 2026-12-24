@@ -384,7 +384,8 @@ impl Battle {
         let last_active = alive && (slot + 1..self.format.active_per_side()).all(|i| s.active(i).is_none());
         // `battle.canSwitch(side)`: a Pokémon that has not fainted outside
         // the active slots.
-        let can_switch_in = s.team.iter().skip(self.format.active_per_side()).any(|p| !p.is_fainted());
+        let bench = s.team.iter().skip(self.format.active_per_side());
+        let can_switch_in = bench.fold(false, |can, p| can | !p.is_fainted());
         let any_move = match locked {
             Some(locked) => {
                 data.moves = locked;

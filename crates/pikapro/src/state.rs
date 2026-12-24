@@ -1566,7 +1566,8 @@ impl PokemonState {
     /// struggles (legality and resolution must agree on this).
     #[inline]
     pub fn has_usable_move(&self) -> bool {
-        self.moves.iter().any(|m| m.pp > 0 && !m.disabled)
+        // (All asked: which are usable is hard to predict.)
+        self.moves.iter().fold(false, |usable, m| usable | (m.pp > 0) & !m.disabled)
     }
 }
 

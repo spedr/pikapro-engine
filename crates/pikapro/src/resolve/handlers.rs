@@ -479,11 +479,33 @@ fn sort_by_holder(battle: &Battle, handlers: &mut [Handler]) {
         return;
     }
     if handlers.len() <= 4 {
-        insertion_sort_by_key::<4>(handlers, key);
+        rank_sort_by_key::<4>(handlers, key);
     } else if handlers.len() <= 16 {
         insertion_sort_by_key::<16>(handlers, key);
     } else {
         insertion_sort_by_key::<{ super::queue::SORT_CAPACITY }>(handlers, key);
+    }
+}
+
+/// [`insertion_sort_by_key`] of a few handlers, without a branch on which
+/// comes first: each goes to the place that is the number of those before it.
+#[inline(always)]
+fn rank_sort_by_key<const N: usize>(handlers: &mut [Handler], key: impl Fn(&Handler) -> u128) {
+    let n = handlers.len().min(N);
+    let mut copy = [Handler::EMPTY; N];
+    let mut keys = [0u128; N];
+    let mut rank = [0usize; N];
+    for i in 0..n {
+        copy[i] = handlers[i];
+        keys[i] = key(&handlers[i]);
+        for j in 0..i {
+            let before = usize::from(keys[i] < keys[j]);
+            rank[j] += before;
+            rank[i] += 1 - before;
+        }
+    }
+    for i in 0..n {
+        handlers[rank[i]] = copy[i];
     }
 }
 

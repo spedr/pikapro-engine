@@ -563,7 +563,7 @@ fn visibly_disabled_moves(battle: &Battle, pos: Position) -> u8 {
     let twice =
         |m: MoveId| battle.format.dex.moves.get(m.index()).is_some_and(|m| m.flags.contains(MoveFlags::CANT_USE_TWICE));
     if short
-        && !mon.moves.iter().fold(false, |own, m| own | super::itemmoves::has_own_disable(m.id))
+        && mon.moves.find_all(|m| super::itemmoves::has_own_disable(m.id)).is_none()
         && !mon.last_move.is_some_and(twice)
     {
         debug_assert!((0..mon.moves.len()).all(|i| !visibly_disabled(battle, pos, i)), "visibly_disabled_moves");

@@ -3369,8 +3369,10 @@ fn mon_quiet(battle: &Battle, mon: &PokemonState, event: Event) -> bool {
         return false;
     }
     if has(battle.event_filter, event) {
+        // (Both asked: which holds is hard to predict.)
         let dex = battle.format.dex;
-        if has(dex.ability(mon.ability).events.0, event) || mon.item.is_some_and(|i| has(dex.item(i).events.0, event)) {
+        let by_item = mon.item.is_some_and(|i| has(dex.item(i).events.0, event));
+        if has(dex.ability(mon.ability).events.0, event) | by_item {
             return false;
         }
     }
@@ -3418,7 +3420,7 @@ fn prefixed_quiet(battle: &Battle, event: Event) -> bool {
             }
             if held
                 && (has(dex.ability(mon.ability).events_prefixed.0, event)
-                    || mon.item.is_some_and(|i| has(dex.item(i).events_prefixed.0, event)))
+                    | mon.item.is_some_and(|i| has(dex.item(i).events_prefixed.0, event)))
             {
                 return false;
             }

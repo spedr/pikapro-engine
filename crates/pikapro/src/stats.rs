@@ -33,9 +33,20 @@ pub const fn stat_points_to_evs(sp: u8) -> u8 {
 /// positive stages multiply by `(2+n)/2`, negative divide by `(2+n)/2`.
 #[inline]
 pub fn apply_stage(value: u16, stage: i8) -> u16 {
-    let v = value as u32;
-    let n = stage.clamp(-6, 6);
-    if n >= 0 { (v * (2 + n as u32) / 2) as u16 } else { (v * 2 / (2 + (-n) as u32)) as u16 }
+    // Each stage's ratio in 1/2^32, rounded up: one multiplication gives the
+    // rounded down product for every `u16` (`stages_are_exact`), with no
+    // branch on the stage and no division.
+    const RATIOS: [u64; 13] = {
+        let mut ratios = [0; 13];
+        let mut i = 0;
+        while i < 13 {
+            let (up, down) = if i >= 6 { (i as u64 - 4, 2) } else { (2, 8 - i as u64) };
+            ratios[i] = (up << 32).div_ceil(down);
+            i += 1;
+        }
+        ratios
+    };
+    ((value as u64 * RATIOS[(stage.clamp(-6, 6) + 6) as usize]) >> 32) as u16
 }
 
 /// Multiplies `value` by `modifier / 4096` with Showdown's rounding
@@ -48,6 +59,18 @@ pub fn modify(value: u32, modifier: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stages_are_exact() {
+        for value in 0..=u16::MAX {
+            for n in -6..=6i8 {
+                let v = u32::from(value);
+                let k = u32::from(n.unsigned_abs());
+                let exact = if n >= 0 { v * (2 + k) / 2 } else { v * 2 / (2 + k) };
+                assert_eq!(apply_stage(value, n), exact as u16, "{value} at {n}");
+            }
+        }
+    }
 
     #[test]
     fn known_stats() {

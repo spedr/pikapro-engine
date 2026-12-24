@@ -82,6 +82,26 @@ impl<T: Copy + Default, const N: usize> StackVec<T, N> {
         &self.items[index]
     }
 
+    /// The first element that is `wanted`, as `iter().position(wanted)`,
+    /// with every place of the capacity asked and no branch on the answers
+    /// or the length: for a cheap test whose answer is hard to predict.
+    #[inline(always)]
+    pub fn find_all(&self, wanted: impl Fn(&T) -> bool) -> Option<usize> {
+        const { assert!(N < 32) };
+        let mut found = 0u32;
+        for (i, item) in self.items.iter().enumerate() {
+            found |= u32::from(wanted(item)) << i;
+        }
+        found &= (1 << self.len) - 1;
+        if found == 0 { None } else { Some(found.trailing_zeros() as usize) }
+    }
+
+    /// [`StackVec::stored`], mutably.
+    #[inline(always)]
+    pub(crate) fn stored_mut(&mut self, index: usize) -> &mut T {
+        &mut self.items[index]
+    }
+
     /// [`StackVec::in_capacity`], mutably.
     #[inline(always)]
     pub(crate) fn in_capacity_mut(&mut self, index: usize) -> &mut T {

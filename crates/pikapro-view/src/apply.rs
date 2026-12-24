@@ -97,20 +97,31 @@ const TIMED: u64 = V::CONFUSION
 
 /// Moves whose success Showdown's `stall` counter tracks.
 fn is_stall_move(m: MoveId) -> bool {
-    matches!(
-        m,
-        moves::PROTECT
-            | moves::DETECT
-            | moves::ENDURE
-            | moves::KINGS_SHIELD
-            | moves::SPIKY_SHIELD
-            | moves::BANEFUL_BUNKER
-            | moves::OBSTRUCT
-            | moves::SILK_TRAP
-            | moves::BURNING_BULWARK
-            | moves::WIDE_GUARD
-            | moves::QUICK_GUARD
-    )
+    const STALL: [MoveId; 11] = [
+        moves::PROTECT,
+        moves::DETECT,
+        moves::ENDURE,
+        moves::KINGS_SHIELD,
+        moves::SPIKY_SHIELD,
+        moves::BANEFUL_BUNKER,
+        moves::OBSTRUCT,
+        moves::SILK_TRAP,
+        moves::BURNING_BULWARK,
+        moves::WIDE_GUARD,
+        moves::QUICK_GUARD,
+    ];
+    // A bit per move: asked of every move shown, where a comparison with
+    // each would be a chain of branches.
+    static BITS: [u64; 16] = {
+        let mut bits = [0; 16];
+        let mut i = 0;
+        while i < STALL.len() {
+            bits[STALL[i].index() / 64] |= 1 << (STALL[i].index() % 64);
+            i += 1;
+        }
+        bits
+    };
+    BITS.get(m.index() / 64).is_some_and(|bits| bits >> (m.index() % 64) & 1 != 0)
 }
 
 impl PublicTracker {
@@ -2362,10 +2373,10 @@ impl PublicTracker {
             foes.slots[slot]
                 .row
                 .and_then(|r| foes.mons.get(r as usize))
-                .is_some_and(|m| m.ability == AbilityState::Known(abilities::PRESSURE))
+                .is_some_and(|m| m.ability.known().map_or(u16::MAX, |a| a.0) == abilities::PRESSURE.0)
         };
         const _: () = assert!(MAX_ACTIVE == 2);
-        if !known(0) && !known(1) {
+        if !(known(0) | known(1)) {
             return (0, 0);
         }
         self.pressure_on_field(user, move_id, target)
@@ -2449,9 +2460,7 @@ impl PublicTracker {
     /// (`deductPP`'s floor; Pressure against a move out of PP).
     fn spend(&mut self, user: Actor, move_id: MoveId, uses: u8, pp: u8) {
         let Some(mon) = self.mon_mut(user) else { return };
-        // (All compared: which one it is, is hard to predict.)
-        let same = mon.moves.iter().enumerate().fold(0u32, |same, (i, m)| same | u32::from(m.id == move_id) << i);
-        let spent = match (same != 0).then(|| same.trailing_zeros() as usize) {
+        let spent = match mon.moves.find_all(|m| m.id == move_id) {
             Some(i) => {
                 let m = &mut mon.moves[i];
                 m.uses = m.uses.saturating_add(uses);

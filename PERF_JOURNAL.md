@@ -239,6 +239,44 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 41. A second batch of hard-to-predict tests: KEPT
+
+The next places on the model's list (93 misses per env step before, 76 after):
+
+- `apply_stage` (a stat at its stage) was a branch on the sign and a division;
+  now one multiplication by a ratio in 1/2^32. Exact for every `u16` and stage:
+  `stages_are_exact` tries them all.
+- `update_speed` works out an empty slot's speed too and writes back what was
+  there.
+- `sort_by_holder` puts up to four handlers at their rank, as 37 did for keys.
+- Snipe Shot is told by its number, not by looking for "tracksTarget" in a
+  list of strings (debug builds compare the two).
+- The Emergency Exit check after a hit is skipped when nothing in the battle
+  has a handler for it.
+- The tracker: Protect and its like in a bit set, not eleven comparisons; the
+  revealed move by comparing all eight places (`StackVec::find_all`).
+- `|` and `&` for `||` and `&&` where both sides are cheap: usable moves, a
+  Pokemon's type, its ability's and item's events, Psychic Terrain, a target's
+  location, whether a benched Pokemon can come in, HP full or none.
+- Two of those needed `black_box` (see 40): LLVM had made two branches of one.
+
+Tried in two halves: the first (all but `apply_stage`, `update_speed`,
+`sort_by_holder`, Emergency Exit and `black_box`) gave +1.1% on both
+championsvgc workloads. Instructions hardly change against 40:
+battle/championsvgc -12.26% to -12.41% against main, battle/gen9ou -16.62% to
+-16.91%, vec-env-actions/championsvgc -19.30% to -19.18%, vec-env/gen9singles
+-17.82% to -17.71%. Time against 40:
+
+| | best | med | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +1.9% | +2.6% [+1.2, +3.6] | 600/705 |
+| battle/championsvgc, 1 thread | +3.4% | +3.4% [+2.5, +4.3] | 322/348 |
+| battle/gen9doubles, 1 thread | +1.0% | +2.4% [+1.2, +3.6] | 417/483 |
+| championsvgc, 1 thread, n = 1024 | +2.4% | +2.2% [-3.3, +6.3] | 96/159 |
+| championsvgc, 4 threads, n = 1024 | +2.1% | +2.3% [-0.6, +5.6] | 209/294 |
+| battle/gen9ou, 1 thread | +1.1% | +0.7% [-0.1, +1.4] | 296/404 |
+| gen9singles, 1 thread, n = 16 | +0.1% | +0.2% [-1.1, +1.4] | 702/1,289 |
+
 ### 40. Draws nobody reads and waiting berries, without branches (doubles): KEPT
 
 What 39 left on top of the engine's list (99.9 misses per env step):

@@ -221,9 +221,13 @@ fn tracks_target(battle: &Battle, move_id: MoveId) -> bool {
     battle.format.dex.moves.get(move_id.index()).is_some_and(data_tracks_target)
 }
 
-/// `move.tracksTarget`, from the data's `unmodelled` list.
+/// `move.tracksTarget`, one of the data's `unmodelled` list: only Snipe
+/// Shot has it.
 fn data_tracks_target(data: &MoveData) -> bool {
-    data.unmodelled.contains(&"tracksTarget")
+    const SNIPE_SHOT: i16 = pikapro_data::gen9::DEX.moves[ids::SNIPE_SHOT.index()].num;
+    let tracks = data.num == SNIPE_SHOT;
+    debug_assert_eq!(tracks, data.unmodelled.contains(&"tracksTarget"), "{}", data.name);
+    tracks
 }
 
 /// `smartTarget` moves.
@@ -341,7 +345,8 @@ pub(crate) fn draw_target(battle: &mut Battle, user: Position, move_id: MoveId, 
             & (loc != -(user.slot as Loc + 1))
             & (battle.state.side(user.side).team.len() > 1)
             & !smart_target_move(move_id);
-        if ((kind & ALLY != 0) | aimed & (loc < 0)) & !at_ally {
+        // (One branch: the compiler would make two, each hard to predict.)
+        if core::hint::black_box(((kind & ALLY != 0) | aimed & (loc < 0)) & !at_ally) {
             // At itself, or at no one with a move for its partner.
             get_target(battle, user, move_id, target_type, loc, None);
         } else {

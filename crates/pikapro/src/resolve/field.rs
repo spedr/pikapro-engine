@@ -1357,7 +1357,8 @@ pub(crate) fn try_hit(battle: &mut Battle, target: Position, user: Position, mov
     }
     // A called move has its caller's priority.
     let priority = super::order::active_priority(battle, data);
-    if battle.state.field.terrain != Some(Terrain::Psychic) || priority <= 0 || data.target == MoveTarget::User {
+    let psychic = battle.state.field.terrain == Some(Terrain::Psychic);
+    if !core::hint::black_box(psychic & (priority > 0) & (data.target != MoveTarget::User)) {
         return true;
     }
     if super::multiturn::is_semi_invulnerable(battle, target) || target.side == user.side {

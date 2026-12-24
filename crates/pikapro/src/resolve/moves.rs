@@ -1053,7 +1053,7 @@ fn move_hit_loop(
     // started hit's entry (`damage = [damage[hit - 1]]`), a number only if
     // that hit ran. (`runEvent('EmergencyExit', target, pokemon, undefined,
     // hpBeforeDamage)`: the handlers check the HP.)
-    if !suppressed {
+    if !suppressed && !events::filtered(battle, Event::EmergencyExit) {
         let smart = order::smart_target(battle) && targets.len() > 1;
         let checked: Targets = match (smart, targets.get(started as usize - 1)) {
             (false, _) => *targets,

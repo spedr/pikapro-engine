@@ -141,7 +141,7 @@ pub(crate) fn refresh_types(mon: &mut PokemonState) {
 
 /// Showdown's `hasType`: `getTypes()`, including the added type.
 pub(crate) fn has_type(mon: &PokemonState, ty: Type) -> bool {
-    mon.types.contains(ty) || (!mon.terastallized && mon.added_type == Some(ty))
+    mon.types.contains(ty) | (!mon.terastallized & (mon.added_type == Some(ty)))
 }
 
 /// Whether `getTypes(false, true)` (the types before Terastallization)

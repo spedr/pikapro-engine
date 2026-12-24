@@ -25,11 +25,13 @@ pub(crate) type Targets = StackVec<Position, 4>;
 
 /// The location of a player's chosen [`Target`].
 pub(crate) fn loc_of_choice(target: Option<Target>) -> Loc {
-    match target {
-        Some(Target::Foe(n)) => n as Loc + 1,
-        Some(Target::Ally(n)) => -(n as Loc + 1),
-        None => 0,
-    }
+    // (A sign and a number, not a branch per kind.)
+    let (sign, n) = match target {
+        Some(Target::Foe(n)) => (1, n),
+        Some(Target::Ally(n)) => (-1, n),
+        None => (0, 0),
+    };
+    sign * (n as Loc + 1)
 }
 
 /// Showdown's `getLocOf`.
