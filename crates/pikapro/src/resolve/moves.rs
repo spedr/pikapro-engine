@@ -714,6 +714,92 @@ fn own_try_immunity(battle: &mut Battle, target: Position, user: Position, move_
         && itemmoves::try_immunity(battle, target, user, move_id)
 }
 
+/// Whether [`before_try_hit`] and [`after_type_immunity`] have nothing to
+/// do: no target is out of reach or protected, no guard is up on its side,
+/// no Psychic Terrain, and the move is no powder, has no `onTryImmunity`
+/// and wasn't boosted by Prankster.
+#[inline(always)]
+fn nothing_in_the_way(battle: &Battle, targets: &Targets, user: Position, move_id: MoveId, data: &MoveData) -> bool {
+    let (mut volatiles, mut guards) = (0, 0);
+    for &t in targets.iter() {
+        let side = battle.state.side(t.side);
+        guards |= side.conditions.wide_guard | side.conditions.quick_guard;
+        volatiles |= side.team.get(t.slot as usize).map_or(0, |m| m.volatiles.bits());
+    }
+    let open = (volatiles & (multiturn::OUT_OF_REACH | protect::PROTECTIONS) == 0)
+        & (guards == 0)
+        & (battle.state.field.terrain != Some(crate::state::Terrain::Psychic))
+        & !data.flags.contains(pikapro_data::MoveFlags::POWDER)
+        & !own::has(move_id, own::TRY_IMMUNITY)
+        & !battle.state.side(user.side).team.get(user.slot as usize).is_some_and(|m| m.prankster_boosted);
+    #[cfg(debug_assertions)]
+    if open {
+        let (mut copy, mut left) = (battle.clone(), *targets);
+        let protected = before_try_hit(&mut copy, &mut left, user, move_id, data);
+        after_type_immunity(&mut copy, &mut left, user, move_id, data);
+        assert!(
+            protected == 0
+                && left == *targets
+                && copy.state == battle.state
+                && copy.rng == battle.rng
+                && copy.order.smart_target == battle.order.smart_target
+                && copy.events().len() == battle.events().len(),
+            "something is in the way of {move_id:?}"
+        );
+    }
+    open
+}
+
+/// The hit steps up to protection's `TryHit`, for a move that something
+/// could be in the way of. Returns how many targets were protected.
+#[inline(never)]
+fn before_try_hit(
+    battle: &mut Battle,
+    targets: &mut Targets,
+    user: Position,
+    move_id: MoveId,
+    data: &MoveData,
+) -> usize {
+    let initial = targets.len();
+    // hitStepInvulnerabilityEvent (Fly, Dig, ...).
+    let miss_attr = !battle.move_state.spread_hit;
+    retain_targets(battle, targets, |battle, t| multiturn::invulnerability(battle, t, user, move_id, miss_attr));
+    order::after_hit_step(battle, targets.len() < initial);
+    // hitStepTryHitEvent. `TryHit` handlers run left to right by priority
+    // over all targets: Psychic Terrain (4) before Protect (3).
+    let before = targets.len();
+    // Wide Guard's and Quick Guard's `NOT_FAIL` counts as protection.
+    let mut guarded = 0;
+    retain_targets(battle, targets, |battle, t| {
+        if !field::guard_try_hit(battle, t, data) {
+            guarded += 1;
+            return false;
+        }
+        field::try_hit(battle, t, user, move_id, data)
+    });
+    // Protect's `NOT_FAIL` is not a failure for `smartTarget`; a terrain's
+    // `null` is.
+    order::after_hit_step(battle, targets.len() + guarded < before);
+    let before_protect = targets.len();
+    retain_targets(battle, targets, |battle, t| protect::try_hit(battle, t, user, data));
+    // Protection returns `NOT_FAIL`, which is not a failure.
+    before_protect - targets.len() + guarded
+}
+
+/// `hitStepTryImmunity`, for a move that something could be in the way of.
+#[inline(never)]
+fn after_type_immunity(battle: &mut Battle, targets: &mut Targets, user: Position, move_id: MoveId, data: &MoveData) {
+    let before = targets.len();
+    retain_targets(battle, targets, |battle, t| {
+        protect::try_immunity(battle, t, user, data)
+            // The move's own `TryImmunity`, then Dark types are immune to
+            // Prankster moves.
+            && own::run(battle, move_id, own::TRY_IMMUNITY, |battle| own_try_immunity(battle, t, user, move_id))
+            && abilities::misc::prankster_immunity(battle, t, user, data.status)
+    });
+    order::after_hit_step(battle, targets.len() < before);
+}
+
 /// The hit steps of `trySpreadMoveHit`, each over all remaining targets
 /// before the next.
 #[inline(never)]
@@ -737,29 +823,10 @@ fn hit_steps(
     // Every step's `false` is a failure (`atLeastOneFailure`); only
     // protection's `NOT_FAIL` is not.
     let initial = targets.len();
-    // hitStepInvulnerabilityEvent (Fly, Dig, ...).
-    let miss_attr = !battle.move_state.spread_hit;
-    retain_targets(battle, &mut targets, |battle, t| multiturn::invulnerability(battle, t, user, move_id, miss_attr));
-    order::after_hit_step(battle, targets.len() < initial);
-    // hitStepTryHitEvent. `TryHit` handlers run left to right by priority
-    // over all targets: Psychic Terrain (4) before Protect (3).
-    let before = targets.len();
-    // Wide Guard's and Quick Guard's `NOT_FAIL` counts as protection.
-    let mut guarded = 0;
-    retain_targets(battle, &mut targets, |battle, t| {
-        if !field::guard_try_hit(battle, t, data) {
-            guarded += 1;
-            return false;
-        }
-        field::try_hit(battle, t, user, move_id, data)
-    });
-    // Protect's `NOT_FAIL` is not a failure for `smartTarget`; a terrain's
-    // `null` is.
-    order::after_hit_step(battle, targets.len() + guarded < before);
-    let before_protect = targets.len();
-    retain_targets(battle, &mut targets, |battle, t| protect::try_hit(battle, t, user, data));
-    // Protection returns `NOT_FAIL`, which is not a failure.
-    let protected = before_protect - targets.len() + guarded;
+    // The steps that stop a move only when something is up (a protection,
+    // a charging target, ...), most often nothing: asked for once.
+    let open = nothing_in_the_way(battle, &targets, user, move_id, data);
+    let protected = if open { 0 } else { before_try_hit(battle, &mut targets, user, move_id, data) };
     // The abilities' and items' `TryHit` (Volt Absorb, Magic Bounce,
     // Wonder Guard, ...: priority 1 and below, after protection's 3).
     try_hit_event(battle, &mut targets, user, move_id, data);
@@ -777,16 +844,9 @@ fn hit_steps(
         });
         order::after_hit_step(battle, targets.len() < before);
     }
-    // hitStepTryImmunity.
-    let before = targets.len();
-    retain_targets(battle, &mut targets, |battle, t| {
-        protect::try_immunity(battle, t, user, data)
-            // The move's own `TryImmunity`, then Dark types are immune to
-            // Prankster moves.
-            && own::run(battle, move_id, own::TRY_IMMUNITY, |battle| own_try_immunity(battle, t, user, move_id))
-            && abilities::misc::prankster_immunity(battle, t, user, data.status)
-    });
-    order::after_hit_step(battle, targets.len() < before);
+    if !open {
+        after_type_immunity(battle, &mut targets, user, move_id, data);
+    }
     // hitStepAccuracy.
     retain_targets(battle, &mut targets, |battle, t| effects::hit_step_accuracy(battle, user, t, move_id, data));
     if targets.is_empty() {

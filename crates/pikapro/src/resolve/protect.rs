@@ -31,7 +31,7 @@ use crate::event::BattleEvent;
 use crate::state::{Position, Volatiles};
 
 /// Every protection volatile.
-const PROTECTIONS: u128 = Volatiles::PROTECT
+pub(crate) const PROTECTIONS: u128 = Volatiles::PROTECT
     | Volatiles::SPIKY_SHIELD
     | Volatiles::KINGS_SHIELD
     | Volatiles::BANEFUL_BUNKER

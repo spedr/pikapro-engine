@@ -239,6 +239,38 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 53. One question for five hit steps: KEPT
+
+`hit_steps` went over the targets six times before the accuracy step, and most of
+those passes ask whether something rare is up: a target out of reach (Fly,
+Commander), a guard on its side, Psychic Terrain, a protection, a powder, an own
+`onTryImmunity`, a Prankster boost. Now one test asks all of it for all targets
+(their volatiles and guards or-ed together, no branch in between), and only when
+something is up do the steps run, unchanged, in their own functions. Debug builds
+run them on a copy of the battle whenever they are skipped, and assert that they
+stop nobody, change nothing, draw nothing and say nothing.
+
+Instructions against 51: battle/championsvgc -1.51%, battle/gen9ou -1.79%,
+vec-env-actions/championsvgc -0.95%, vec-env/gen9singles -0.68%.
+
+| two runs | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +1.3%, +1.3% | +1.5% [-4.7, +9.6], +0.6% [-3.9, +5.2] | 424/725, 580/1068 |
+| gen9singles, 1 thread, n = 16 | +1.9% | +0.9% [-3.3, +5.8] | 667/1166 |
+| battle/championsvgc | +0.3%, +1.4% | +1.6% [-2.9, +4.9], +1.6% [-2.0, +4.9] | 251/396, 350/541 |
+| battle/gen9ou | +5.3%, +2.8% | +3.9% [-2.3, +12.2], +2.6% [-0.4, +5.6] | 272/408, 430/597 |
+
+### 52. One path for moves in `resolve_action_parts`: dropped
+
+The function (4.4% of a battle's instructions) tests what kind of action it has six
+times and looks up the Pokemon's position up to four times. One path for moves and
+one for the rest, with the position found once: battle/championsvgc -0.98%
+instructions, battle/gen9ou -0.99%, vec-env-actions/championsvgc -0.62%,
+vec-env/gen9singles -0.50%. No gain in time: championsvgc n = 16 +0.2/-0.6% and
++0.3/-0.1% (best/med), battle/championsvgc +0.3/+0.1% and -0.1/+0.5%,
+battle/gen9ou +0.5/+0.5%, battle/gen9doubles +0.1/-0.3%, gen9singles n = 16
+-0.6/-0.1%. The tests it saved were well predicted and overlapped with other work.
+
 ### 51. The residual's handlers are collected in Showdown's order: KEPT
 
 Found by asking why `sort_by_holder`, 1.2% of a battle's instructions but 1.8% of

@@ -107,6 +107,9 @@ fn semi_invulnerable_move(move_id: MoveId) -> bool {
     matches!(move_id, ids::FLY | ids::DIG | ids::DIVE | ids::BOUNCE | ids::PHANTOM_FORCE | ids::SHADOW_FORCE)
 }
 
+/// The volatiles without which [`invulnerability`] lets every move through.
+pub(crate) const OUT_OF_REACH: u128 = Volatiles::CHARGING | Volatiles::COMMANDING;
+
 /// The move whose own volatile the Pokémon at `pos` has while charging.
 fn charging(battle: &Battle, pos: Position) -> Option<MoveId> {
     mon(battle, pos).filter(|m| m.volatiles.has(Volatiles::CHARGING)).map(|m| m.volatile_counters.charge_move)
