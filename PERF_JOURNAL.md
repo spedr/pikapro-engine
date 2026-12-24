@@ -239,6 +239,38 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 37. Residual handlers and tied actions sorted without guessing: KEPT
+
+`speed_sort` compares field by field, and which of two handlers comes first is
+hard to predict (its time share was 1.6 times its instruction share).
+`speed_sort_by_key` is the same selection sort over one 64-bit key per element:
+the best key and the set of elements tied with it are found without a branch,
+then come the same swaps and draws. It is used for the residual handlers when
+there are 3 to 8 of them and for the action queue when actions tie. Handlers
+whose fields would not fit the key take the old sort, and debug builds compare
+the two on every residual sort (order and draws).
+
+This is idea 18 again, which was dropped on its instruction counts alone and
+never timed. The counts still get worse: battle/championsvgc -15.52% to
+-15.16% against main, vec-env-actions/championsvgc -21.09% to -20.87%,
+vec-env/gen9singles -18.20% to -17.88%, battle/gen9ou -16.31% after. The time
+gets better. Against 36 (best / med [quartiles]):
+
+| | best | med | wins |
+|---|--:|--:|--:|
+| battle/championsvgc, 1 thread | +1.6% | +1.8% [+1.2, +2.5] | 318/345 |
+| battle/gen9doubles, 1 thread | +2.0% | +1.8% [-0.1, +3.3] | 321/432 |
+| battle/gen9ou, 1 thread | -0.2% | -0.0% [-0.8, +0.5] | 204/418 |
+| championsvgc, 1 thread, n = 16 | +0.7% | +1.2% [+0.1, +2.3] | 550/721 |
+| gen9singles, 1 thread, n = 16 | +0.5% | +0.6% [-1.5, +2.9] | 685/1,170 |
+| championsvgc, 1 thread, n = 1024 | +1.1% | +1.6% [-2.1, +6.1] | 95/155 |
+| championsvgc, 4 threads, n = 1024 | +1.5% | +0.8% [-3.4, +5.6] | 157/267 |
+
+A gain in doubles (outside the quartiles for championsvgc battles and n = 16);
+singles do not change. Versions on the way: a 128-bit key for the switch-in
+handlers too (battle +1.2%, env +0.8%), and the key for lists of two as well
+(battle +1.7%, env +1.1%, gen9ou -0.1 to -0.2%).
+
 ### 36. `eachEvent('Update')` is one test, not four in turn: KEPT
 
 It runs 13.7 times per step of battle/championsvgc and nearly always does

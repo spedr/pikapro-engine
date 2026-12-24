@@ -19,6 +19,7 @@ pub(crate) use super::events::{Callback, Effect};
 use super::queue::speed_sort;
 use super::{conditions, events, faint_messages, field, multiturn, power, protect, status, volatiles};
 use crate::battle::Battle;
+use crate::rng::BattleRng;
 use crate::state::{Position, SideId};
 
 /// Where an effect lives (Showdown's `effectHolder`).
@@ -168,6 +169,48 @@ impl Handler {
             .then(self.sub_order.cmp(&other.sub_order))
             .then(self.effect_order.cmp(&other.effect_order))
     }
+
+    /// A key that orders as [`Handler::compare`] (equal exactly when it is
+    /// `Equal`) between handlers for which [`Handler::fits_key`]: from the
+    /// top, the order (`None` last), then the priority and the speed, both
+    /// descending, and the sub-order.
+    #[inline(always)]
+    fn sort_key(&self) -> u64 {
+        let order = self.order.map_or(256, u64::from);
+        let priority = (1 << 15) - self.priority as i64;
+        let speed = (1 << 23) - self.speed as i64;
+        order << 48 | (priority as u64) << 32 | (speed as u64) << 8 | u64::from(self.sub_order)
+    }
+
+    /// Whether [`Handler::sort_key`] has room for its fields (as every
+    /// residual handler of a real battle).
+    #[inline(always)]
+    fn fits_key(&self) -> bool {
+        (self.priority.unsigned_abs() < 1 << 15) & (self.speed.unsigned_abs() < 1 << 23) & (self.effect_order == 0)
+    }
+}
+
+/// [`speed_sort`] of the residual handlers.
+#[inline(always)]
+fn sort_residual(handlers: &mut [Handler], rng: &mut BattleRng) {
+    #[cfg(debug_assertions)]
+    let (mut check, mut check_rng) = {
+        let mut copy = [Handler::EMPTY; super::queue::SORT_CAPACITY];
+        copy[..handlers.len()].copy_from_slice(handlers);
+        (copy, rng.clone())
+    };
+    if (3..=super::queue::KEYED).contains(&handlers.len()) && handlers.iter().fold(true, |fits, h| fits & h.fits_key())
+    {
+        super::queue::speed_sort_by_key(handlers, rng, Handler::sort_key);
+    } else {
+        speed_sort(handlers, rng, Handler::compare);
+    }
+    #[cfg(debug_assertions)]
+    {
+        speed_sort(&mut check[..handlers.len()], &mut check_rng, Handler::compare);
+        assert!(check_rng == *rng, "speed_sort_by_key draws as speed_sort");
+        assert_eq!(format!("{:?}", &check[..handlers.len()]), format!("{handlers:?}"));
+    }
 }
 
 /// The handlers of a `fieldEvent` (`Residual`, `SwitchIn`): every active
@@ -308,7 +351,7 @@ pub(crate) fn run_residual(battle: &mut Battle) {
         }
     }
     sort_by_holder(battle, &mut handlers);
-    speed_sort(&mut handlers, &mut battle.rng, Handler::compare);
+    sort_residual(&mut handlers, &mut battle.rng);
     for handler in handlers.iter() {
         // Handlers on a fainted Pokémon are skipped (slot conditions' are
         // held by the slot).

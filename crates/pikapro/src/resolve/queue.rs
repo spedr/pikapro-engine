@@ -378,6 +378,50 @@ fn speed_sort_in<T, const N: usize>(list: &mut [T], rng: &mut BattleRng, compare
     }
 }
 
+/// The longest list [`speed_sort_by_key`] sorts.
+pub(crate) const KEYED: usize = 8;
+
+/// [`speed_sort`] of at most [`KEYED`] elements by `key`, which orders them
+/// as the comparison does (equal keys exactly when `Equal`): the same swaps
+/// and draws. Which of two elements comes first is hard to predict, so no
+/// comparison is a branch; only how many are tied is.
+#[inline(always)]
+pub(crate) fn speed_sort_by_key<T, K: Copy + Ord + Default>(
+    list: &mut [T],
+    rng: &mut BattleRng,
+    key: impl Fn(&T) -> K,
+) {
+    let len = list.len().min(KEYED);
+    let mut keys = [K::default(); KEYED];
+    for (k, x) in keys.iter_mut().zip(list.iter()) {
+        *k = key(x);
+    }
+    let mut sorted = 0;
+    while sorted + 1 < len {
+        let mut best = keys[sorted];
+        for &k in &keys[sorted + 1..len] {
+            best = if k < best { k } else { best };
+        }
+        // The elements with the best key, in list order.
+        let mut ties = 0u32;
+        for (i, &k) in keys[sorted..len].iter().enumerate() {
+            ties |= u32::from(k == best) << i;
+        }
+        let start = sorted;
+        while ties != 0 {
+            let i = start + ties.trailing_zeros() as usize;
+            ties &= ties - 1;
+            // (Often with itself: cheaper than a branch.)
+            list.swap(sorted, i);
+            keys.swap(sorted, i);
+            sorted += 1;
+        }
+        if sorted - start > 1 {
+            rng.shuffle(&mut list[start..sorted]);
+        }
+    }
+}
+
 /// [`speed_sort`] of Pokémon by stored speed, fastest first
 /// (`speedSort(pokemon)`, whose comparison is `b.speed - a.speed`): `list`
 /// holds each Pokémon's position and speed, at most four. The same
@@ -869,7 +913,7 @@ pub(crate) fn sort(battle: &mut Battle) {
         keys[j] = entry;
     }
     if tie {
-        speed_sort(list, &mut battle.rng, Action::compare);
+        speed_sort_by_key(list, &mut battle.rng, Action::sort_key);
     } else if moved {
         let mut copy = [Action::default(); 8];
         copy[..len].copy_from_slice(list);
