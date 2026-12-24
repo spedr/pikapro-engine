@@ -2002,7 +2002,45 @@ pub struct SideState {
     pub volatile_counters: [VolatileCounters; MAX_ACTIVE],
 }
 
+impl PokemonState {
+    /// Reads a field of each of its cache lines ([`crate::util::warm`]).
+    #[inline(always)]
+    fn warm(&self) {
+        use crate::util::warm;
+        warm(&self.volatiles);
+        warm(&self.record.used_moves);
+        warm(&self.species);
+        warm(&self.status);
+        warm(&self.nature);
+    }
+}
+
+impl VolatileCounters {
+    /// Reads a field of each of its cache lines, but not all of the long
+    /// list of the volatiles' order.
+    #[inline(always)]
+    fn warm(&self) {
+        use crate::util::warm;
+        warm(&self.leech_seed_slot);
+        warm(&self.last_move_used);
+        warm(&self.counter_damage);
+        warm(&self.gem);
+    }
+}
+
 impl SideState {
+    /// Reads a field of each of its cache lines ([`crate::util::warm`]); not
+    /// of the team places that hold nobody.
+    #[inline(always)]
+    pub(crate) fn warm(&self) {
+        use crate::util::warm;
+        self.team.iter().for_each(PokemonState::warm);
+        warm(&self.active);
+        warm(&self.conditions);
+        warm(&self.future_moves);
+        self.volatile_counters.iter().for_each(VolatileCounters::warm);
+    }
+
     /// Pokémon in `team` that have not fainted.
     pub fn pokemon_left(&self) -> usize {
         self.team.iter().filter(|p| !p.is_fainted()).count()

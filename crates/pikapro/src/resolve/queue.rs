@@ -210,6 +210,17 @@ impl core::hash::Hash for Queue {
 }
 
 impl Queue {
+    /// Reads a field of each cache line a turn's actions come to be in
+    /// ([`crate::util::warm`]).
+    #[inline(always)]
+    pub fn warm(&self) {
+        use crate::util::warm;
+        for i in [0, 2, 4, 6, 8] {
+            warm(&self.items.stored(i).order);
+        }
+        warm(&self.head);
+    }
+
     /// The queued actions, front first.
     #[inline]
     pub fn as_slice(&self) -> &[Action] {

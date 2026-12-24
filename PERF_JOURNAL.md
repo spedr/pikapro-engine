@@ -239,6 +239,50 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 47. Residual handlers ordered by index, without moving them: DROPPED
+
+`sort_by_holder` puts the residual handlers in Showdown's collection order
+before `speedSort`; that order only matters if two of them tie. First version:
+place them by their final key when no two tie, else both sorts as before.
+Ties are common, though (63% of turns: both sides hold Pokemon of equal
+speed): +0.3% instructions. Second version: sort only keys and indices, both
+times, and run the handlers through the index list, so no 48-byte handler
+moves. battle/championsvgc -12.60% to -12.77%, but the time doesn't change:
+championsvgc n = 16 0.0% / -0.1% [-2.1, +1.6] (421/868), battle/championsvgc
+-0.3% / -0.1% (198/408), gen9doubles 0.0% / +0.1%, gen9ou -0.6% / -0.8%.
+Copying five handlers twice is some 20 vector moves; there was nothing to win.
+
+### 46. The read-ahead reads one field of each line: KEPT (large n)
+
+`Battle::warm` and its like (1) copied whole structs to the stack to bring
+their lines in: 2,443 instructions per step, and 10 KB of stores into the L1
+cache that the step wants. Now `warm` is called on a small field of each line
+(`PokemonState::warm`, `MasksMemo::warm`, `PublicTracker::warm`, ...): 1,227
+instructions, no large copies. It also reads the slots' `volatile_counters`,
+which 30 had moved out of the Pokemon and the read-ahead had not followed.
+Only the calls that read ahead change (over 14 MB at 1 thread, 20 MB at 4):
+
+| championsvgc | best | med | wins |
+|---|--:|--:|--:|
+| 1 thread, n = 1024 | +1.0% | +0.9% [-3.6, +5.9] | 158/290 |
+| 1 thread, n = 2048 | +1.1% | +2.1% [-3.8, +7.0] | 118/190 |
+| 4 threads, n = 1024 | -0.5% | +0.1% [-3.9, +4.0] | 232/455 |
+| 4 threads, n = 4096 | +3.4% | +2.1% [-1.5, +5.6] | 171/263 |
+
+Two earlier, noisier runs: n = 1024 +1.8% (93/169) and -0.5% (51/112), n = 2048
++2.0% (71/122), 4 threads n = 4096 +0.9% (120/223), gen9singles n = 1024 +2.6%
+(142/237).
+
+**The threshold stays.** n = 256 takes longer per step than n = 1024 (5,136 ns
+against 4,872, by phase), so I tried reading ahead always. On a quiet machine
+it loses 3.6% at n = 32 to 256 and 1.6% at 512 (medians; best case 3.4% to 5.3%).
+With other tenants busy in the shared L3 it won 9% and 19% at n = 512 and 4% at
+256; with 4 MB read between steps, as a policy network's weights would be, it
+lost 2% to 4% up to n = 256 and won 4% at 512. Data in the L2 or an undisturbed
+L3 comes fast enough by itself. Anyone training with 256 to 512 battles on a
+busy machine might gain from a lower `outgrows_caches`; there is no value that
+is right for both.
+
 ### 45. The queue's refresh works out once what its actions share: KEPT (small)
 
 Before each move Gen 8+ refreshes every queued action's speed and priority and
@@ -263,8 +307,9 @@ workload agrees with the instructions:
 | battle/gen9ou, 1 thread | +3.1% | -0.4% [-3.1, +2.9] | 248/562 |
 | championsvgc, 4 threads, n = 1024 | +0.2% | +0.2% [-4.6, +4.1] | 203/394 |
 
-### 44. The encoder's divisions from tables: DROPPED
+### 44. The encoder's divisions from tables, again: DROPPED
 
+(A repeat of 26, which I had overlooked; it doesn't count as another idea.)
 A fresh profile (`samp.py`, 2026-12-24) puts samples on the lines after the
 encoder's divisions: base power / 200 and PP / max PP, some 40 per encoded
 player. Tables made at compile time with the same division (a test compared all

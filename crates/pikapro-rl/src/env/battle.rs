@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pikapro::legal::format_actions;
-use pikapro::util;
 use pikapro::{
     Battle, BattleEvent, BattleRng, Choice, ChoiceError, Gimmick, LegalActions, Progress, Request, Seed, SideId,
     TeamError,
@@ -426,14 +425,14 @@ fn run(
 pub(crate) fn warm(ctx: &Ctx, env: &Env<EnvSlot>, j: usize, out: &StepOut<'_>) {
     env.battle.warm();
     let slot = &env.slot;
-    util::warm(&slot.tracker);
-    util::warm(&slot.own);
-    util::warm(&slot.team);
+    slot.tracker.warm();
+    slot.own.iter().for_each(OwnOverlay::warm);
+    slot.team.iter().for_each(OwnTeam::warm);
     let size = ctx.shape.obs;
     let players = if slot.external(1) || ctx.observe_builtin { 2 } else { 1 };
     // One value of each line.
-    let row = out.obs[2 * j * size..][..players * size].iter().step_by(64 / size_of::<f32>());
-    core::hint::black_box(row.fold(0, |x, v| x ^ v.to_bits()));
+    let (lines, _) = out.obs[2 * j * size..][..players * size].as_chunks::<{ 64 / size_of::<f32>() }>();
+    core::hint::black_box(lines.iter().fold(0, |x, line| x ^ line[0].to_bits()));
 }
 
 /// Where in a call a battle is, for what a failure there ends.

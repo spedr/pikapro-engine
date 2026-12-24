@@ -74,6 +74,11 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   the 8 KB battle. For loops that play one battle after another.
 - `Battle::write_active_request` is `Battle::active_request` written where
   the caller keeps it.
+- `PublicTracker::warm`, `OwnOverlay::warm` and `OwnTeam::warm` do for a
+  player's view what `Battle::warm` does for the battle: they read a field
+  of each cache line ahead of a step.
+- `StackVec::find_all` is `iter().position()` that asks every place of the
+  capacity without a branch, and `StatBoosts::NONE` is no boost at all.
 
 ### Changed
 

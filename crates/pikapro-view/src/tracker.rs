@@ -409,6 +409,36 @@ pub struct PublicTracker {
 }
 
 impl PublicTracker {
+    /// Reads a field of each cache line of what following a turn reads, to
+    /// have it in the CPU's caches (as
+    /// [`Battle::warm`](pikapro::Battle::warm)); changes nothing.
+    #[inline]
+    pub fn warm(&self) {
+        use pikapro::util::warm;
+        for side in &self.sides {
+            for mon in side.mons.iter() {
+                warm(&mon.species);
+                warm(&mon.item);
+            }
+            for slot in &side.slots {
+                warm(&slot.last_move);
+                warm(&slot.volatiles);
+            }
+            warm(&side.conditions);
+            warm(&side.team_size);
+            for mon in &side.entered {
+                warm(&mon.species);
+                warm(&mon.item);
+            }
+            warm(&side.last_turn[0].order);
+            warm(&side.this_turn[0].order);
+        }
+        warm(&self.config);
+        warm(&self.field);
+        warm(&self.turn);
+        warm(&self.ctx);
+    }
+
     /// A tracker before any event.
     pub fn new(config: ViewConfig) -> PublicTracker {
         PublicTracker {

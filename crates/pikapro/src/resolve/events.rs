@@ -2949,6 +2949,17 @@ impl MonKey {
 }
 
 impl MasksMemo {
+    /// Reads a field of each of its cache lines ([`crate::util::warm`]).
+    #[inline(always)]
+    pub(crate) fn warm(&self) {
+        use crate::util::warm;
+        warm(&self.version);
+        self.mons.iter().for_each(|m| warm(&m.packed));
+        self.mon_prefixed.iter().step_by(2).for_each(warm);
+        self.masks.mons.iter().step_by(2).for_each(warm);
+        warm(&self.masks.field);
+    }
+
     /// No memo yet: never valid (its version is no `u32`).
     pub(crate) const EMPTY: MasksMemo = MasksMemo {
         version: u64::MAX,

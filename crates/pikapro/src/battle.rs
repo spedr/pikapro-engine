@@ -368,14 +368,12 @@ impl Battle {
     pub fn warm(&self) {
         // (Not the seed and the event masks' cache, which a turn rarely
         // reads, nor the team slots that hold nobody.)
-        for side in &self.state.sides {
-            side.team.iter().for_each(warm);
-            warm(&(side.conditions, side.active, side.future_moves));
-        }
+        self.state.sides.iter().for_each(crate::state::SideState::warm);
         core::hint::black_box(self.rng.clone());
         warm(&(self.event_filter, self.prefixed_filter, self.state.field));
-        warm(&self.masks_memo);
-        warm(&self.queue);
+        self.masks_memo.warm();
+        self.queue.warm();
+        warm(&self.format.dex);
         warm(&(self.order, self.move_state, self.faint_queue));
         warm(&self.legal);
     }

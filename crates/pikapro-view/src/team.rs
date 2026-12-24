@@ -91,6 +91,12 @@ pub struct OwnTeam {
 }
 
 impl OwnTeam {
+    /// [`PublicTracker::warm`](crate::PublicTracker::warm), of the team.
+    #[inline]
+    pub fn warm(&self) {
+        self.mons.iter().for_each(|m| pikapro::util::warm(&m.level));
+    }
+
     /// The team's sets, in registration order, as the battle builds them
     /// (the format's level rule, stats by Showdown's formula, every PP Up):
     /// what the player built. A Zacian holding a Rusted Sword or a

@@ -143,6 +143,15 @@ pub enum Unavailable {
 }
 
 impl OwnOverlay {
+    /// [`PublicTracker::warm`](crate::PublicTracker::warm), of the overlay.
+    #[inline]
+    pub fn warm(&self) {
+        use pikapro::util::warm;
+        self.mons.iter().for_each(|m| warm(&m.hp));
+        self.active.iter().for_each(|a| warm(&a.is_some()));
+        warm(&self.request);
+    }
+
     /// The overlay of a request ([`Battle::request_data`](pikapro::Battle::request_data)).
     pub fn from_request(request: &RequestData) -> OwnOverlay {
         let mut out = OwnOverlay {
