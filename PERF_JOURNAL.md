@@ -239,6 +239,61 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 17. Events with no handler skip their handler list: KEPT
+
+`BeforeMove` (before each move), `DisableMove` and `TrapPokemon` (each active
+Pokemon, each turn) and `Residual` (each turn) set up a handler list (four
+handlers of 48 bytes), ran each module's collector over it, sorted it and ran
+it, almost always empty or, for `Residual`, from one or two modules. Each now
+first asks for what the collectors look for, at once: one test of the
+volatiles (each module exports the constant it tests, `BEFORE_MOVE`,
+`RESIDUAL`, ...), the status, Gravity or Fairy Lock, and whether an ability
+or item handles the event. `manipulation::end_turn` no longer lists the
+active Pokemon when nothing attacked.
+
+Debug builds run the full path next to every short one and compare: no
+handler collected, or the same state and generator.
+
+Instructions, against main before and after: battle/championsvgc -5.75% to
+-8.90%, gen9ou -5.90% to -9.74%, gen9doubles to -8.14%, gen9vgc to -8.02%,
+battle-sets/championsvgc to -7.60%, vec-env-actions/championsvgc -14.12% to
+-16.00%, vec-env/championsvgc to -11.65%, vec-env/gen9singles -10.94% to
+-12.93%. Wall clock against 15, best / median [quartiles]:
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| battle/championsvgc, 1 thread | +3.1% | +3.2% [-6.7, +14.4] | 152/232 |
+| the same, second run | +6.3% | +3.3% [-2.5, +11.5] | 158/236 |
+| battle/gen9ou, 1 thread | +1.7% | +3.6% [-10.3, +18.1] | 152/264 |
+| championsvgc, 1 thread, n = 16 | +2.5% | +2.2% [-4.0, +11.0] | 301/475 |
+| the same, second run | +3.1% | +2.7% [-5.1, +13.7] | 300/478 |
+| gen9singles, 1 thread, n = 16 | +1.2% | +0.5% [-10.0, +8.8] | 412/781 |
+| championsvgc, 1 thread, n = 1024 | +2.2% | +2.5% [-1.4, +7.7] | 60/92 |
+| championsvgc, 4 threads, n = 1024 | +6.2% | +2.9% [-2.6, +7.7] | 92/151 |
+
+A first version skipped `conditions::residual_handlers` (Leech Seed, Perish
+Song, ...), which `volatiles::residual_handlers` called on its last line: the
+golden replays and seven other tests failed. That is why the debug
+comparison is there; no fixture or test changed.
+
+### 16. A loop of its own for the queue's refresh before a move: DROPPED
+
+The queued actions keep their priority and target, so `queue::refresh` wrote
+only the speed where nothing could change the rest (no `ModifyPriority`
+handler on the user, no draw). battle/championsvgc -5.75% to -5.84%,
+vec-env-actions/championsvgc -14.12% to -14.19%, gen9ou -5.90% to -6.36%: the
+test costs 70 of the 150 instructions it saves, and in doubles spread and
+self-targeting moves draw or take the long way. Not worth 60 lines.
+
+### 8e. More compiler settings: DROPPED
+
+`-C no-vectorize-loops`: same instructions (within 0.1 points), time -0.4% to
++0.3%. `-C no-vectorize-slp`: 0.1 to 0.5 points more instructions, time -0.3%
+(battle), -1.4% (env n = 16, both formats). LLVM's
+`-sink-insts-to-avoid-spills` (meant for what 14 fixed by hand): 0.1 to 0.4
+points fewer instructions, time -0.2%, -0.9%, -1.2%. Medians of 171 to 620
+pairs, 1 thread.
+
 ### 15. A quiet event compares only the inputs it depends on: KEPT
 
 Whether anything handles an event is told from the memo's masks, after

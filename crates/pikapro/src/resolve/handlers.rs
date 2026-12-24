@@ -17,7 +17,7 @@ use pikapro_data::{Event, EventPrefix, MoveId};
 
 pub(crate) use super::events::{Callback, Effect};
 use super::queue::speed_sort;
-use super::{events, faint_messages, field, multiturn, power, protect, status, volatiles};
+use super::{conditions, events, faint_messages, field, multiturn, power, protect, status, volatiles};
 use crate::battle::Battle;
 use crate::state::{Position, SideId};
 
@@ -267,14 +267,36 @@ impl<'a, const N: usize, const I: usize> IntoIterator for &'a SpillList<N, I> {
 /// except one that returns false (its effect ran out or was gone).
 pub(crate) fn run_residual(battle: &mut Battle) {
     let mut handlers = Handlers::new();
-    protect::residual_handlers(battle, &mut handlers);
-    status::residual_handlers(battle, &mut handlers);
-    volatiles::residual_handlers(battle, &mut handlers);
-    field::residual_handlers(battle, &mut handlers);
-    super::manipulation::residual_handlers(battle, &mut handlers);
-    power::residual_handlers(battle, &mut handlers);
-    multiturn::residual_handlers(battle, &mut handlers);
-    super::order::residual_handlers(battle, &mut handlers);
+    // The volatiles of every Pokémon in a slot: a module whose volatiles
+    // none of them has collects nothing from them.
+    let mut up = 0;
+    for side in &battle.state.sides {
+        for m in side.team.iter().take(battle.format.active_per_side()) {
+            up |= m.volatiles.bits();
+        }
+    }
+    let mut collect = |some: bool, residual_handlers: fn(&Battle, &mut Handlers)| {
+        if some {
+            residual_handlers(battle, &mut handlers);
+            return;
+        }
+        #[cfg(debug_assertions)]
+        {
+            let mut skipped = Handlers::new();
+            residual_handlers(battle, &mut skipped);
+            assert!(skipped.is_empty(), "residual handlers skipped: {skipped:?}");
+        }
+    };
+    collect(up & protect::RESIDUAL != 0, protect::residual_handlers);
+    collect(true, status::residual_handlers);
+    collect(up & volatiles::RESIDUAL != 0, volatiles::residual_handlers);
+    collect(up & conditions::RESIDUAL != 0, conditions::residual_handlers);
+    collect(true, field::residual_handlers);
+    collect(up & super::manipulation::RESIDUAL != 0, super::manipulation::residual_handlers);
+    collect(up & power::RESIDUAL != 0, power::residual_handlers);
+    // (Its Future Sights are the slots', not volatiles.)
+    collect(up & multiturn::RESIDUAL != 0 || multiturn::future_moves(battle), multiturn::residual_handlers);
+    collect(up & super::order::RESIDUAL != 0, super::order::residual_handlers);
     // Abilities, items and the event framework's conditions.
     for side in SideId::BOTH {
         let team = &battle.state.side(side).team;
@@ -449,16 +471,17 @@ pub(crate) fn run_before_move(
     target: Option<Position>,
     move_id: MoveId,
 ) -> events::Relay {
-    let mut handlers = MonHandlers::new();
-    status::before_move_handlers(battle, user, &mut handlers);
-    volatiles::before_move_handlers(battle, user, &mut handlers);
-    multiturn::before_move_handlers(battle, user, &mut handlers);
-    sort_by_holder(battle, &mut handlers);
-    events::collect_into(battle, Event::BeforeMove, events::Target::Pokemon(user), target, &mut handlers);
-    // `runEvent` collects the field's handlers (Gravity) after the Pokémon's.
-    field::before_move_handlers(battle, &mut handlers);
-    // No handler (most moves): nothing to sort or run, and `runEvent`'s
-    // relay stays true.
+    // No handler (most moves): nothing to collect, sort or run, and
+    // `runEvent`'s relay stays true.
+    if before_move_quiet(battle, user, target) {
+        #[cfg(debug_assertions)]
+        {
+            let handlers = before_move_handlers(&mut battle.clone(), user, target);
+            assert!(handlers.is_empty(), "BeforeMove found quiet, but has handlers: {handlers:?}");
+        }
+        return events::Relay::True;
+    }
+    let mut handlers = before_move_handlers(battle, user, target);
     if handlers.is_empty() {
         return events::Relay::True;
     }
@@ -474,6 +497,30 @@ pub(crate) fn run_before_move(
         ev = ev.with_move(data);
     }
     events::run_list(battle, &mut ev, &handlers)
+}
+
+/// Whether [`before_move_handlers`] would find none: what each of its parts
+/// looks for, at once.
+#[inline(always)]
+fn before_move_quiet(battle: &Battle, user: Position, target: Option<Position>) -> bool {
+    let own = battle.state.at(user).is_some_and(|m| {
+        m.volatiles.has(volatiles::BEFORE_MOVE | multiturn::BEFORE_MOVE) || status::before_move(m.status)
+    });
+    !own && !field::gravity(battle)
+        && events::unhandled(battle, Event::BeforeMove, events::Target::Pokemon(user), target)
+}
+
+/// The handlers of [`run_before_move`], in collection order.
+fn before_move_handlers(battle: &mut Battle, user: Position, target: Option<Position>) -> MonHandlers {
+    let mut handlers = MonHandlers::new();
+    status::before_move_handlers(battle, user, &mut handlers);
+    volatiles::before_move_handlers(battle, user, &mut handlers);
+    multiturn::before_move_handlers(battle, user, &mut handlers);
+    sort_by_holder(battle, &mut handlers);
+    events::collect_into(battle, Event::BeforeMove, events::Target::Pokemon(user), target, &mut handlers);
+    // `runEvent` collects the field's handlers (Gravity) after the Pokémon's.
+    field::before_move_handlers(battle, &mut handlers);
+    handlers
 }
 
 #[cfg(test)]

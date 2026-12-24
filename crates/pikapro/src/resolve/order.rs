@@ -1367,6 +1367,10 @@ pub(crate) fn add_volatile(
     Some(Some(true))
 }
 
+/// The volatiles that [`residual_handlers`] looks for.
+pub(crate) const RESIDUAL: u128 =
+    Volatiles::HELPING_HAND | Volatiles::FOLLOW_ME | Volatiles::RAGE_POWDER | Volatiles::ALLY_SWITCH;
+
 /// End-of-turn handlers: this module's volatiles have durations (1 for
 /// Helping Hand, Follow Me and Rage Powder; 2 for Ally Switch) and no
 /// `onResidual`, so they only count down, but they take part in the sort.
@@ -1378,7 +1382,8 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
             const FLAGS: [u128; 4] =
                 [Volatiles::HELPING_HAND, Volatiles::FOLLOW_ME, Volatiles::RAGE_POWDER, Volatiles::ALLY_SWITCH];
             // None of them: nothing to collect.
-            if !mon.volatiles.has(FLAGS[0] | FLAGS[1] | FLAGS[2] | FLAGS[3]) {
+            const _: () = assert!(RESIDUAL == FLAGS[0] | FLAGS[1] | FLAGS[2] | FLAGS[3]);
+            if !mon.volatiles.has(RESIDUAL) {
                 continue;
             }
             let base = Handler {

@@ -1290,6 +1290,10 @@ fn remove_volatile(battle: &mut Battle, pos: Position, flag: u128) -> bool {
     true
 }
 
+/// The volatiles that [`residual_handlers`] looks for.
+pub(crate) const RESIDUAL: u128 =
+    Volatiles::AQUA_RING | Volatiles::INGRAIN | Volatiles::ROOST | Volatiles::ELECTRIFY | Volatiles::LOCK_ON;
+
 /// End-of-turn handlers (`fieldEvent('Residual')`): Aqua Ring (order 6)
 /// and Ingrain (7) heal; Roost (25), Electrify and Lock-On count down
 /// their `duration`.
@@ -1299,12 +1303,7 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
             let pos = Position::new(side, slot as u8);
             let Some(mon) = battle.state.at(pos) else { continue };
             // None of the table's volatiles: nothing to collect.
-            const ANY: u128 = Volatiles::AQUA_RING
-                | Volatiles::INGRAIN
-                | Volatiles::ROOST
-                | Volatiles::ELECTRIFY
-                | Volatiles::LOCK_ON;
-            if !mon.volatiles.has(ANY) {
+            if !mon.volatiles.has(RESIDUAL) {
                 continue;
             }
             let base = Handler {
@@ -1322,7 +1321,7 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
                 (Volatiles::ELECTRIFY, None, end_residual),
                 (Volatiles::LOCK_ON, None, lock_on_residual),
             ];
-            debug_assert_eq!(ENTRIES.iter().fold(0, |a, e| a | e.0), ANY);
+            debug_assert_eq!(ENTRIES.iter().fold(0, |a, e| a | e.0), RESIDUAL);
             for &(flag, order, run) in &ENTRIES {
                 if v.has(flag) {
                     handlers.push(Handler { volatile_bit: vol(flag), order, callback: Callback::Plain(run), ..base });
@@ -1383,16 +1382,18 @@ fn lock_on_residual(battle: &mut Battle, handler: &Handler) -> bool {
 /// (`apparentType`).
 pub(crate) fn end_turn(battle: &mut Battle, pos: Position) {
     let first = battle.state.turn == 1;
+    let (side, slot) = (pos.side, pos.slot as usize);
     // The Pokémon on the field, for pruning `attackedBy`.
     let mut active = 0u16;
-    for side in SideId::BOTH {
-        for slot in 0..battle.format.active_per_side() {
-            if let Some(m) = battle.state.side(side).active(slot) {
-                active |= super::power::attacker_bit(side, m.id);
+    if battle.state.side(side).active(slot).is_some_and(|m| m.volatile_counters.attacked_by != 0) {
+        for side in SideId::BOTH {
+            for slot in 0..battle.format.active_per_side() {
+                if let Some(m) = battle.state.side(side).active(slot) {
+                    active |= super::power::attacker_bit(side, m.id);
+                }
             }
         }
     }
-    let (side, slot) = (pos.side, pos.slot as usize);
     let Some(mon) = battle.state.side_mut(side).active_mut(slot) else { return };
     if !first {
         mon.volatile_counters.stats_raised_this_turn = false;

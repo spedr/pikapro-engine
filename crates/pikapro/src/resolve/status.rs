@@ -266,6 +266,12 @@ pub(crate) fn cure_status(battle: &mut Battle, pos: Position) {
     battle.state.at_mut(pos).expect("checked above").status = Status::None;
 }
 
+/// Whether a status has a `BeforeMove` handler ([`before_move_handlers`]).
+#[inline]
+pub(crate) fn before_move(status: Status) -> bool {
+    matches!(status, Status::Paralysis | Status::Sleep { .. } | Status::Freeze { .. })
+}
+
 pub(crate) fn before_move_handlers<const N: usize>(
     battle: &Battle,
     user: Position,

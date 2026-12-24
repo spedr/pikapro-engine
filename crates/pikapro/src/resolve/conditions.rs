@@ -1251,6 +1251,13 @@ fn stop_modify_move(battle: &mut Battle, handler: &Handler) -> bool {
     cant(battle, user, effect, shown)
 }
 
+/// The volatiles that [`before_move_handlers`] looks for.
+pub(crate) const BEFORE_MOVE: u128 = Volatiles::GLAIVE_RUSH
+    | Volatiles::THROAT_CHOP
+    | Volatiles::HEAL_BLOCK
+    | Volatiles::ATTRACT
+    | Volatiles::DESTINY_BOND;
+
 /// `onBeforeMove` of the user's volatiles (Glaive Rush 100, Throat Chop and
 /// Heal Block 6, Attract 2, Destiny Bond -1).
 pub(crate) fn before_move_handlers<const N: usize>(
@@ -1350,6 +1357,20 @@ pub(crate) fn imprison_before_move(battle: &mut Battle, handler: &Handler) -> bo
     cant(battle, user, VolatileEffect::Imprison, Some(move_id))
 }
 
+/// The volatiles that [`residual_handlers`] looks for.
+pub(crate) const RESIDUAL: u128 = Volatiles::LEECH_SEED
+    | Volatiles::CURSE
+    | Volatiles::PARTIALLY_TRAPPED
+    | Volatiles::SALT_CURE
+    | Volatiles::SYRUP_BOMB
+    | Volatiles::OCTOLOCK
+    | Volatiles::MAGNET_RISE
+    | Volatiles::HEAL_BLOCK
+    | Volatiles::THROAT_CHOP
+    | Volatiles::YAWN
+    | Volatiles::PERISH_SONG
+    | Volatiles::ENDURE;
+
 /// End-of-turn handlers: durations (Showdown's `fieldEvent('Residual')`
 /// collects every volatile with a `duration`) and `onResidual`, with their
 /// `onResidualOrder`. Fairy Lock's duration is collected with the
@@ -1357,7 +1378,7 @@ pub(crate) fn imprison_before_move(battle: &mut Battle, handler: &Handler) -> bo
 pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
     // A `static`, read in place (a `const` looped over by value would be
     // copied onto the stack for every Pokémon).
-    static RESIDUAL: [(u128, Option<u8>, HandlerFn); 12] = [
+    static ENTRIES: [(u128, Option<u8>, HandlerFn); 12] = [
         (Volatiles::LEECH_SEED, Some(8), leech_seed_residual),
         (Volatiles::CURSE, Some(12), curse_residual),
         (Volatiles::PARTIALLY_TRAPPED, Some(13), partially_trapped_residual),
@@ -1371,29 +1392,15 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
         (Volatiles::PERISH_SONG, Some(24), perish_song_residual),
         (Volatiles::ENDURE, None, end_endure),
     ];
-    // Every volatile of the table: a Pokémon with none of them has nothing
-    // to collect.
-    const ANY: u128 = Volatiles::LEECH_SEED
-        | Volatiles::CURSE
-        | Volatiles::PARTIALLY_TRAPPED
-        | Volatiles::SALT_CURE
-        | Volatiles::SYRUP_BOMB
-        | Volatiles::OCTOLOCK
-        | Volatiles::MAGNET_RISE
-        | Volatiles::HEAL_BLOCK
-        | Volatiles::THROAT_CHOP
-        | Volatiles::YAWN
-        | Volatiles::PERISH_SONG
-        | Volatiles::ENDURE;
-    debug_assert_eq!(RESIDUAL.iter().fold(0, |a, e| a | e.0), ANY);
+    debug_assert_eq!(ENTRIES.iter().fold(0, |a, e| a | e.0), RESIDUAL);
     for side in SideId::BOTH {
         for slot in 0..battle.format.active_per_side() {
             let pos = Position::new(side, slot as u8);
             let Some(m) = battle.state.at(pos) else { continue };
-            if !m.volatiles.has(ANY) {
+            if !m.volatiles.has(RESIDUAL) {
                 continue;
             }
-            for &(flag, order, run) in &RESIDUAL {
+            for &(flag, order, run) in &ENTRIES {
                 if m.volatiles.has(flag) {
                     handlers.push(Handler {
                         order,
@@ -1661,11 +1668,39 @@ pub(crate) fn trap_pokemon_event(battle: &mut Battle, pos: Position) {
     // `pokemon.trapped = pokemon.maybeTrapped = false`.
     m.trapped = false;
     m.trap_released = false;
-    let m = battle.state.at(pos).expect("checked above");
+    // No handler (most Pokémon): nothing to sort.
+    let quiet = !m.volatiles.has(TRAPS)
+        && battle.state.field.fairy_lock_turns == 0
+        && super::events::unhandled(
+            battle,
+            pikapro_data::Event::TrapPokemon,
+            super::events::Target::Pokemon(pos),
+            None,
+        );
+    #[cfg(debug_assertions)]
+    if quiet {
+        let mut copy = battle.clone();
+        sort_trap_pokemon(&mut copy, pos);
+        assert!(copy.state == battle.state && copy.rng == battle.rng, "TrapPokemon found quiet, but it does something");
+    }
+    if !quiet {
+        sort_trap_pokemon(battle, pos);
+    }
+    // `runEvent('MaybeTrapPokemon')` unless the Pokémon is a known Ghost.
+    let m = mon(battle, pos);
+    if m.volatile_counters.type_unknown || !has_type(m, Type::Ghost) {
+        super::run_mon_event(battle, pikapro_data::Event::MaybeTrapPokemon, pos);
+    }
+}
+
+/// The volatiles with `onTrapPokemon`: Ingrain and Octolock have it too (No
+/// Retreat no longer: the `trapped` volatile it adds traps).
+const TRAPS: u128 = Volatiles::TRAPPED | Volatiles::PARTIALLY_TRAPPED | Volatiles::INGRAIN | Volatiles::OCTOLOCK;
+
+/// `runEvent('TrapPokemon', pokemon)` ([`trap_pokemon_event`]).
+fn sort_trap_pokemon(battle: &mut Battle, pos: Position) {
+    let m = mon(battle, pos);
     let mut handlers = super::handlers::MonHandlers::new();
-    // Ingrain and Octolock have `onTrapPokemon` too (No Retreat no longer:
-    // the `trapped` volatile it adds traps).
-    const TRAPS: u128 = Volatiles::TRAPPED | Volatiles::PARTIALLY_TRAPPED | Volatiles::INGRAIN | Volatiles::OCTOLOCK;
     // In the order they were added (none: nothing to walk).
     if m.volatiles.has(TRAPS) {
         for v in m.volatiles.in_order() {
@@ -1704,11 +1739,6 @@ pub(crate) fn trap_pokemon_event(battle: &mut Battle, pos: Position) {
         super::events::Relay::True,
     );
     super::events::run_list(battle, &mut ev, &handlers);
-    // `runEvent('MaybeTrapPokemon')` unless the Pokémon is a known Ghost.
-    let m = mon(battle, pos);
-    if m.volatile_counters.type_unknown || !has_type(m, Type::Ghost) {
-        super::run_mon_event(battle, pikapro_data::Event::MaybeTrapPokemon, pos);
-    }
 }
 
 /// `pokemon.addVolatile('attract', source, effect)` from an ability or an

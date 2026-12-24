@@ -831,6 +831,9 @@ pub(crate) fn locked_move_after_move(
     None
 }
 
+/// The volatile that [`before_move_handlers`] looks for.
+pub(crate) const BEFORE_MOVE: u128 = Volatiles::PRIORITY_CHARGE;
+
 /// `onBeforeMove` handlers: Chilly Reception announces itself (priority 100).
 pub(crate) fn before_move_handlers<const N: usize>(
     battle: &Battle,
@@ -1029,6 +1032,23 @@ fn add_future_move(battle: &mut Battle, target: Position, user: Position, move_i
 // ---------------------------------------------------------------------
 // End of turn.
 
+/// The volatiles that [`residual_handlers`] looks for.
+pub(crate) const RESIDUAL: u128 = Volatiles::TWO_TURN_MOVE
+    | Volatiles::CHARGING
+    | Volatiles::LOCKED_MOVE
+    | Volatiles::ROLLOUT
+    | Volatiles::PRIORITY_CHARGE
+    | Volatiles::COUNTER
+    | Volatiles::MIRROR_COAT
+    | Volatiles::UPROAR;
+
+/// Whether a slot waits for a future move, whose handler
+/// [`residual_handlers`] collects too.
+#[inline]
+pub(crate) fn future_moves(battle: &Battle) -> bool {
+    battle.state.sides.iter().any(|s| s.future_moves.iter().any(Option::is_some))
+}
+
 /// `fieldEvent('Residual')` handlers: the durations of this module's
 /// volatiles, `lockedmove`'s, Uproar's and Rollout's `onResidual`, and the
 /// `futuremove` slot condition (order 3; it runs even for a fainted
@@ -1039,16 +1059,8 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
         for slot in 0..battle.format.active_per_side().min(s.team.len()) {
             let pos = Position::new(side, slot as u8);
             // Every volatile below: with none of them, nothing to collect.
-            const ANY: u128 = Volatiles::TWO_TURN_MOVE
-                | Volatiles::CHARGING
-                | Volatiles::LOCKED_MOVE
-                | Volatiles::ROLLOUT
-                | Volatiles::PRIORITY_CHARGE
-                | Volatiles::COUNTER
-                | Volatiles::MIRROR_COAT
-                | Volatiles::UPROAR;
             if let Some(m) = battle.state.at(pos)
-                && m.volatiles.has(ANY)
+                && m.volatiles.has(RESIDUAL)
             {
                 let base = Handler {
                     speed: m.speed,

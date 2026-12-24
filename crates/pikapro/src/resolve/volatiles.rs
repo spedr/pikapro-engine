@@ -398,6 +398,9 @@ pub(crate) fn override_action(battle: &Battle, user: Position, move_id: MoveId) 
     Some((slot as u8, encored))
 }
 
+/// The user's volatiles with `onDisableMove`.
+const DISABLE_MOVE: u128 = Volatiles::TAUNT | Volatiles::ENCORE | Volatiles::DISABLE | conditions::DISABLE_MOVE;
+
 /// `endTurn`'s move disabling: clears every active Pokémon's disabled
 /// moves, then runs `DisableMove` (taunt, encore, disable, and
 /// `conditions.rs`' torment, heal block, throat chop and the foes'
@@ -406,7 +409,38 @@ pub(crate) fn override_action(battle: &Battle, user: Position, move_id: MoveId) 
 /// last. Then, per Pokémon as
 /// Showdown's `endTurn` does, the `TrapPokemon` event.
 pub(crate) fn disable_moves(battle: &mut Battle, pos: Position) {
-    const OWN: u128 = Volatiles::TAUNT | Volatiles::ENCORE | Volatiles::DISABLE | conditions::DISABLE_MOVE;
+    let Some(mon) = battle.state.at(pos) else { return };
+    // No handler (most Pokémon): nothing to sort, and only the moves'
+    // own `onDisableMove` and `cantusetwice` left.
+    let event = pikapro_data::Event::DisableMove;
+    if !mon.volatiles.has(DISABLE_MOVE)
+        && !conditions::foe_imprisons(battle, pos)
+        && super::events::unhandled(battle, event, super::events::Target::Pokemon(pos), None)
+    {
+        #[cfg(debug_assertions)]
+        let expected = {
+            let mut copy = battle.clone();
+            run_disable_move(&mut copy, pos);
+            copy
+        };
+        let disabled = visibly_disabled_moves(battle, pos);
+        let mon = battle.state.at_mut(pos).expect("checked above");
+        for (i, m) in mon.moves.iter_mut().enumerate() {
+            m.disabled = disabled & (1 << i) != 0;
+        }
+        mon.effect_disabled = 0;
+        #[cfg(debug_assertions)]
+        assert!(
+            expected.state == battle.state && expected.rng == battle.rng,
+            "DisableMove found quiet, but its handlers do something"
+        );
+        return;
+    }
+    run_disable_move(battle, pos);
+}
+
+/// `runEvent('DisableMove', pokemon)` ([`disable_moves`]).
+fn run_disable_move(battle: &mut Battle, pos: Position) {
     let Some(mon) = battle.state.at(pos) else { return };
     // `runEvent('DisableMove')` speed-sorts its handlers: the
     // Pokémon's own tie, so two or more draw a shuffle, and a foe's
@@ -416,7 +450,7 @@ pub(crate) fn disable_moves(battle: &mut Battle, pos: Position) {
     // handlers only disable moves, so their order changes neither the
     // result nor the number of draws.
     let mut handlers = super::handlers::MonHandlers::new();
-    for v in mon.volatiles.in_order().filter(|&v| v & OWN != 0) {
+    for v in mon.volatiles.in_order().filter(|&v| v & DISABLE_MOVE != 0) {
         let (speed, holder) = (mon.speed, Holder::Pokemon(pos));
         handlers.push(Handler {
             volatile_bit: vol(v),
@@ -551,6 +585,14 @@ fn moves_where(battle: &Battle, pos: Position, test: impl Fn(&crate::state::Move
     }
     moves
 }
+
+/// The volatiles that [`before_move_handlers`] looks for.
+pub(crate) const BEFORE_MOVE: u128 = Volatiles::MUST_RECHARGE
+    | Volatiles::FLINCH
+    | Volatiles::DISABLE
+    | Volatiles::TAUNT
+    | Volatiles::CONFUSION
+    | conditions::BEFORE_MOVE;
 
 /// `onBeforeMove` handlers of the user's volatiles.
 pub(crate) fn before_move_handlers<const N: usize>(
@@ -718,6 +760,10 @@ fn confusion_damage(battle: &mut Battle, pos: Position, base_power: u32) -> u32 
     damage.max(1)
 }
 
+/// The volatiles that [`residual_handlers`] looks for.
+pub(crate) const RESIDUAL: u128 =
+    Volatiles::FLINCH | Volatiles::MUST_RECHARGE | Volatiles::TAUNT | Volatiles::ENCORE | Volatiles::DISABLE;
+
 /// End-of-turn handlers: volatiles with a duration count down (Showdown's
 /// `fieldEvent('Residual')` includes every volatile with a `duration`).
 pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
@@ -726,12 +772,7 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
             let pos = Position::new(side, slot as u8);
             let Some(mon) = battle.state.at(pos) else { continue };
             // None of the five below: nothing to collect.
-            const ANY: u128 = Volatiles::FLINCH
-                | Volatiles::MUST_RECHARGE
-                | Volatiles::TAUNT
-                | Volatiles::ENCORE
-                | Volatiles::DISABLE;
-            if !mon.volatiles.has(ANY) {
+            if !mon.volatiles.has(RESIDUAL) {
                 continue;
             }
             let base = Handler {
@@ -781,7 +822,6 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
             }
         }
     }
-    conditions::residual_handlers(battle, handlers);
 }
 
 /// Counts down a duration; at zero the volatile ends. Returns whether it

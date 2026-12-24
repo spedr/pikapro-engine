@@ -1065,6 +1065,9 @@ fn add_echoed_voice(battle: &mut Battle, user: Position) {
     }
 }
 
+/// The volatile that [`residual_handlers`] looks for.
+pub(crate) const RESIDUAL: u128 = Volatiles::FURY_CUTTER;
+
 /// End-of-turn handlers: Fury Cutter's duration (no `onResidual`, so
 /// unordered). Echoed Voice's is collected with the pseudo-weathers
 /// (`field::residual_handlers`).
@@ -1073,7 +1076,7 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
         for slot in 0..battle.format.active_per_side() {
             let pos = Position::new(side, slot as u8);
             let Some(m) = battle.state.at(pos) else { continue };
-            if m.volatiles.has(Volatiles::FURY_CUTTER) {
+            if m.volatiles.has(RESIDUAL) {
                 handlers.push(Handler {
                     speed: m.speed,
                     sub_order: sub_order::CONDITION,

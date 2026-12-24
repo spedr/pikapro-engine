@@ -39,6 +39,9 @@ const PROTECTIONS: u128 = Volatiles::PROTECT
     | Volatiles::BURNING_BULWARK
     | Volatiles::OBSTRUCT;
 
+/// The volatiles that [`residual_handlers`] looks for.
+pub(crate) const RESIDUAL: u128 = PROTECTIONS | Volatiles::STALL;
+
 /// Protections that block status moves too (`checkMoveBypassesProtect`'s
 /// `blockStatus`).
 const BLOCKS_STATUS: u128 = Volatiles::PROTECT | Volatiles::SPIKY_SHIELD | Volatiles::BANEFUL_BUNKER;
@@ -255,7 +258,7 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
             let pos = Position::new(side, slot as u8);
             let Some(mon) = battle.state.at(pos) else { continue };
             // Neither below: nothing to collect.
-            if !mon.volatiles.has(PROTECTIONS | Volatiles::STALL) {
+            if !mon.volatiles.has(RESIDUAL) {
                 continue;
             }
             let base = Handler {
