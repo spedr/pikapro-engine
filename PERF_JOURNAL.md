@@ -239,6 +239,27 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 34. The event tracker asks less per line: KEPT
+
+The tracker behind both players' views takes about 7% of a step, and `view/*`
+had not moved since main. `use_move` (400 instructions a move) turned out to
+be bookkeeping done once each; what could go:
+
+- Pressure is looked for on the foes on the field, not on the foe's team, and
+  the rest of the rule is a call made only when one has it.
+- The upkeep counts the turns of side conditions only when one is up.
+- HP shown as a percentage needs no division to compare.
+
+Rewriting the loops (slots walked once for both masks, a branchless
+increment) made it worse: view +2.7%. One row lookup for the two writes of an
+HP report changed nothing: the compiler did it already.
+
+Instructions against main: view/championsvgc -3.13% (it was 0),
+vec-env-actions/championsvgc -20.84% to -21.01%, vec-env/gen9singles -17.72%
+to -17.97%. Time against 33, 1 thread, n = 16 (best / med [quartiles]):
+championsvgc +0.6 / +0.8 [-0.3, +2.1] and +0.5 / +0.7 [-0.5, +1.9] (faster in
+968 of 1,385 and 960 of 1,442 pairs), gen9singles -0.7 / +0.2 [-0.9, +1.2].
+
 ### 33. `MoveId` and `ItemId` whose `Option` is as small as the id: KEPT
 
 `Option<ItemId>` and `Option<MoveId>` took 4 bytes, a flag and an index, so

@@ -1472,8 +1472,10 @@ impl PublicTracker {
             }
             // (`conditions` is indexed by every `SideCondition`: one pass
             // over the array, then the guards.)
-            for view in &mut side.conditions {
-                view.turns = view.turns.saturating_add(u8::from(view.layers > 0));
+            if side.conditions.iter().fold(0, |up, view| up | view.layers) != 0 {
+                for view in &mut side.conditions {
+                    view.turns = view.turns.saturating_add(u8::from(view.layers > 0));
+                }
             }
             // A single turn's.
             side.conditions[SideCondition::WideGuard as usize] = ConditionView::default();
@@ -2352,10 +2354,26 @@ impl PublicTracker {
     /// - a target `[still]` hid (a failed move, a charge turn): in singles
     ///   the one foe, for a move aimed at a foe. In doubles it stays in
     ///   doubt, but for a charged move, whose release names it.
+    #[inline(always)]
     fn pressure(&self, user: Actor, move_id: MoveId, target: Option<Actor>) -> (u8, u8) {
-        if !self.side(user.pos.side.foe()).mons.iter().any(|m| m.ability == AbilityState::Known(abilities::PRESSURE)) {
+        // (Only a Pokémon on the field has a say.)
+        let foes = self.side(user.pos.side.foe());
+        let known = |slot: usize| {
+            foes.slots[slot]
+                .row
+                .and_then(|r| foes.mons.get(r as usize))
+                .is_some_and(|m| m.ability == AbilityState::Known(abilities::PRESSURE))
+        };
+        const _: () = assert!(MAX_ACTIVE == 2);
+        if !known(0) && !known(1) {
             return (0, 0);
         }
+        self.pressure_on_field(user, move_id, target)
+    }
+
+    /// [`PublicTracker::pressure`] with a foe on the field that has it.
+    #[inline(never)]
+    fn pressure_on_field(&self, user: Actor, move_id: MoveId, target: Option<Actor>) -> (u8, u8) {
         if self.neutralizing_gas() {
             return (0, 0);
         }
@@ -2845,7 +2863,12 @@ impl PublicTracker {
         let Some((ti, tslot)) = slot_of(target) else { return };
         // `before` came from this slot (`active`): it still shows `target`.
         let now = self.sides[ti].slots[tslot].hp;
-        let points = |h: HpView| if h.max == 0 { 100 } else { u32::from(h.hp) * 100 / u32::from(h.max) };
+        let points = |h: HpView| match h.max {
+            // Shown as a percentage: no division.
+            100 => u32::from(h.hp),
+            0 => 100,
+            max => u32::from(h.hp) * 100 / u32::from(max),
+        };
         let lost = points(before).saturating_sub(points(now)).min(100) as u8;
         if lost == 0 {
             return;
