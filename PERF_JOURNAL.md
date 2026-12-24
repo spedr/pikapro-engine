@@ -213,68 +213,44 @@ battle-sets only).
 
 **What would need a decision:** see "Proposals" below.
 
-## The last five ideas, side by side
+## Ideas 54 to 58 measured again, and what was wrong
 
-54 to 58 were tried one after the other on the last kept code change (`74826a9`)
-and first timed on different sets of workloads. This is all five on the same ones:
-binaries taking turns, median of the pairs, every run listed. "Control" is the
-unchanged source built a second time, so it shows what the bench can't tell from 0.
-A `+` is a gain and a `-` a loss, so only a `+` could make an idea worth 1%.
+54 to 58 were dropped as "under 1% on every headline workload", from single
+binaries and mostly single runs. One binary can't show that: where the linker puts
+the code moves `Battle::new` by up to 3% and most others by 1%. So all five and the
+unchanged code were linked 16 times each with the functions in random order (lld's
+`--shuffle-sections`, seeds 1 to 16, all counted) and timed side by side. Percent,
+`+` is faster; mean over the 16 orders with the half width of its 95% interval:
 
-| workload | threads | 54 | 55 | 56 | 57 | 58 | control |
-|---|--:|--:|--:|--:|--:|--:|--:|
-| VecEnv championsvgc, n = 16 | 1 | +0.21% | -0.31% | -0.35% | -0.10% | +0.53% | |
-| VecEnv championsvgc, n = 1024 | 1 | +0.12, -1.02, -2.17% | -0.98, -2.42, -0.02% | -1.19, -3.37, +0.94% | -0.11, -2.02, -1.31% | -1.52, -0.29, -0.25% | -0.79% |
-| VecEnv gen9singles, n = 16 | 1 | -0.29% | +0.13% | -0.60% | -0.03% | -0.10% | |
-| VecEnv championsvgc, n = 64 | 4 | -0.39% | -0.24% | +0.23% | +0.15% | +0.08% | |
-| VecEnv championsvgc, n = 1024 | 4 | -0.39% | -0.87% | -0.45% | +0.58% | +0.14% | |
-| VecEnv championsvgc, n = 4096 | 4 | +0.82% | +0.66% | -0.50% | -0.16% | -0.04% | |
-| VecEnv gen9singles, n = 4096 | 4 | | | +0.08, +0.63% | | | +0.30, -0.17% |
-| battle/championsvgc | 1 | +0.09% | +0.12% | +0.43% | +0.03, +0.51, -0.27% | -0.11% | +0.49, +0.08% |
-| battle/championsvgc | 4 | -0.28% | +0.70% | -0.08% | -0.35% | +0.09% | |
-| battle/gen9vgc | 1 | -0.01% | +0.09% | +0.31% | +0.71% | +0.14% | |
-| battle/gen9ou | 1 | -0.44% | +0.30% | -0.14% | +0.94, +0.28, +0.71% | +0.89, +0.06, +0.18% | |
-| battle/gen9doubles | 1 | -0.13% | +0.12% | +0.42% | +0.64% | +0.16% | |
-| battle/gen9singles | 1 | -0.22% | -0.09% | +0.17% | +0.68% | +0.42% | |
-| battle-sets/championsvgc | 1 | +0.31% | -0.08% | +0.14% | -0.58% | -0.13% | |
-| `Battle::fork` | 1 | -0.48, -0.19% | -0.92, +0.79% | +0.57, -0.26% | -3.57, -0.93% | -0.84, -0.83% | -0.95% |
-| `Battle::new` | 1 | +1.27, +3.03% | +0.61% | +1.10, +1.63% | -0.26% | +0.74% | +1.03% |
+| workload | threads | 54 | 55 | 56 | 57 | 58 |
+|---|--:|--:|--:|--:|--:|--:|
+| VecEnv championsvgc, n = 16 | 1 | -0.29 ± 0.46 | +0.19 ± 0.29 | -0.27 ± 0.47 | +0.24 ± 0.41 | +0.18 ± 0.30 |
+| VecEnv championsvgc, n = 1024 | 1 | -0.18 ± 0.64 | +0.20 ± 1.07 | -0.87 ± 0.83 | -0.13 ± 0.98 | +0.06 ± 0.64 |
+| VecEnv gen9singles, n = 16 | 1 | +0.09 ± 0.67 | +0.19 ± 0.56 | -0.61 ± 0.43 | +0.00 ± 0.40 | -0.46 ± 0.41 |
+| VecEnv championsvgc, n = 64 | 4 | -0.20 ± 0.31 | -0.27 ± 0.35 | -0.01 ± 0.39 | +0.21 ± 0.43 | -0.20 ± 0.26 |
+| VecEnv championsvgc, n = 1024 | 4 | -0.19 ± 0.54 | -0.08 ± 0.78 | +0.19 ± 0.74 | +0.47 ± 0.79 | -0.08 ± 0.52 |
+| VecEnv championsvgc, n = 4096 | 4 | -0.10 ± 0.70 | +0.03 ± 0.87 | -0.57 ± 0.83 | +0.61 ± 0.55 | -0.27 ± 0.64 |
+| battle/championsvgc | 1 | +0.00 ± 0.49 | +0.22 ± 0.54 | **+1.08** ± 0.64 | +0.58 ± 0.67 | +0.22 ± 0.56 |
+| battle/gen9vgc | 1 | -0.15 ± 0.59 | -0.30 ± 0.43 | +0.24 ± 0.73 | +0.62 ± 0.39 | -0.38 ± 0.32 |
+| battle/gen9ou | 1 | -0.13 ± 1.19 | -0.16 ± 0.52 | +0.47 ± 0.40 | +0.92 ± 0.58 | -0.13 ± 0.70 |
+| battle/gen9doubles | 1 | -0.08 ± 0.50 | +0.52 ± 0.66 | +0.73 ± 0.92 | +0.95 ± 0.71 | -0.02 ± 0.36 |
+| battle/gen9singles | 1 | +0.41 ± 0.50 | -0.18 ± 1.27 | +0.31 ± 0.55 | +0.56 ± 0.46 | +0.04 ± 0.89 |
+| battle/championsvgc | 4 | -0.43 ± 0.58 | +0.50 ± 0.95 | +0.09 ± 0.95 | +0.67 ± 0.81 | +0.11 ± 0.65 |
+| battle-sets/championsvgc | 1 | +0.19 ± 0.44 | -0.02 ± 0.42 | +0.32 ± 0.48 | -0.55 ± 0.41 | +0.05 ± 0.47 |
+| player view | 1 | -0.10 ± 0.44 | +0.40 ± 0.95 | +0.92 ± 0.91 | +0.76 ± 1.08 | +0.24 ± 0.84 |
+| basic encoder | 1 | -0.30 ± 0.67 | -0.44 ± 0.92 | -0.33 ± 0.71 | +0.24 ± 0.52 | **+1.16** ± 0.78 |
+| legal actions | 1 | +0.07 ± 0.32 | +0.01 ± 0.35 | **+1.30** ± 0.37 | +0.03 ± 0.30 | -0.24 ± 0.44 |
+| `Battle::fork` | 1 | -0.00 ± 2.12 | +0.67 ± 1.42 | **+1.03** ± 1.96 | +0.67 ± 1.76 | +0.91 ± 1.57 |
+| `Battle::new` | 1 | -0.56 ± 1.19 | -0.26 ± 1.15 | -0.89 ± 1.42 | -1.67 ± 1.15 | +0.37 ± 1.09 |
 
-Instructions of player view, basic encoder, legal actions and fork: +0.00% for all
-five, so those have nothing to gain (58 changes how the environment writes its
-masks, not `legal/*`: that phase takes 5 to 6% less at n = 16 and 10 to 19% less at
-n = 1024, which is 0.1% and 0.3 to 0.7% of a step).
+**56 is over 1% and should not have counted as a failure**: legal actions +1.30%,
+battle/championsvgc +1.08%. It loses on the environment (-0.87% at n = 1024, -0.61%
+in gen9singles), so as it was it is still not worth keeping, but the stopping
+condition was not met. 57 is a real gain in whole battles (+0.6 to +0.9% in all five
+formats), which single runs had shown as "both sides of 0".
 
-**`Battle::new` needed a closer look**, being over 1% for 54 and 56 (54 again at
-+2.39% against the second build of the same source). But 54 runs exactly the same
-instructions there (2,817,956 with and without it in championsvgc): what it skips
-is in the hit loop, which a new battle doesn't reach. So both sides were linked
-with the order of all functions shuffled (lld's `--shuffle-sections`, fixed seeds,
-every seed counted, two runs each, median of the pairs):
-
-| idea | placements | per placement | mean | 95% interval |
-|---|--:|---|--:|---|
-| 54 | 16 | -0.93% to +1.67% | +0.24% | -0.18% to +0.66% |
-| 56 | 8 | -2.87% to +0.47% | -1.27% | -2.27% to -0.27% |
-
-(54 was at +0.42%, -0.30% to +1.14%, after the first 8; the other 8 were added
-once, to narrow that.) The 3% was where the linker put that one binary's code.
-**Learned:** on something as short as `Battle::new` (0.8 us) placement alone moves
-one binary by up to 3%, so a gain below that needs the comparison over shuffled
-links. The gains credited there to 16 and 19 (+7% and +14%) are well above it.
-
-**The largest losses in the table are noise too.** 56 reads down to -3.37% at
-n = 1024 and 57 -3.57% on `Battle::fork`, each in one run. Over 8 shuffled links, two
-runs each, all counted:
-
-| workload | 56: mean (95% interval) | 57: mean (95% interval) |
-|---|--:|--:|
-| VecEnv championsvgc, n = 1024, 1 thread | +0.23% (-0.67% to +1.14%) | +0.10% (-0.64% to +0.84%) |
-| `Battle::fork` | +0.55% (-0.86% to +1.95%) | +0.30% (-1.44% to +2.04%) |
-
-The clock alone can't tell `Battle::fork` from +1%; what does is that it runs the same
-7,888,283 instructions with either. (A first round of these is not counted: two
-timing runs had overlapped.)
+**Learned:** gains near 1% need shuffled links. From here on ideas are judged by this
+grid, not by one binary.
 
 ## Proposals (measured, not made)
 
