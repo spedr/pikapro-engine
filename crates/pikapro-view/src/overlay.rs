@@ -227,7 +227,9 @@ impl OwnOverlay {
         out.known_trapped = [false; MAX_ACTIVE];
         out.known_disabled = [0; MAX_ACTIVE];
         out.updated = false;
-        out.active = [None; MAX_ACTIVE];
+        if issued != Request::Move {
+            out.active = [None; MAX_ACTIVE];
+        }
         out.request = match issued {
             Request::Wait => OwnRequest::Wait,
             Request::TeamPreview { bring } => OwnRequest::TeamPreview { bring },
@@ -237,8 +239,8 @@ impl OwnOverlay {
                 OwnRequest::ForceSwitch { slots: s }
             }
             Request::Move => {
-                for slot in 0..n_active {
-                    out.active[slot] = battle.active_request(side, slot);
+                for (slot, active) in out.active.iter_mut().enumerate() {
+                    battle.write_active_request(side, slot, active);
                 }
                 OwnRequest::Move
             }

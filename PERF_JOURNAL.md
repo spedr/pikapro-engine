@@ -239,6 +239,36 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 23. The request is written where the player's view keeps it: KEPT
+
+More of 21's store-forwarding stalls, on the view's side:
+`OwnOverlay::refresh` copied each `ActiveRequest` (34 bytes) right after
+`active_request` had written its fields, and that one its four moves right after
+`StackVec::map` had. `Battle::write_active_request` writes both in the overlay.
+
+Instructions, against main before and after: overlay/championsvgc -15.87% to
+-22.37%, request/championsvgc -0.41% to -2.12%, vec-env-actions/championsvgc
+-19.26% to -19.46%, vec-env/gen9singles -15.70% to -15.81%. Wall clock against 22
+(1 thread):
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| championsvgc, n = 16 | +0.9% | +1.6% [-6.3, +9.6] | 446/771 |
+| gen9singles, n = 16 | -2.4% | +0.9% [-5.3, +7.5] | 695/1254 |
+| championsvgc, n = 1024 | +0.5% | +0.8% [-8.6, +7.7] | 78/147 |
+
+About 1%, inside the spread; kept for the overlay and because the code is no
+longer than before. The sampler sees waits after wide loads go from 3.0% to 2.6%
+of a step. Tried on top and dropped: `Battle::emit` inlined, so that an event is
+built in the log's buffer (env -0.2%, battle -0.2%).
+
+### 24. A second build for newer CPUs (x86-64-v3): DROPPED
+
+A wheel could hold two builds of the extension, for baseline x86-64 and for
+AVX2/BMI2 machines, and choose at import, without `unsafe`. The gain of
+`target-cpu=x86-64-v3` would be +1.8% [-2.8, +14.2] in vec-env championsvgc and
++0.2% [-5.9, +3.0] in battle/championsvgc: not worth twice the wheel.
+
 ### 22. A battle restarts in place: KEPT
 
 `Battle::new` copied the finished battle (8.4 KB) twice on its way out of the

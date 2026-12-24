@@ -42,6 +42,8 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
 - `Battle::restart` starts a new battle in the place of another one, in the
   same format: what `Battle::new` returns, without allocating or copying
   the 8 KB battle. For loops that play one battle after another.
+- `Battle::write_active_request` is `Battle::active_request` written where
+  the caller keeps it.
 
 ### Changed
 

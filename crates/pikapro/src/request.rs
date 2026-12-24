@@ -157,9 +157,15 @@ pub struct MoveRequest {
     pub disabled: bool,
 }
 
+impl MoveRequest {
+    /// [`MoveRequest::default`], as a constant.
+    const EMPTY: MoveRequest =
+        MoveRequest { id: MoveId(0), pp: 0, max_pp: 0, target: MoveTarget::Normal, disabled: false };
+}
+
 impl Default for MoveRequest {
     fn default() -> MoveRequest {
-        MoveRequest { id: MoveId::default(), pp: 0, max_pp: 0, target: MoveTarget::Normal, disabled: false }
+        MoveRequest::EMPTY
     }
 }
 
@@ -334,12 +340,34 @@ impl Battle {
     /// the format): one entry of a move request's [`RequestKind::Move`],
     /// without building the rest of [`Battle::request_data`] (for callers
     /// that read the Pokémon from the state).
+    #[inline]
     pub fn active_request(&self, side: SideId, slot: usize) -> Option<ActiveRequest> {
+        let mut out = None;
+        self.write_active_request(side, slot, &mut out);
+        out
+    }
+
+    /// [`Battle::active_request`] written to `out`, for a caller that keeps
+    /// it: a returned one is copied right after its fields are written,
+    /// which makes the CPU wait for them.
+    pub fn write_active_request(&self, side: SideId, slot: usize, out: &mut Option<ActiveRequest>) {
+        *out = None;
         if slot >= self.format.active_per_side() {
-            return None;
+            return;
         }
         let s = self.state.side(side);
-        let mon = s.team.get(slot)?;
+        let Some(mon) = s.team.get(slot) else { return };
+        // The request, field by field where it goes.
+        const EMPTY: ActiveRequest = ActiveRequest {
+            moves: MoveChoices::Moves(StackVec::empty_of(MoveRequest::EMPTY)),
+            trapped: false,
+            maybe_trapped: false,
+            maybe_disabled: false,
+            maybe_locked: false,
+            can_mega_evo: false,
+            can_terastallize: None,
+        };
+        let data = out.insert(EMPTY);
         let pos = Position::new(side, slot as u8);
         let alive = s.active(slot).is_some();
         // `getLockedMove()`: `priorityEvent('LockMove')`.
@@ -357,8 +385,20 @@ impl Battle {
         // `battle.canSwitch(side)`: a Pokémon that has not fainted outside
         // the active slots.
         let can_switch_in = s.team.iter().skip(self.format.active_per_side()).any(|p| !p.is_fainted());
-        let moves = locked.unwrap_or_else(|| self.move_choices(pos, mon, alive, last_active));
-        let mut data = ActiveRequest { moves, ..ActiveRequest::default() };
+        let any_move = match locked {
+            Some(locked) => {
+                data.moves = locked;
+                false
+            }
+            None => {
+                let MoveChoices::Moves(moves) = &mut data.moves else { unreachable!("set above") };
+                let any = self.move_choices(pos, mon, alive, last_active, moves);
+                if !any {
+                    data.moves = MoveChoices::Struggle;
+                }
+                any
+            }
+        };
         if hard_locked || !last_active {
             // `this.trapped` (a locked Pokémon is trapped); a hidden trap
             // (a foe's Shadow Tag) shows too.
@@ -378,7 +418,7 @@ impl Battle {
             }
         }
         // `if (!lockedMove)`: Struggle counts as one.
-        if matches!(data.moves, MoveChoices::Moves(_)) {
+        if any_move {
             // Pokemon.getMoveRequestData trusts canMegaEvo, including a
             // supplied Past Mega Stone in a Gen 9 format.
             data.can_mega_evo = mon.can_mega_evo.is_some();
@@ -386,18 +426,26 @@ impl Battle {
                 && resolve::tera::can_terastallize(&self.format, s, mon);
             data.can_terastallize = tera.then_some(mon.tera_type);
         }
-        Some(data)
     }
 
-    /// `getMoves(null, isLastActive)`: every move slot, or Struggle when
-    /// none can be chosen. A move only a foe's Imprison disables (a hidden
-    /// disable) shows as usable to the last active Pokémon.
-    fn move_choices(&self, pos: Position, mon: &PokemonState, alive: bool, last_active: bool) -> MoveChoices {
+    /// `getMoves(null, isLastActive)`: every move slot, added to `out`
+    /// (empty). False when none can be chosen (Struggle). A move only a
+    /// foe's Imprison disables (a hidden disable) shows as usable to the
+    /// last active Pokémon.
+    #[inline(always)]
+    fn move_choices(
+        &self,
+        pos: Position,
+        mon: &PokemonState,
+        alive: bool,
+        last_active: bool,
+        out: &mut StackVec<MoveRequest, MAX_MOVES>,
+    ) -> bool {
         let dex = self.format.dex;
         // `request_shows_usable` of each move, at once.
         let usable = if alive { resolve::request_shows_usable_moves(self, pos) } else { 0 };
         let (mut bit, mut any) = (1u8, false);
-        let moves = mon.moves.map(|m| {
+        for m in mon.moves.iter() {
             let disabled = if alive {
                 usable & bit == 0 || !last_active && m.disabled
             } else {
@@ -406,9 +454,9 @@ impl Battle {
             let target = resolve::request_target(mon, m.id, m.target.unwrap_or_else(|| dex.move_(m.id).target));
             bit <<= 1;
             any |= !disabled;
-            MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled }
-        });
-        if any { MoveChoices::Moves(moves) } else { MoveChoices::Struggle }
+            out.push(MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled });
+        }
+        any
     }
 
     /// `moveSlot.disabled` of a fainted Pokémon still in its slot: the end
