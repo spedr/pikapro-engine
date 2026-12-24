@@ -239,6 +239,76 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 30. Volatile state only for the slots on the field: IN PROGRESS
+
+`Volatiles` (96 bytes) and `VolatileCounters` (226) are 322 of a
+`PokemonState`'s 544 bytes, in all 12 Pokémon of a battle; only the 2 or 4 on
+the field ever have any. How much size matters, measured by adding 320 bytes to
+every `PokemonState` (3,840 per battle; 1 thread, best / med):
+
+| fork | Battle::new | battle/champ | vec-env n = 16 | vec-env n = 1024 |
+|--:|--:|--:|--:|--:|
+| -29.2 / -29.8 | -39.3 / -39.1 | -0.1 / -0.1 | +0.1 / -0.3 | -3.5 / -2.5 |
+
+Moving that state to the slots takes about 2,400 bytes off a battle.
+
+### 29. Speed ties counted once, without a branch per pair: DROPPED
+
+`eachEvent`'s sort draws on speed ties (half of its calls with the sample teams,
+which mirror each other). `speed_sort_by_speed_draws` compared the pairs with an
+early exit, then counted them again out of line. Counting them once, with one
+branch: battle/championsvgc -13.24% to -13.31% against main, vec-env-actions
+-19.46% to -19.50%, but gen9ou -14.10% to -13.80% (two Pokémon now make the
+call too); time +0.3% [-3.2, +3.9] in battle/championsvgc and +0.3%
+[-3.9, +6.4] in vec-env n = 16 (best: +0.2%, -1.9%).
+
+### 28. Cold code split off, nothing inlined into cold calls: DROPPED
+
+`-C llvm-args=-hot-cold-split=true` and `-inlinecold-threshold=0`, meant for
+the 2,000 L1 instruction misses of a step (8a had only the inline thresholds):
+vec-env championsvgc n = 16 -0.3% [-4.5, +5.1] and -0.3% [-3.8, +4.8],
+battle/championsvgc -0.2% [-3.4, +2.7] and -0.7% [-3.5, +2.4].
+
+### 27. Event masks per slot that need no check: DROPPED
+
+`active_quiet` compares the ability and item with the ones the memo's mask was
+made of, some 60 times a step. A mask kept up to date by whatever changes an
+ability, an item or a slot (12 places) would need no comparison, but one missed
+place would be a wrong battle. The most it could win, measured by leaving the
+comparison out (not correct, never committed): instructions of
+battle/championsvgc -13.24% to -14.28%, vec-env-actions/championsvgc -19.46% to
+-20.09%; time: battle +0.5% [-5.0, +5.8], vec-env n = 16 -0.2% [-8.3, +6.6]. Not
+worth a rule nothing enforces.
+
+### 26. Tables instead of the encoder's divisions: DROPPED
+
+The sampler's hits in `encode` pile up right after each `divss`: two per known
+move (`pp / max_pp`, `base_power / 200`), about 90 per player. Both have few
+inputs, so constant tables (65 x 65 and 256 values) give the same bits. The
+encoder's time did not change: 653 ns per step with divisions, 652 with tables
+(second pair: 676 and 676); vec-env championsvgc n = 16 -0.1% / +0.2%
+[-9.3, +11.9], gen9singles +0.2% / +0.3% [-5.4, +5.9]; encode-basic rose from
+-38.74% to -36.62% against main in instructions. The divisions run beside the
+rest of the row; the samples only show where the results are waited for.
+
+### 25. Event handlers written where they are kept: DROPPED
+
+In `battle-sets` the sampler shows waits where a `Handler` (48 bytes) is copied
+right after its fields were written, and one of 0.33% where `run_located`
+returns the relay `run_handlers` has just stored in two parts. Tried (a)
+`Sink::slot`, which gives the place to write a handler, with `SpillList` handing
+out its own slots, and `run_handlers` returning the relay; (b) only the last.
+
+| against 23, 1 thread, best / med [quartiles] | battle-sets/champ | battle/champ | vec-env champ n = 16 |
+|---|--:|--:|--:|
+| (a) | -0.1 / +0.1 [-3.0, +3.6] | -0.0 / -0.0 [-2.5, +3.4] | +0.1 / -0.0 [-2.9, +2.5] |
+| (b) | -4.0 / -0.6 [-5.9, +5.1] | -3.4 / +0.1 [-1.6, +2.7] | |
+
+Instructions went up a little in both (battle/championsvgc -13.24% to -13.09%
+and -13.14% against main). The wait at `run_located` did go away in (b), and
+nothing got faster: the time moved to the next instruction that needed the
+value. A wait is only worth removing when no other one hides behind it.
+
 ### 23. The request is written where the player's view keeps it: KEPT
 
 More of 21's store-forwarding stalls, on the view's side:
