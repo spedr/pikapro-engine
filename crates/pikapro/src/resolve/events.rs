@@ -1394,7 +1394,8 @@ pub(crate) fn each_event_run(battle: &mut Battle, event: Event, effect: Effect, 
 /// and returns true. Told with one test for all the Pokémon together; else
 /// it does nothing and returns false, and [`each_event_run`] decides.
 #[inline(always)]
-pub(crate) fn quiet_update(battle: &mut Battle) -> bool {
+pub(crate) fn quiet_update<const DOUBLES: bool>(battle: &mut Battle) -> bool {
+    debug_assert_eq!(DOUBLES, battle.format.active_per_side() > 1);
     const EVENT: Event = Event::Update;
     const _: () = assert!(!prefixed(EVENT) && crate::MAX_ACTIVE == 2);
     const _: () = assert!(!has(STATUS_EVENTS | SIDE_EVENTS | SLOT_EVENTS | FIELD_EVENTS, EVENT));
@@ -1411,7 +1412,11 @@ pub(crate) fn quiet_update(battle: &mut Battle) -> bool {
     let look = |i: usize| {
         let side = &battle.state.sides[i >> 1];
         let mon = side.team.stored(i & 1);
-        let own = has(memo.masks.mons[i], EVENT) | !memo.mons[i].holds_same(mon);
+        let mask = memo.masks.mons[i];
+        // Most often it is a berry that waits. (Asked in doubles only: with
+        // two Pokémon, it takes longer than asking those that have one.)
+        let waits = DOUBLES && (mask & IDLE_WHEN_WELL != 0) & is_well(mon);
+        let own = has(mask, EVENT) & !waits | !memo.mons[i].holds_same(mon);
         let could = (mon.volatiles.bits() & VOLATILE_SOURCES[EVENT as usize] != 0) | held & own;
         let filled = side.active[i & 1].is_some();
         (u64::from(mon.speed as u32) | u64::from(!filled) << (32 + i), u8::from(filled & could) << i)
@@ -1420,7 +1425,7 @@ pub(crate) fn quiet_update(battle: &mut Battle) -> bool {
     let mut could = busy_a | busy_c;
     // The pairs with equal speeds.
     let mut pairs = u32::from(a == c);
-    if battle.format.active_per_side() > 1 {
+    if DOUBLES {
         let ((b, busy_b), (d, busy_d)) = (look(1), look(3));
         could |= busy_b | busy_d;
         pairs += u32::from(b == a) + u32::from(b == c) + u32::from(d == a) + u32::from(d == b) + u32::from(d == c);
@@ -1432,7 +1437,10 @@ pub(crate) fn quiet_update(battle: &mut Battle) -> bool {
         }
         could &= could - 1;
     }
-    if pairs != 0 {
+    if DOUBLES && pairs <= 1 {
+        // (Whether two of four are equal is hard to predict: no branch.)
+        battle.rng.skip_if(pairs != 0, 2);
+    } else if pairs != 0 {
         super::queue::draw_ties(pairs, &mut battle.rng);
     }
     true
@@ -1549,10 +1557,11 @@ fn update_idle(battle: &Battle, pos: Position) -> bool {
     // Its ability's handler or its item's, not both.
     let dex = battle.format.dex;
     let by_ability = has(dex.ability(mon.ability).events.0, Event::Update);
-    let idle = match mon.item {
-        Some(item) if !by_ability => items::update_idle(battle, pos, item),
-        Some(item) if has(dex.item(item).events.0, Event::Update) => false,
-        _ => by_ability && abilities::update_idle(battle, pos, mon.ability),
+    let by_item = mon.item.filter(|&i| has(dex.item(i).events.0, Event::Update));
+    let idle = match by_item {
+        Some(item) => !by_ability && items::update_idle(battle, pos, item),
+        // (Neither: its item is not the one the memo knows.)
+        None => !by_ability || abilities::update_idle(battle, pos, mon.ability),
     };
     if !idle {
         return false;
@@ -2495,7 +2504,21 @@ pub(crate) struct Masks {
 /// `ignoringItem`: `suppressed`), after the sort has drawn for them. No
 /// event has this bit.
 const INACTIVE: u128 = 1 << 127;
-const _: () = assert!(pikapro_data::Event::ALL.len() < 127);
+
+/// A slot's mask has this bit when its Pokémon's ability and item handle
+/// `Update` only with one that does nothing while the Pokémon is well
+/// ([`is_well`]): a berry it waits to eat (but Leppa Berry) or an ability
+/// that cures it. No event has this bit.
+const IDLE_WHEN_WELL: u128 = 1 << 126;
+const _: () = assert!(pikapro_data::Event::ALL.len() < 126);
+
+/// More than half its HP, no status, not confused.
+#[inline(always)]
+fn is_well(mon: &PokemonState) -> bool {
+    (mon.hp as u32 * 2 > mon.max_hp() as u32)
+        & matches!(mon.status, Status::None)
+        & (mon.volatiles.bits() & Volatiles::CONFUSION == 0)
+}
 
 /// Which masks `Battle::masks_cache` stands for ([`with_cached_masks`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3524,6 +3547,17 @@ fn cache(battle: &mut Battle, at: MasksAt) {
 fn slot_masks(dex: &Dex, side: &crate::state::SideState, slot: usize) -> (u128, u128) {
     let mon = side.in_slot(slot);
     let mut mask = mon_events(dex, &mon);
+    if has(mask, Event::Update) {
+        let ability = has(dex.ability(mon.ability).events.0, Event::Update);
+        let item = mon.item.filter(|&i| has(dex.item(i).events.0, Event::Update));
+        let idle = match item {
+            None => ability && abilities::update_idle_when_well(mon.ability),
+            Some(i) => !ability && items::update_idle_when_well(dex, i),
+        };
+        if idle {
+            mask |= IDLE_WHEN_WELL;
+        }
+    }
     for &c in side.conditions.slots[slot].order.iter() {
         mask |= slot_events(c);
     }

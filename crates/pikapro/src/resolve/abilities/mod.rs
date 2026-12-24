@@ -424,6 +424,13 @@ pub(crate) fn update_idle(battle: &Battle, pos: Position, ability: AbilityId) ->
     }
 }
 
+/// Whether [`update_idle`] is true for `ability`, which handles `Update`,
+/// whatever else holds, while its holder has no status, isn't confused and
+/// has more than half its HP.
+pub(crate) fn update_idle_when_well(ability: AbilityId) -> bool {
+    owner(ability) == Owner::Reactive && reactive::guard::update_idle_when_well(ability)
+}
+
 /// Showdown's `pokemon.getBestStat(unboosted, true)`: the highest stat
 /// other than HP, without modifiers (Wonder Room swaps the defences) and
 /// with its stage unless `unboosted`. The first one wins ties.

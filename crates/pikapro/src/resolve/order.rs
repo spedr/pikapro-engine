@@ -302,8 +302,8 @@ pub(crate) fn draw_target(battle: &mut Battle, user: Position, move_id: MoveId, 
         copy.rng
     };
     // Neither the kind of target nor whether the foe aimed at still stands
-    // is easy to predict: all of it is worked out, and only the answer is a
-    // branch.
+    // is easy to predict: all of it is worked out, and there is no branch
+    // on the answer.
     const fn set(targets: &[MoveTarget]) -> u32 {
         let (mut bits, mut i) = (0, 0);
         while i < targets.len() {
@@ -319,16 +319,36 @@ pub(crate) fn draw_target(battle: &mut Battle, user: Position, move_id: MoveId, 
         MoveTarget::AllyTeam,
         MoveTarget::AdjacentAllyOrSelf,
     ]);
-    const AIMED: u32 = set(&[MoveTarget::Normal, MoveTarget::Any, MoveTarget::AdjacentFoe]);
-    let draws = battle.format.active_per_side() > 1 && {
+    // (`validTargetLoc`: the kinds that can name a foe, or the partner.
+    // Counter's is `scripted`, and can name one too.)
+    const AIMED: u32 = set(&[MoveTarget::Normal, MoveTarget::Any, MoveTarget::AdjacentFoe, MoveTarget::Scripted]);
+    const ALLY: u32 = set(&[MoveTarget::AdjacentAlly]);
+    const AT_ALLY: u32 = set(&[MoveTarget::Normal, MoveTarget::Any, MoveTarget::AdjacentAlly, MoveTarget::Scripted]);
+    if battle.format.active_per_side() > 1 {
         let kind = 1 << target_type as u32;
-        // The foe at `loc`, if that is 1 or 2.
-        let foe = Position::new(user.side.foe(), (loc as u8).wrapping_sub(1) & 1);
-        let stands = targeting::alive(battle, foe) && !targeting::commanding_skipped(battle, foe);
-        (kind & FIXED == 0) & !((kind & AIMED != 0) & (loc > 0) & stands)
-    };
-    if draws {
-        get_target(battle, user, move_id, target_type, loc, None);
+        // The foes that stand, a bit each.
+        let stands = |slot: u8| {
+            let foe = Position::new(user.side.foe(), slot);
+            u32::from(targeting::alive(battle, foe) & !targeting::commanding_skipped(battle, foe)) << slot
+        };
+        let foes = stands(0) | stands(1);
+        let aimed = kind & AIMED != 0;
+        // (`loc` 1 or 2 is a foe's slot.)
+        let there = (loc > 0) & (foes >> ((loc as u8).wrapping_sub(1) & 1) & 1 != 0);
+        // At its partner, there or fainted.
+        let at_ally = (kind & AT_ALLY != 0)
+            & (loc < 0)
+            & (loc != -(user.slot as Loc + 1))
+            & (battle.state.side(user.side).team.len() > 1)
+            & !smart_target_move(move_id);
+        if ((kind & ALLY != 0) | aimed & (loc < 0)) & !at_ally {
+            // At itself, or at no one with a move for its partner.
+            get_target(battle, user, move_id, target_type, loc, None);
+        } else {
+            // `randomFoe()` draws even from one foe.
+            let draws = (kind & FIXED == 0) & !(aimed & there) & !at_ally & (foes != 0);
+            battle.rng.skip_if(draws, foes.count_ones());
+        }
     }
     #[cfg(debug_assertions)]
     assert!(battle.rng == expected, "draw_target draws as get_target");

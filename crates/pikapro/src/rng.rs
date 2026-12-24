@@ -97,6 +97,13 @@ fn splitmix64(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// One step of xoshiro256++'s state.
+#[inline(always)]
+const fn xoshiro_next([a, b, c, d]: [u64; 4]) -> [u64; 4] {
+    let (c, d) = (c ^ a, d ^ b);
+    [a ^ d, b ^ c, c ^ b << 17, d.rotate_left(45)]
+}
+
 /// The nonce of Showdown's `SodiumRNG`, "compatible with libsodium's
 /// `randombytes_buf_deterministic`".
 const SODIUM_NONCE: &[u8; 12] = b"LibsodiumDRG";
@@ -210,13 +217,7 @@ impl BattleRng {
             Backend::Xoshiro(s) => {
                 // xoshiro256++ (Blackman & Vigna); upper bits are the strongest.
                 let result = s[0].wrapping_add(s[3]).rotate_left(23).wrapping_add(s[0]);
-                let t = s[1] << 17;
-                s[2] ^= s[0];
-                s[3] ^= s[1];
-                s[1] ^= s[2];
-                s[0] ^= s[3];
-                s[2] ^= t;
-                s[3] = s[3].rotate_left(45);
+                *s = xoshiro_next(*s);
                 (result >> 32) as u32
             }
             Backend::Gen5(s) => {
@@ -234,6 +235,24 @@ impl BattleRng {
         let x = ((self.raw() as u64 * n as u64) >> 32) as u32;
         self.record(n, x);
         x
+    }
+
+    /// Draws `random(n)`, `n` not 0, if `draw`, for a caller that doesn't
+    /// read the number: the generator only steps. Whether it does is often
+    /// hard to predict, so the fast one steps without branching on it.
+    #[inline(always)]
+    pub(crate) fn skip_if(&mut self, draw: bool, n: u32) {
+        if let (Backend::Xoshiro(s), None) = (&mut self.backend, &self.trace) {
+            let next = xoshiro_next(*s);
+            // (Hidden from the compiler, which makes a branch of a mask it
+            // knows to be all or nothing.)
+            let step = core::hint::black_box(u64::from(draw).wrapping_neg());
+            for (s, next) in s.iter_mut().zip(next) {
+                *s ^= (*s ^ next) & step;
+            }
+        } else if draw {
+            self.random(n);
+        }
     }
 
     /// Uniform integer in `from..to` — Showdown's `random(from, to)`.
@@ -307,6 +326,28 @@ mod tests {
         let mut a = BattleRng::new(Seed::Fast(1));
         let mut b = BattleRng::new(Seed::Fast(2));
         assert!((0..16).any(|_| a.next_u32() != b.next_u32()));
+    }
+
+    #[test]
+    fn skip_if_draws_as_random() {
+        for seed in [Seed::Fast(1), Seed::ShowdownGen5([1, 2, 3, 4]), Seed::Sodium([7; 32])] {
+            for tracing in [false, true] {
+                let mut a = BattleRng::new(seed);
+                if tracing {
+                    a.enable_trace();
+                }
+                let mut b = a.clone();
+                for i in 0..100 {
+                    let (draw, n) = (i % 3 == 0, i % 5 + 1);
+                    a.skip_if(draw, n);
+                    if draw {
+                        b.random(n);
+                    }
+                    assert!(a == b);
+                }
+                assert_eq!(a.take_trace(), b.take_trace());
+            }
+        }
     }
 
     #[test]

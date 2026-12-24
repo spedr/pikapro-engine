@@ -239,6 +239,48 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 40. Draws nobody reads and waiting berries, without branches (doubles): KEPT
+
+What 39 left on top of the engine's list (99.9 misses per env step):
+
+- `getActionSpeed` draws a random target for every queued move whose target is
+  gone or not chosen, and never reads it; a sort of equal speeds whose order
+  nobody reads only draws. Whether they draw is hard to predict (2.2 and 1.5
+  misses). `BattleRng::skip_if` steps the xoshiro state under a mask.
+  LLVM sees that the mask is all or nothing and makes the branch again, so the
+  mask goes through `black_box`. Without that it was 0.3% to 0.9% *slower*.
+- `eachEvent('Update')` was asked again for every Pokemon with a berry (6.7
+  times per env step, all but 5% a Sitrus Berry that waits; 1.8 misses). A bit in the
+  slot's mask now says "does nothing while well", and "well" (over half its
+  HP, no status, not confused) is three comparisons.
+
+Each alone gave +0.4% to +0.9% in championsvgc and *lost* 0.3% to 1.7% in
+gen9ou, where neither is hard to predict. So the test is compiled apart for
+singles and doubles, and only doubles does this. Instructions against main:
+battle/championsvgc -14.47% to -12.26%, vec-env-actions/championsvgc -20.60% to
+-19.30%, battle/gen9ou -16.41% to -16.62%, vec-env/gen9singles -17.76% to
+-17.82%. Time against 39:
+
+| | best | med | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +1.1% | +1.4% [-1.5, +4.1] | 480/758 |
+| battle/championsvgc, 1 thread | +0.9% | +0.8% [-1.4, +2.6] | 234/379 |
+| battle/gen9doubles, 1 thread | +2.8% | +0.7% [-3.2, +5.7] | 246/440 |
+| championsvgc, 1 thread, n = 1024 | +1.5% | +1.7% [-3.8, +5.7] | 118/204 |
+| championsvgc, 4 threads, n = 1024 | +1.6% | +1.2% [-6.1, +8.3] | 194/349 |
+| battle/gen9ou, 1 thread | -0.4% | -0.6% [-4.1, +2.5] | 235/562 |
+| gen9singles, 1 thread, n = 16 | -0.6% | -0.3% [-4.3, +2.7] | 559/1,177 |
+
+A small gain, inside the spread of single pairs, but it came out in every one of
+the doubles runs (four of championsvgc n = 16: +1.1% to +1.4% median). Singles
+runs 0.1% to 0.3% fewer instructions, so its -0.3% to -0.6% is most likely moved
+code, but it was not a gain there.
+
+The first version was wrong, and the debug check in `draw_target` caught it in
+the view's fuzz tests and the golden replays, not in the engine's own unit
+tests: Counter and Mirror Coat (`scripted`) can name a foe, and draw nothing
+while it stands. Lesson: run the replays before timing, not only `--lib`.
+
 ### 39. Ten hard-to-predict tests of the engine made straight-line: KEPT
 
 Taken from the list of the predictor model made for 38 (119 misses per step of

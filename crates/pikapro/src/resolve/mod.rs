@@ -727,7 +727,12 @@ fn active_order(battle: &Battle, order: &mut [(Position, i32); 2 * MAX_ACTIVE]) 
 pub(crate) fn each_update(battle: &mut Battle) {
     #[cfg(debug_assertions)]
     let before = battle.clone();
-    if !events::quiet_update(battle) {
+    let quiet = if battle.format.active_per_side() > 1 {
+        events::quiet_update::<true>(battle)
+    } else {
+        events::quiet_update::<false>(battle)
+    };
+    if !quiet {
         return each_update_run(battle);
     }
     #[cfg(debug_assertions)]

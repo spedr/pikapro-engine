@@ -194,6 +194,23 @@ pub(crate) fn update_idle(mon: &PokemonState, ability: AbilityId) -> bool {
     }
 }
 
+/// [`abilities::update_idle_when_well`]: the abilities that cure a status
+/// or confusion.
+pub(crate) fn update_idle_when_well(ability: AbilityId) -> bool {
+    matches!(
+        ability,
+        a::IMMUNITY
+            | a::PASTEL_VEIL
+            | a::INSOMNIA
+            | a::VITAL_SPIRIT
+            | a::LIMBER
+            | a::MAGMA_ARMOR
+            | a::WATER_VEIL
+            | a::THERMAL_EXCHANGE
+            | a::OWN_TEMPO
+    )
+}
+
 /// `onUpdate(pokemon)`: the cures (`-activate|<holder>|ability: X`, then
 /// the status or volatile ends).
 pub(super) fn update(battle: &mut Battle, holder: Position, ability: AbilityId) -> Option<Relay> {
