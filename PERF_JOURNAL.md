@@ -42,6 +42,9 @@ size. No hardware counters (`perf` can't be installed, and the VM has no PMU).
   that samples the instruction pointer every 97 us (see 21), callgrind with
   branch and cache simulation, a branch model calibrated against this CPU
   (see 38), and valgrind's `lackey` for a map of the lines a step touches (see 55).
+- **Signs.** For times, `+` is faster and `-` is slower: main's or the parent's time
+  over the new one's, less 1 (swapping the binaries turns +54.7% into -35.1%). For
+  instructions it is the change in the count, so `-` is less work.
 - Workloads: `env/F:T:N` is `VecEnv::step` with both players external and
   observed, `N` battles, `T` threads, replayed mask-legal actions; `battle/F`
   is `pikapro_bench::play` with the sample teams, `sets/F` with `set_teams`.
@@ -216,6 +219,7 @@ battle-sets only).
 and first timed on different sets of workloads. This is all five on the same ones:
 binaries taking turns, median of the pairs, every run listed. "Control" is the
 unchanged source built a second time, so it shows what the bench can't tell from 0.
+A `+` is a gain and a `-` a loss, so only a `+` could make an idea worth 1%.
 
 | workload | threads | 54 | 55 | 56 | 57 | 58 | control |
 |---|--:|--:|--:|--:|--:|--:|--:|
@@ -258,6 +262,19 @@ once, to narrow that.) The 3% was where the linker put that one binary's code.
 **Learned:** on something as short as `Battle::new` (0.8 us) placement alone moves
 one binary by up to 3%, so a gain below that needs the comparison over shuffled
 links. The gains credited there to 16 and 19 (+7% and +14%) are well above it.
+
+**The largest losses in the table are noise too.** 56 reads down to -3.37% at
+n = 1024 and 57 -3.57% on `Battle::fork`, each in one run. Over 8 shuffled links, two
+runs each, all counted:
+
+| workload | 56: mean (95% interval) | 57: mean (95% interval) |
+|---|--:|--:|
+| VecEnv championsvgc, n = 1024, 1 thread | +0.23% (-0.67% to +1.14%) | +0.10% (-0.64% to +0.84%) |
+| `Battle::fork` | +0.55% (-0.86% to +1.95%) | +0.30% (-1.44% to +2.04%) |
+
+The clock alone can't tell `Battle::fork` from +1%; what does is that it runs the same
+7,888,283 instructions with either. (A first round of these is not counted: two
+timing runs had overlapped.)
 
 ## Proposals (measured, not made)
 
