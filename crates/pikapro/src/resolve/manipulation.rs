@@ -49,7 +49,7 @@ use crate::stats::{apply_stage, modify};
 use crate::util::StackVec;
 
 /// Status moves whose effects this module implements beyond their data.
-pub(crate) fn handles(move_id: MoveId) -> bool {
+pub(crate) const fn handles(move_id: MoveId) -> bool {
     matches!(
         move_id,
         ids::ACUPRESSURE
@@ -203,7 +203,7 @@ pub(crate) fn set_type(battle: &mut Battle, pos: Position, types: TypeSet) -> bo
 /// Whether the move has a `self.onHit` ported here (Burn Up, Double
 /// Shock, Psycho Shift): `selfDrops` runs it, and like any `self` effect it keeps
 /// `runMoveEffects` and `getSpreadDamage` from failing the move loudly.
-pub(crate) fn has_self_on_hit(move_id: MoveId) -> bool {
+pub(crate) const fn has_self_on_hit(move_id: MoveId) -> bool {
     matches!(move_id, ids::BURN_UP | ids::DOUBLE_SHOCK | ids::PSYCHO_SHIFT)
 }
 
@@ -402,7 +402,7 @@ pub(crate) fn try_hit(battle: &mut Battle, target: Position, user: Position, mov
 
 /// Clangorous Soul and Fillet Away apply their boosts in `onTryHit` and
 /// delete them, so `runMoveEffects` must not apply them again.
-pub(crate) fn skips_data_boosts(move_id: MoveId) -> bool {
+pub(crate) const fn skips_data_boosts(move_id: MoveId) -> bool {
     matches!(move_id, ids::CLANGOROUS_SOUL | ids::FILLET_AWAY)
 }
 

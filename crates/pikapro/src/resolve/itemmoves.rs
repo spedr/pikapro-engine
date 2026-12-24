@@ -27,14 +27,14 @@ use super::abilities::{self, SetAbilityKind};
 use super::events::{self, Effect, EventCtx, Relay, Target};
 use super::items::{self, consumed};
 use super::moves::Outcome;
-use super::{actor, boosts, status};
+use super::{actor, boosts, own, status};
 use crate::battle::Battle;
 use crate::event::{BattleEvent, Cause, EffectName, FailNote, ItemEndNote, LineArg};
 use crate::format::{Format, Mechanics};
 use crate::state::{PokemonState, Position, Status, Volatiles};
 
 /// Status moves whose effects this module implements beyond their data.
-pub(crate) fn handles(move_id: MoveId) -> bool {
+pub(crate) const fn handles(move_id: MoveId) -> bool {
     matches!(
         move_id,
         ids::TRICK
@@ -75,6 +75,9 @@ fn item_of(battle: &Battle, pos: Position) -> Option<ItemId> {
 /// fail). The move request reads it (`volatiles::request_shows_usable`),
 /// for a fainted Pokémon too.
 pub(crate) fn own_disable_move(format: &Format, mon: &PokemonState, move_id: MoveId) -> bool {
+    if !own::has(move_id, own::OWN_DISABLE) {
+        return false;
+    }
     if format.mechanics == Mechanics::Champions {
         return match move_id {
             ids::FAKE_OUT | ids::FIRST_IMPRESSION => mon.active_move_actions > 0,

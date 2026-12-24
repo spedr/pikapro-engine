@@ -24,7 +24,7 @@ use crate::event::{Actor, BattleEvent};
 use crate::state::{Position, SlotCondition, Status, Wish};
 
 /// Status moves implemented here.
-pub(crate) fn handles(move_id: MoveId) -> bool {
+pub(crate) const fn handles(move_id: MoveId) -> bool {
     matches!(move_id, ids::WISH | ids::HEALING_WISH | ids::LUNAR_DANCE | ids::REVIVAL_BLESSING)
 }
 

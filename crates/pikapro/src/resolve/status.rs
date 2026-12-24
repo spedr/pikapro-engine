@@ -35,8 +35,8 @@ use crate::state::{PokemonState, Position, SideId, Status};
 
 /// Moves whose status effect needs code beyond their data: Thunder Wave's
 /// `ignoreImmunity: false` (the move pipeline checks its type immunity).
-pub(crate) fn handles(move_id: MoveId) -> bool {
-    move_id == ids::THUNDER_WAVE
+pub(crate) const fn handles(move_id: MoveId) -> bool {
+    matches!(move_id, ids::THUNDER_WAVE)
 }
 
 /// Gen 8+: Toxic used by a Poison type cannot miss (`hitStepAccuracy`).

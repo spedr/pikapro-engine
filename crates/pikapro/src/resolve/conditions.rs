@@ -50,7 +50,7 @@ use super::handlers::{Callback, Handler, HandlerFn, Handlers, Holder, sub_order}
 use super::manipulation::has_type;
 use super::queue::speed_sort;
 use super::targeting::Targets;
-use super::{HealSource, actor, apply_heal, boosts, direct_damage, field, moves, status, switching, volatiles};
+use super::{HealSource, actor, apply_heal, boosts, direct_damage, field, moves, own, status, switching, volatiles};
 use crate::battle::Battle;
 use crate::event::{Actor, BattleEvent, FailNote, VolatileEffect};
 use crate::format::Mechanics;
@@ -111,7 +111,7 @@ fn emit_start(battle: &mut Battle, pos: Position, effect: VolatileEffect, of: Op
 }
 
 /// Status moves whose effect this module implements beyond their data.
-pub(crate) fn handles(move_id: MoveId) -> bool {
+pub(crate) const fn handles(move_id: MoveId) -> bool {
     matches!(
         move_id,
         ids::SUBSTITUTE
@@ -557,6 +557,9 @@ pub(crate) fn modify_move(
 /// The target type the request offers for a move (`getMoves`): Curse from
 /// a non-Ghost type targets the user (`getMoves` sets `target = 'self'`).
 pub(crate) fn request_target(mon: &PokemonState, move_id: MoveId, target: MoveTarget) -> MoveTarget {
+    if !own::has(move_id, own::REQUEST_TARGET) {
+        return target;
+    }
     match move_id {
         ids::CURSE if !has_type(mon, Type::Ghost) => MoveTarget::User,
         // Pollen Puff can't heal an ally under Heal Block, so the request
@@ -763,7 +766,7 @@ pub(crate) fn try_primary_hit(
 }
 
 /// Moves with an `onHit` implemented by [`on_hit`].
-pub(crate) fn has_on_hit(move_id: MoveId) -> bool {
+pub(crate) const fn has_on_hit(move_id: MoveId) -> bool {
     matches!(
         move_id,
         ids::SUBSTITUTE | ids::SHED_TAIL | ids::BLOCK | ids::MEAN_LOOK | ids::JAW_LOCK | ids::CURSE | ids::ENDURE

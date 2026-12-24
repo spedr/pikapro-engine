@@ -47,7 +47,7 @@ pub(crate) const RECHARGE: MoveId = MoveId(u16::MAX);
 
 /// Status moves whose effect this module implements beyond their data
 /// (their `condition` / `onTryHit`).
-pub(crate) fn handles(move_id: MoveId) -> bool {
+pub(crate) const fn handles(move_id: MoveId) -> bool {
     matches!(move_id, ids::TAUNT | ids::ENCORE | ids::DISABLE) || conditions::handles(move_id)
 }
 

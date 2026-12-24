@@ -239,6 +239,58 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 19. One table says which moves have hooks of their own: KEPT
+
+A new way of looking for ideas: callgrind with branch simulation
+(`--branch-sim=yes`, this machine's cache sizes), mispredicted branches added
+up by *source line* over all the functions a line is inlined into. The most
+expensive kind is `match move_id { ids::A => .., ids::B => .., _ => nothing }`:
+the compiler searches the arms by comparing the id with one in the middle,
+which goes either way like a coin, though the answer is nearly always "no
+arm". 103 such places ran 1,647 instructions and 82 simulated mispredictions
+per step of battle/championsvgc, 3,068 and 122 in gen9ou, 1,153 and 70 in
+vec-env-actions.
+
+`resolve/own.rs` has a table with a bit per step of a move (`onTry`,
+`onTryHit`, `onHit`, `basePowerCallback`, ...) for each move, made at compile
+time. A step asks it once and skips all its hooks; for the moves that have
+one, they run as before, now out of line. The yes-or-no hooks (`handles`,
+`breaks_protect`, `is_two_turn`, ...) are `const fn`s that the table asks for
+every move; the others are listed with the moves they name, and a test reads
+their source and compares (also that a hook whose default arm calls another
+has that one listed). Debug builds run every skipped step on a copy of the
+battle and check that it changes nothing.
+
+The first version missed `hazards::on_hit` (Defog, Tidy Up), called from the
+default arm of `field::on_hit`: the debug check caught it in 70 golden
+replays. The part of the test about default arms was added for it.
+
+Instructions, against main before and after: battle/championsvgc -8.90% to
+-11.54%, gen9ou -9.74% to -12.46%, gen9doubles -8.14% to -10.54%, gen9vgc
+-8.02% to -10.51%, battle-sets/championsvgc -7.60% to -10.06%,
+vec-env-actions/championsvgc -16.00% to -17.67%, vec-env/championsvgc -11.65%
+to -13.59%, vec-env/gen9singles -12.93% to -14.22%. Wall clock against 17,
+which gains more than the instructions say:
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| battle/championsvgc, 1 thread | +3.2% | +4.6% [-4.6, +11.6] | 155/242 |
+| the same, second run | +6.1% | +6.3% [-3.0, +11.5] | 179/249 |
+| battle/gen9ou, 1 thread | +9.9% | +7.7% [+0.6, +17.7] | 220/290 |
+| championsvgc, 1 thread, n = 16 | +5.8% | +4.8% [-2.9, +14.1] | 321/479 |
+| the same, second run | +4.4% | +4.4% [-4.3, +13.3] | 332/500 |
+| gen9singles, 1 thread, n = 16 | -0.3% | +3.8% [-4.8, +10.4] | 530/815 |
+| championsvgc, 1 thread, n = 1024 | +3.5% | +4.8% [-2.1, +15.1] | 62/86 |
+| championsvgc, 4 threads, n = 1024 | +5.8% | +4.2% [-1.2, +9.3] | 103/153 |
+
+### 18. Handlers sorted by one key: DROPPED
+
+`Handler::compare` compares five fields in turn. A sort of up to eight
+handlers by one 128-bit key (order, priority, speed, sub-order, effect order),
+with the selection sort only for equal keys, was slower: battle/championsvgc
+-8.90% to -8.72%, gen9ou -9.74% to -9.57%. The lists are two or three
+handlers long, and making the keys costs more than the comparisons.
+
 ### 17. Events with no handler skip their handler list: KEPT
 
 `BeforeMove` (before each move), `DisableMove` and `TrapPokemon` (each active

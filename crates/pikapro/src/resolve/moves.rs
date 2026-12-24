@@ -13,8 +13,8 @@ use super::events::{self, Effect};
 use super::targeting::{self, Loc, Targets};
 use super::{
     DamageSource, abilities, actor, apply_damage, boosts, check_win, conditions, each_update, effects, faint_messages,
-    field, handlers, itemmoves, manipulation, multiturn, order, pledges, power, protect, queue, secondaries, slots,
-    status, switching, volatiles,
+    field, handlers, itemmoves, manipulation, multiturn, order, own, pledges, power, protect, queue, secondaries,
+    slots, status, switching, volatiles,
 };
 use crate::battle::Battle;
 use crate::event::{BattleEvent, MoveAttr, MoveFrom};
@@ -119,6 +119,7 @@ fn run_move_inner(
     // pokemon.addVolatile(move.id)` (no condition: only `TryAddVolatile`'s
     // draws), removed after `AfterMove` with a hint.
     let twice_id = match move_id {
+        _ if !own::has(move_id, own::RUN) => None,
         ids::BLOOD_MOON => Some("bloodmoon"),
         ids::GIGATON_HAMMER => Some("gigatonhammer"),
         _ => None,
@@ -128,7 +129,7 @@ fn run_move_inner(
         events::try_add_volatile(battle, user, id);
     }
     // `beforeMoveCallback` (Focus Punch that lost its focus).
-    if multiturn::before_move_callback(battle, user, move_id) {
+    if own::has(move_id, own::RUN) && multiturn::before_move_callback(battle, user, move_id) {
         power::set_move_result(battle, user, MoveResult::Failed);
         battle.active_move = None;
         return;
@@ -220,7 +221,9 @@ fn run_move_inner(
     power::end_use_move(battle, user, move_id, did_something);
     // `singleEvent('AfterMove', move)`: Spit Up, Sparkling Aria, Beak Blast.
     manipulation::after_move(battle, user, move_id);
-    multiturn::after_move(battle, user, move_id);
+    if own::has(move_id, own::RUN) {
+        multiturn::after_move(battle, user, move_id);
+    }
     // `runEvent('AfterMove')`: the user's Charge and `lockedmove`, and the
     // abilities' and items' (`onAnyAfterMove`: White Herb, Mirror Herb,
     // Opportunist, ...), in one sort. A user whose faint was reported
@@ -294,6 +297,15 @@ pub(super) fn modify_type_event(
     manipulation::modify_type(battle, user, move_id, data);
 }
 
+/// The own `onTryMove` of a move that has one ([`own::TRY_MOVE`]).
+#[inline(never)]
+fn own_try_move(battle: &mut Battle, user: Position, move_id: MoveId, data: &MoveData, defender: Position) -> bool {
+    power::try_move(battle, user, move_id)
+        // Pollen Puff's `onTryMove` (Heal Block).
+        && conditions::pollen_puff_try_move(battle, user, move_id, defender)
+        && multiturn::try_move(battle, user, move_id, data, defender)
+}
+
 /// Showdown's `useMoveInner`. Returns whether the move did something.
 pub(super) fn use_move(
     battle: &mut Battle,
@@ -336,14 +348,15 @@ pub(super) fn use_move(
         }
     };
     // `ModifyTarget` (Metal Burst, Comeuppance).
-    let target = multiturn::modify_target(battle, user, move_id).or(target);
+    let own = own::has(move_id, own::MODIFY);
+    let target = if own { multiturn::modify_target(battle, user, move_id).or(target) } else { target };
     let target = if matches!(data.target, MoveTarget::User | MoveTarget::Allies) { Some(user) } else { target };
     // `setActiveMove(move, pokemon, target)`: `activeTarget` (Unaware).
     battle.move_state.active_target = target.or(Some(user));
     // The move's own `ModifyMove` (Curse's target depends on the user's
     // type); a changed target type redraws the target.
     let modified;
-    let (data, retarget) = match conditions::modify_move(battle, user, move_id, data, target) {
+    let (data, retarget) = match if own { conditions::modify_move(battle, user, move_id, data, target) } else { None } {
         Some(m) => {
             modified = m;
             (&modified, true)
@@ -361,9 +374,19 @@ pub(super) fn use_move(
     // The move's own `onModifyType` / `onModifyMove`, on a copy of its data
     // (Showdown's `ActiveMove`), which the rest of the pipeline uses.
     let mut active = *data;
-    let target = power::modify_move(battle, user, move_id, &mut active, target);
-    // The move's own `onModifyMove` (Rollout).
-    multiturn::modify_move(battle, user, move_id, target);
+    if own {
+        target = power::modify_move(battle, user, move_id, &mut active, target);
+        // The move's own `onModifyMove` (Rollout).
+        multiturn::modify_move(battle, user, move_id, target);
+    } else {
+        own::skipped(battle, move_id, |battle| {
+            let same = multiturn::modify_target(battle, user, move_id).is_none()
+                && conditions::modify_move(battle, user, move_id, data, target).is_none()
+                && power::modify_move(battle, user, move_id, &mut active, target) == target;
+            multiturn::modify_move(battle, user, move_id, target);
+            same && active == *data
+        });
+    }
     // Then `runEvent('ModifyType')`, whose -ate abilities set this active
     // move's `typeChangerBoosted`.
     modify_type_event(battle, user, target, move_id, &mut active);
@@ -440,15 +463,8 @@ pub(super) fn use_move(
     deduct_pressure_pp(battle, user, move_id, data, &targets, from);
     // `TryMove`: the move's own `onTryMove` (the charging turn of two-turn
     // moves, ...), then `runEvent('TryMove')`.
-    if !power::try_move(battle, user, move_id) {
-        return false;
-    }
     let defender = targets.last().copied().unwrap_or(target);
-    // Pollen Puff's `onTryMove` (Heal Block).
-    if !conditions::pollen_puff_try_move(battle, user, move_id, defender) {
-        return false;
-    }
-    if !multiturn::try_move(battle, user, move_id, data, defender) {
+    if !own::run(battle, move_id, own::TRY_MOVE, |battle| own_try_move(battle, user, move_id, data, defender)) {
         return false;
     }
     let tried = events::move_event(battle, Event::TryMove, user, Some(defender), move_id, data, events::Relay::True);
@@ -503,7 +519,8 @@ fn try_move_hit(battle: &mut Battle, targets: &Targets, user: Position, move_id:
         battle.emit(BattleEvent::NoTarget { user: actor(battle, user) });
         return false;
     };
-    if !field::try_move(battle, move_id) || !protect::prepare_hit(battle, user, move_id) {
+    if own::has(move_id, own::TRY) && !(field::try_move(battle, move_id) && protect::prepare_hit(battle, user, move_id))
+    {
         fail_still(battle, user);
         return false;
     }
@@ -559,6 +576,65 @@ fn try_move_hit(battle: &mut Battle, targets: &Targets, user: Position, move_id:
     true
 }
 
+/// What a move's own `onTry` and `onPrepareHit` made of it.
+#[expect(clippy::large_enum_variant, reason = "returned once per move that has such a hook, and read at once")]
+enum Tried {
+    /// It goes on, with this data if they changed it (Fling).
+    GoOn(Option<MoveData>),
+    /// It ends here, with this result.
+    Ended(bool),
+}
+
+/// The own `onTry` and `onPrepareHit` of a move that has one
+/// ([`own::TRY`]).
+#[inline(never)]
+fn own_try(battle: &mut Battle, targets: &Targets, user: Position, move_id: MoveId, data: &MoveData) -> Tried {
+    // The move's `onTry`.
+    match manipulation::on_try(battle, user, move_id) {
+        Outcome::Undefined => {}
+        Outcome::Failed => {
+            fail_still(battle, user);
+            return Tried::Ended(false);
+        }
+        _ => return Tried::Ended(false),
+    }
+    // The move's own `onTry`, which announces its failure.
+    if !power::on_try(battle, user, move_id) {
+        return Tried::Ended(false);
+    }
+    // Try / PrepareHit. The multi-turn moves' `onTry`s can also end the
+    // move successfully (Future Sight).
+    match multiturn::on_try(battle, user, targets[0], move_id) {
+        multiturn::TryResult::Continue => {}
+        multiturn::TryResult::Fail => {
+            fail_still(battle, user);
+            return Tried::Ended(false);
+        }
+        multiturn::TryResult::Stop => return Tried::Ended(true),
+    }
+    if !volatiles::try_move(battle, user, move_id)
+        || !switching::on_try(battle, user, move_id)
+        || !field::try_move(battle, move_id)
+        || !order::on_try(battle, user, targets[0], move_id)
+        || !itemmoves::on_try(battle, user, targets[0], move_id)
+        || !protect::prepare_hit(battle, user, move_id)
+        || !conditions::prepare_hit(battle, user, move_id)
+        || !order::prepare_hit(battle, user, move_id)
+    {
+        fail_still(battle, user);
+        return Tried::Ended(false);
+    }
+    // Fling's `onPrepareHit` sets the move's power and
+    // effects from the item.
+    match itemmoves::prepare_hit(battle, user, move_id, data) {
+        Ok(flung) => Tried::GoOn(flung),
+        Err(()) => {
+            fail_still(battle, user);
+            Tried::Ended(false)
+        }
+    }
+}
+
 /// Showdown's `trySpreadMoveHit`: `PrepareHit`, then each hit step over all
 /// remaining targets before the next step.
 fn try_spread_move_hit(
@@ -573,51 +649,23 @@ fn try_spread_move_hit(
     let spread = targets.len() > 1 && !order::smart_target(battle);
 
     // Try / PrepareHit.
-    // The move's `onTry`.
-    match manipulation::on_try(battle, user, move_id) {
-        Outcome::Undefined => {}
-        Outcome::Failed => {
-            fail_still(battle, user);
-            return false;
+    let flung;
+    let data = if own::has(move_id, own::TRY) {
+        match own_try(battle, &targets, user, move_id, data) {
+            Tried::GoOn(None) => data,
+            Tried::GoOn(Some(fling)) => {
+                flung = fling;
+                &flung
+            }
+            Tried::Ended(result) => return result,
         }
-        _ => return false,
-    }
-    // The move's own `onTry`, which announces its failure.
-    if !power::on_try(battle, user, move_id) {
-        return false;
-    }
-    // Try / PrepareHit. The multi-turn moves' `onTry`s can also end the
-    // move successfully (Future Sight).
-    match multiturn::on_try(battle, user, targets[0], move_id) {
-        multiturn::TryResult::Continue => {}
-        multiturn::TryResult::Fail => {
-            fail_still(battle, user);
-            return false;
-        }
-        multiturn::TryResult::Stop => return true,
-    }
-    if !volatiles::try_move(battle, user, move_id)
-        || !switching::on_try(battle, user, move_id)
-        || !field::try_move(battle, move_id)
-        || !order::on_try(battle, user, targets[0], move_id)
-        || !itemmoves::on_try(battle, user, targets[0], move_id)
-        || !protect::prepare_hit(battle, user, move_id)
-        || !conditions::prepare_hit(battle, user, move_id)
-        || !order::prepare_hit(battle, user, move_id)
-    {
-        fail_still(battle, user);
-        return false;
-    }
-    // Fling's `onPrepareHit` sets the move's power and
-    // effects from the item.
-    match itemmoves::prepare_hit(battle, user, move_id, data) {
-        Ok(Some(flung)) => prepare_and_hit(battle, targets, user, move_id, &flung, spread),
-        Ok(None) => prepare_and_hit(battle, targets, user, move_id, data, spread),
-        Err(()) => {
-            fail_still(battle, user);
-            false
-        }
-    }
+    } else {
+        own::skipped(battle, move_id, |battle| {
+            matches!(own_try(battle, &targets, user, move_id, data), Tried::GoOn(None))
+        });
+        data
+    };
+    prepare_and_hit(battle, targets, user, move_id, data, spread)
 }
 
 /// The rest of [`try_spread_move_hit`] once the move's own `onPrepareHit`
@@ -657,6 +705,14 @@ fn prepare_and_hit(
     }
 }
 
+/// The own `onTryImmunity` of a move that has one ([`own::TRY_IMMUNITY`]).
+#[inline(never)]
+fn own_try_immunity(battle: &mut Battle, target: Position, user: Position, move_id: MoveId) -> bool {
+    power::try_immunity(battle, target, user, move_id)
+        && conditions::try_immunity(battle, target, user, move_id)
+        && itemmoves::try_immunity(battle, target, user, move_id)
+}
+
 /// The hit steps of `trySpreadMoveHit`, each over all remaining targets
 /// before the next.
 #[inline(never)]
@@ -670,18 +726,7 @@ fn hit_steps(
 ) -> bool {
     // Status moves go through the pipeline when their data describes them
     // fully or a module implements them.
-    if data.category == MoveCategory::Status
-        && !protect::handles(move_id)
-        && !status::handles(move_id)
-        && !volatiles::handles(move_id)
-        && !switching::handles(move_id)
-        && !manipulation::handles(move_id)
-        && !power::handles(move_id)
-        && !field::handles(move_id)
-        && !order::handles(move_id)
-        && !itemmoves::handles(move_id)
-        && !data.is_data_only()
-    {
+    if data.category == MoveCategory::Status && !own::has(move_id, own::HANDLED) && !data.is_data_only() {
         // Every status move standard in Gen 9 or Champions is implemented;
         // this stops the Past ones.
         battle.emit(BattleEvent::Fail { user: actor(battle, user) });
@@ -735,11 +780,9 @@ fn hit_steps(
     let before = targets.len();
     retain_targets(battle, &mut targets, |battle, t| {
         protect::try_immunity(battle, t, user, data)
-            && power::try_immunity(battle, t, user, move_id)
-            && conditions::try_immunity(battle, t, user, move_id)
             // The move's own `TryImmunity`, then Dark types are immune to
             // Prankster moves.
-            && itemmoves::try_immunity(battle, t, user, move_id)
+            && own::run(battle, move_id, own::TRY_IMMUNITY, |battle| own_try_immunity(battle, t, user, move_id))
             && abilities::misc::prankster_immunity(battle, t, user, data.status)
     });
     order::after_hit_step(battle, targets.len() < before);
@@ -1176,6 +1219,21 @@ fn deduct_pressure_pp(
     }
 }
 
+/// The own `onTryHit` of a move that has one ([`own::TRY_HIT`]).
+#[inline(never)]
+fn own_try_hit(battle: &mut Battle, target: Position, user: Position, move_id: MoveId) -> bool {
+    let tried = volatiles::try_hit(battle, target, user, move_id)
+        && field::move_try_hit(battle, target, user, move_id)
+        && order::try_hit(battle, target, user, move_id)
+        && manipulation::try_hit(battle, target, user, move_id)
+        && itemmoves::try_hit(battle, target, user, move_id);
+    if tried {
+        // Uproar's wakes everyone up.
+        multiturn::try_hit(battle, target, move_id);
+    }
+    tried
+}
+
 /// Showdown's `spreadMoveHit` for one hit: damage for every target
 /// (`getSpreadDamage`), then apply it all (`spreadDamage`, with drain), then
 /// `runMoveEffects`, `selfDrops`, `secondaries` and `forceSwitch` on the
@@ -1204,12 +1262,8 @@ fn spread_move_hit(
     let targets_in_order = *targets;
     // The move's own `TryHit` (a `singleEvent` on the first target):
     // `return [[false], targets]`.
-    let tried = volatiles::try_hit(battle, targets[0], user, move_id)
-        && field::move_try_hit(battle, targets[0], user, move_id)
-        && order::try_hit(battle, targets[0], user, move_id)
-        // The move's own `onTryHit`.
-        && manipulation::try_hit(battle, targets[0], user, move_id)
-        && itemmoves::try_hit(battle, targets[0], user, move_id);
+    let first = targets[0];
+    let tried = own::run(battle, move_id, own::TRY_HIT, |battle| own_try_hit(battle, first, user, move_id));
     if !tried {
         last_hit.hits.clear();
         last_hit.substitute.clear();
@@ -1229,8 +1283,6 @@ fn spread_move_hit(
     } else {
         data
     };
-    // Uproar's `onTryHit` wakes everyone up.
-    multiturn::try_hit(battle, targets[0], move_id);
     // `tryPrimaryHitEvent`: a substitute takes the hit instead.
     let typeless = move_id == ids::STRUGGLE;
     // A substitute's `onTryPrimaryHit` calls `getDamage`: `false` (immune)
@@ -1267,7 +1319,7 @@ fn spread_move_hit(
             // (unless the move has `self` effects or makes its user faint),
             // and the hit loop stops.
             if immune.len() == targets.len() {
-                let has_self = data.self_boosts.is_some() || data.self_volatile.is_some() || order::has_self(move_id);
+                let has_self = has_self(move_id, data);
                 if !has_self && !data.self_destruct {
                     fail_still(battle, user);
                 }
@@ -1367,8 +1419,11 @@ fn spread_move_hit(
         let user_mon = battle.state.side(user.side).team.get(user.slot as usize);
         if user_mon.is_some_and(|m| m.hp > 0 || champions) {
             for &t in damaged.iter() {
-                field::after_hit(battle, t, user, move_id);
-                itemmoves::after_hit(battle, t, user, move_id);
+                own::run(battle, move_id, own::AFTER_HIT, |battle| {
+                    field::after_hit(battle, t, user, move_id);
+                    itemmoves::after_hit(battle, t, user, move_id);
+                    true
+                });
             }
         }
         // The user fell below half HP (Rough Skin, Rocky Helmet).
@@ -1402,6 +1457,20 @@ fn damage_immunity(battle: &mut Battle, target: Position, move_id: MoveId, data:
     ignores_type_immunity(battle, move_id, data) || events::run_immunity(battle, target, data.ty, true)
 }
 
+/// `damageCallback` (Counter, Metal Burst, Endeavor, ...), then fixed
+/// damage, in half points: `None` for a move without either
+/// ([`own::FIXED_DAMAGE`]).
+#[inline(never)]
+fn own_damage(battle: &mut Battle, user: Position, target: Position, move_id: MoveId, data: &MoveData) -> Option<u32> {
+    if let Some(halves) = multiturn::damage_callback(battle, user, move_id) {
+        return Some(halves);
+    }
+    if let Some(d) = power::damage_callback(battle, user, target, move_id) {
+        return Some(2 * d);
+    }
+    effects::fixed_damage(battle, user, target, move_id, data).map(|d| 2 * d)
+}
+
 /// Showdown's `getDamage` for one target, in half points: fixed damage, the
 /// move's `damageCallback` (Metal Burst's `damage * 1.5` isn't truncated:
 /// a substitute takes all of it, a Pokémon's `spreadDamage` floors it), or
@@ -1417,18 +1486,63 @@ fn get_damage(
     typeless: bool,
     hit: u8,
 ) -> Option<u32> {
-    // `damageCallback` (Counter, Metal Burst, Endeavor, ...), then fixed
-    // damage.
-    if let Some(halves) = multiturn::damage_callback(battle, user, move_id) {
-        return Some(halves);
-    }
-    if let Some(d) = power::damage_callback(battle, user, target, move_id) {
-        return Some(2 * d);
-    }
-    if let Some(d) = effects::fixed_damage(battle, user, target, move_id, data) {
-        return Some(2 * d);
+    if data.ohko || own::has(move_id, own::FIXED_DAMAGE) {
+        if let Some(halves) = own_damage(battle, user, target, move_id, data) {
+            return Some(halves);
+        }
+    } else {
+        own::skipped(battle, move_id, |battle| own_damage(battle, user, target, move_id, data).is_none());
     }
     roll_damage(battle, user, target, move_id, data, spread, typeless, hit).map(|d| 2 * d)
+}
+
+/// The own `onHit` of a move that has one ([`own::ON_HIT`]) on target `t`,
+/// given `didSomething` and whether the move still switches its user out:
+/// both after it.
+#[inline(never)]
+fn own_on_hit(
+    battle: &mut Battle,
+    t: Position,
+    user: Position,
+    move_id: MoveId,
+    data: &MoveData,
+    mut did: Outcome,
+    mut self_switch: bool,
+) -> (Outcome, bool) {
+    // The move's `onHit` (Parting Shot's can cancel the switch). It
+    // returns nothing, which `singleEvent` turns into `true`. Teleport
+    // has none (`if (moveData.onHit)`), so a `commanded` user fails.
+    if move_id == ids::PARTING_SHOT {
+        self_switch &= switching::on_hit(battle, t, user, move_id);
+        did = Outcome::Succeeded;
+    }
+    // Shell Side Arm's `onHit` hint.
+    if move_id == ids::SHELL_SIDE_ARM && t.side != user.side {
+        battle.hint(crate::event::Hint::ShellSideArm(data.category));
+    }
+    if let Some(result) = manipulation::on_hit(battle, t, user, move_id) {
+        did = did.max(result);
+    }
+    if conditions::has_on_hit(move_id) {
+        did = did.max(Outcome::from_bool(conditions::on_hit(battle, t, user, move_id)));
+    }
+    if let Some(result) = field::on_hit(battle, t, user, move_id) {
+        did = did.max(Outcome::from_bool(result));
+    }
+    if order::handles_hit(move_id) {
+        did = did.max(order::on_hit(battle, t, user, move_id));
+    }
+    if let Some(result) = itemmoves::on_hit(battle, t, user, move_id) {
+        did = did.max(result);
+    }
+    (did, self_switch)
+}
+
+/// Whether the move has `self` effects.
+fn has_self(move_id: MoveId, data: &MoveData) -> bool {
+    data.self_boosts.is_some()
+        || data.self_volatile.is_some()
+        || own::has(move_id, own::ON_HIT) && order::has_self(move_id)
 }
 
 /// Showdown's `runMoveEffects`: a move's primary effects on each target, in
@@ -1451,11 +1565,12 @@ fn run_move_effects(
     // Whether the move still switches its user out (Parting Shot's `onHit`
     // can cancel it).
     let mut self_switch = data.self_switch.is_some();
+    let own = own::has(move_id, own::ON_HIT);
     for &t in targets.iter() {
         // `didSomething`, combined over the effects that ran.
         let mut did = Outcome::Undefined;
         // Clangorous Soul's `onTryHit` deleted its boosts.
-        if let Some(b) = data.boosts.filter(|_| !manipulation::skips_data_boosts(move_id))
+        if let Some(b) = data.boosts.filter(|_| !(own && manipulation::skips_data_boosts(move_id)))
             && battle.state.at(t).is_some_and(|m| !m.is_fainted())
         {
             // `boost` returns `null` when no stage changed.
@@ -1479,7 +1594,8 @@ fn run_move_effects(
         }
         // Curse's `onTryHit` deletes `volatileStatus` for a user that is not
         // a Ghost type by then (Protean can make it one after `ModifyMove`).
-        let curse_fails = move_id == ids::CURSE
+        let curse_fails = own
+            && move_id == ids::CURSE
             && !battle.state.at(user).is_some_and(|m| manipulation::has_type(m, pikapro_data::Type::Ghost));
         if let Some(v) = data.volatile_status.filter(|_| !curse_fails) {
             if protect::handles(move_id) {
@@ -1508,39 +1624,23 @@ fn run_move_effects(
         if data.force_switch {
             did = did.max(Outcome::from_bool(switching::force_switch_possible(battle, t)));
         }
-        // The move's `onHit` (Parting Shot's can cancel the switch). It
-        // returns nothing, which `singleEvent` turns into `true`. Teleport
-        // has none (`if (moveData.onHit)`), so a `commanded` user fails.
-        if move_id == ids::PARTING_SHOT {
-            self_switch &= switching::on_hit(battle, t, user, move_id);
-            did = Outcome::Succeeded;
-        }
         // The move's `onHit`, then `runEvent('Hit')` (Focus Punch, Beak
         // Blast), then `selfdestruct: 'ifHit'` (Memento; Healing Wish, Lunar
-        // Dance). Shell Side Arm's `onHit` hint.
-        if move_id == ids::SHELL_SIDE_ARM && t.side != user.side {
-            battle.hint(crate::event::Hint::ShellSideArm(data.category));
-        }
-        if let Some(result) = manipulation::on_hit(battle, t, user, move_id) {
-            did = did.max(result);
-        }
-        if conditions::has_on_hit(move_id) {
-            did = did.max(Outcome::from_bool(conditions::on_hit(battle, t, user, move_id)));
-        }
-        if let Some(result) = field::on_hit(battle, t, user, move_id) {
-            did = did.max(Outcome::from_bool(result));
-        }
-        if order::handles_hit(move_id) {
-            did = did.max(order::on_hit(battle, t, user, move_id));
-        }
-        if let Some(result) = itemmoves::on_hit(battle, t, user, move_id) {
-            did = did.max(result);
+        // Dance).
+        if own {
+            (did, self_switch) = own_on_hit(battle, t, user, move_id, data, did, self_switch);
+        } else {
+            own::skipped(battle, move_id, |battle| {
+                own_on_hit(battle, t, user, move_id, data, did, self_switch) == (did, self_switch)
+            });
         }
         multiturn::on_hit(battle, t, Some(user), data);
         // The abilities' and items' `Hit` (Anger Point, ...).
         events::move_event(battle, Event::Hit, t, Some(user), move_id, data, events::Relay::True);
         manipulation::self_destruct_if_hit(battle, user, data);
-        slots::self_destruct_if_hit(battle, user, move_id);
+        if own {
+            slots::self_destruct_if_hit(battle, user, move_id);
+        }
         if self_switch {
             // Not while `commanded` (Commander).
             let commanded = battle.state.at(user).is_some_and(|m| m.volatiles.has(Volatiles::COMMANDED));
@@ -1564,7 +1664,7 @@ fn run_move_effects(
     // makes the user faint. Damage is a number, so a damaging move always
     // did something and switches its user out (U-turn).
     let did_nothing = !damaging && did_anything != Outcome::Succeeded;
-    let has_self = data.self_boosts.is_some() || data.self_volatile.is_some() || order::has_self(move_id);
+    let has_self = has_self(move_id, data);
     if did_nothing && !has_self && !data.self_destruct {
         if did_anything == Outcome::Failed {
             fail_still(battle, user);
@@ -1632,21 +1732,19 @@ pub(super) fn roll_damage(
     })
 }
 
-#[expect(clippy::too_many_arguments, reason = "mirrors getDamage's inputs")]
-fn roll_damage_inner(
+/// The base power of a move with a `basePowerCallback` ([`own::POWER`]:
+/// power.rs; a combined pledge's `-combine`; Spit Up in manipulation.rs;
+/// then effects.rs), or its data's.
+#[inline(never)]
+fn own_base_power(
     battle: &mut Battle,
     pos: Position,
     target: Position,
     move_id: MoveId,
     data: &MoveData,
-    spread: bool,
-    typeless: bool,
     hit: u8,
-) -> Option<u32> {
-    let effect = Effect::Move(move_id);
-    // `basePowerCallback` (power.rs; a combined pledge's `-combine`; Spit Up
-    // in manipulation.rs; then effects.rs), before the crit roll.
-    let base_power = match power::base_power_callback(battle, pos, target, move_id, data, hit) {
+) -> u32 {
+    match power::base_power_callback(battle, pos, target, move_id, data, hit) {
         Some(bp) => bp,
         None => match pledges::base_power(battle, pos) {
             Some(bp) => bp as u32,
@@ -1663,6 +1761,29 @@ fn roll_damage_inner(
                 }
             }
         },
+    }
+}
+
+#[expect(clippy::too_many_arguments, reason = "mirrors getDamage's inputs")]
+fn roll_damage_inner(
+    battle: &mut Battle,
+    pos: Position,
+    target: Position,
+    move_id: MoveId,
+    data: &MoveData,
+    spread: bool,
+    typeless: bool,
+    hit: u8,
+) -> Option<u32> {
+    let effect = Effect::Move(move_id);
+    // `basePowerCallback`, before the crit roll.
+    let base_power = if own::has(move_id, own::POWER) {
+        own_base_power(battle, pos, target, move_id, data, hit)
+    } else {
+        own::skipped(battle, move_id, |battle| {
+            own_base_power(battle, pos, target, move_id, data, hit) == data.base_power as u32
+        });
+        data.base_power as u32
     };
     if base_power == 0 {
         return None;
@@ -1679,7 +1800,9 @@ fn roll_damage_inner(
         None,
     );
     let crit_ratio = ratio.min(4) as usize;
-    let mut crit = power::will_crit(move_id) || (crit_ratio > 0 && battle.rng.chance(1, CRIT_MULT[crit_ratio]));
+    // What the calculation does for this move alone.
+    let calc = own::has(move_id, own::CALC);
+    let mut crit = calc && power::will_crit(move_id) || (crit_ratio > 0 && battle.rng.chance(1, CRIT_MULT[crit_ratio]));
     if crit {
         // `runEvent('CriticalHit', target, null, move)`: Battle Armor and
         // Shell Armor stop it.
@@ -1689,7 +1812,7 @@ fn roll_damage_inner(
     // `runEvent('BasePower', source, target, move, basePower, true)`: the
     // move's own `onBasePower`, if it has one, sorts with the rest (Helping
     // Hand 10, Charge 9, the terrains 6, then priority 0). 0 deals 0 damage.
-    let own = power::own_base_power_spec(move_id);
+    let own = if calc { power::own_base_power_spec(move_id) } else { None };
     let base_power =
         events::run_modify(battle, Event::BasePower, pos, Some(target), effect, base_power, Some(data), own);
     if base_power == 0 {
@@ -1702,7 +1825,7 @@ fn roll_damage_inner(
     let move_ty = data.ty;
     let attacker_level = attacker.level;
     let defender_boosts = defender.boosts;
-    let offender_boosts = if power::uses_target_attack(move_id) { defender.boosts } else { attacker.boosts };
+    let offender_boosts = if calc && power::uses_target_attack(move_id) { defender.boosts } else { attacker.boosts };
     let attacker_has_type =
         manipulation::has_type(attacker, move_ty) || manipulation::pre_tera_has_type(attacker, move_ty);
     let tera_stab =
@@ -1724,7 +1847,7 @@ fn roll_damage_inner(
         base_power = 60;
     }
     // `overrideOffensivePokemon` (Foul Play) uses the target's stat and stages.
-    let offender_pos = if power::uses_target_attack(move_id) { target } else { pos };
+    let offender_pos = if calc && power::uses_target_attack(move_id) { target } else { pos };
     let (atk_stat, def_stat) = match data.category {
         MoveCategory::Physical => (Stat::Atk, Stat::Def),
         _ => (Stat::SpA, Stat::SpD),
@@ -1732,19 +1855,19 @@ fn roll_damage_inner(
     // `overrideOffensiveStat` (Body Press), `overrideDefensiveStat` (Psyshock).
     // Under Wonder Room Body Press uses the Special Defense
     // (Wonder Room's `onModifyMove` flips `overrideOffensiveStat`).
-    let offensive_stat = match power::offensive_stat(move_id) {
+    let offensive_stat = match if calc { power::offensive_stat(move_id) } else { None } {
         Some(Stat::Def) if battle.state.field.wonder_room_turns > 0 => Stat::SpD,
         Some(stat) => stat,
         None => atk_stat,
     };
-    let defensive_stat = power::defensive_stat(move_id).unwrap_or(def_stat);
+    let defensive_stat = if calc { power::defensive_stat(move_id).unwrap_or(def_stat) } else { def_stat };
     let mut atk_stage = offender_boosts.stat(offensive_stat);
     let mut def_stage = defender_boosts.stat(defensive_stat);
     if crit {
         atk_stage = atk_stage.max(0);
         def_stage = def_stage.min(0);
     }
-    if power::ignores_defensive(move_id) {
+    if calc && power::ignores_defensive(move_id) {
         def_stage = 0;
     }
     // `calculateStat` (with `ModifyBoost` on the stat's user), then
@@ -1833,7 +1956,7 @@ fn roll_damage_inner(
     let burned = attacker_burned
         && data.category == MoveCategory::Physical
         && !abilities::has_ability(battle, pos, pikapro_data::gen9::abilities::GUTS)
-        && !power::ignores_burn(move_id);
+        && !(calc && power::ignores_burn(move_id));
     if burned {
         d = modify(d, 2048);
     }

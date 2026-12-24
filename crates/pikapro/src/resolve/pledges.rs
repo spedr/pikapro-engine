@@ -19,12 +19,12 @@ use super::field::condition_damage;
 use super::handlers::{Callback, Handler, Handlers, Holder};
 use super::manipulation::has_type;
 use super::queue::ActionKind;
-use super::{actor, field};
+use super::{actor, field, own};
 use crate::battle::Battle;
 use crate::event::BattleEvent;
 use crate::state::{Position, SideCondition};
 
-fn is_pledge(move_id: MoveId) -> bool {
+pub(crate) const fn is_pledge(move_id: MoveId) -> bool {
     matches!(move_id, ids::FIRE_PLEDGE | ids::GRASS_PLEDGE | ids::WATER_PLEDGE)
 }
 
@@ -34,7 +34,7 @@ fn is_pledge(move_id: MoveId) -> bool {
 /// one waits, ending silently (`null`). False when it waits.
 #[inline(always)]
 pub(crate) fn prepare_hit(battle: &mut Battle, user: Position, move_id: MoveId) -> bool {
-    !is_pledge(move_id) || pledge_prepare_hit(battle, user, move_id)
+    !own::has(move_id, own::PLEDGE) || pledge_prepare_hit(battle, user, move_id)
 }
 
 /// [`prepare_hit`] for a pledge.
@@ -44,7 +44,7 @@ fn pledge_prepare_hit(battle: &mut Battle, user: Position, move_id: MoveId) -> b
         let Some(mon) = action.mon else { return false };
         let active =
             super::position_of_mon(battle, mon).and_then(|p| battle.state.at(p)).is_some_and(|m| !m.is_fainted());
-        active && mon.side == user.side && is_pledge(other) && other != move_id
+        active && mon.side == user.side && own::has(other, own::PLEDGE) && other != move_id
     });
     let Some(action) = found else { return true };
     let mon = action.mon.expect("found a move action");
@@ -82,7 +82,7 @@ pub(crate) fn source(battle: &Battle, user: Position) -> Option<MoveId> {
 /// The pledge this Pokémon's current pledge combines with: a different
 /// pledge as its `sourceEffect`.
 pub(crate) fn combo(battle: &Battle, user: Position, move_id: MoveId) -> Option<MoveId> {
-    if !is_pledge(move_id) {
+    if !own::has(move_id, own::PLEDGE) {
         return None;
     }
     source(battle, user).filter(|&source| source != move_id)

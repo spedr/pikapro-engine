@@ -19,7 +19,7 @@
 use pikapro_data::{Event, MoveData, MoveId, Secondary};
 
 use super::targeting::Targets;
-use super::{boosts, conditions, events, manipulation, pledges, status, volatiles};
+use super::{boosts, conditions, events, manipulation, own, pledges, status, volatiles};
 use crate::battle::Battle;
 use crate::state::Position;
 
@@ -33,7 +33,10 @@ use crate::state::Position;
 /// once per target and draws nothing, as does a `self.onHit` (Burn Up,
 /// Double Shock: `manipulation::self_on_hit`).
 pub(crate) fn self_drops(battle: &mut Battle, targets: &Targets, user: Position, move_id: MoveId, data: &MoveData) {
-    if data.self_boosts.is_none() && data.self_volatile.is_none() && !manipulation::has_self_on_hit(move_id) {
+    if data.self_boosts.is_none()
+        && data.self_volatile.is_none()
+        && !(own::has(move_id, own::ON_HIT) && manipulation::has_self_on_hit(move_id))
+    {
         return;
     }
     for _ in targets.iter() {

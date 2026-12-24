@@ -25,7 +25,7 @@ use pikapro_data::{BoostId, MoveCategory, MoveData, MoveFlags, MoveId, StatusId,
 
 use super::handlers::{Callback, Handler, Handlers, Holder, sub_order, vol};
 use super::targeting::Targets;
-use super::{DamageSource, actor, apply_damage, boosts, field, status};
+use super::{DamageSource, actor, apply_damage, boosts, field, own, status};
 use crate::battle::Battle;
 use crate::event::BattleEvent;
 use crate::state::{Position, SideId, Volatiles};
@@ -47,7 +47,7 @@ pub(crate) const RESIDUAL: u128 = PROTECTIONS | Volatiles::STALL;
 const BLOCKS_STATUS: u128 = Volatiles::PROTECT | Volatiles::SPIKY_SHIELD | Volatiles::BANEFUL_BUNKER;
 
 /// The volatile a protection move sets (Detect sets Protect's).
-fn volatile_of(move_id: MoveId) -> Option<u128> {
+const fn volatile_of(move_id: MoveId) -> Option<u128> {
     Some(match move_id {
         ids::PROTECT | ids::DETECT => Volatiles::PROTECT,
         ids::SPIKY_SHIELD => Volatiles::SPIKY_SHIELD,
@@ -61,7 +61,7 @@ fn volatile_of(move_id: MoveId) -> Option<u128> {
 }
 
 /// Moves this module implements (the rest of their data is not used).
-pub(crate) fn handles(move_id: MoveId) -> bool {
+pub(crate) const fn handles(move_id: MoveId) -> bool {
     volatile_of(move_id).is_some()
 }
 
@@ -217,7 +217,7 @@ pub(crate) fn try_immunity(battle: &mut Battle, target: Position, user: Position
 }
 
 /// Moves with `breaksProtect`.
-fn breaks_protect(move_id: MoveId) -> bool {
+pub(crate) const fn breaks_protect(move_id: MoveId) -> bool {
     matches!(move_id, ids::FEINT | ids::HYPERSPACE_FURY | ids::HYPERSPACE_HOLE | ids::PHANTOM_FORCE | ids::SHADOW_FORCE)
 }
 
@@ -225,7 +225,7 @@ fn breaks_protect(move_id: MoveId) -> bool {
 /// targets' protections (and their `stall` counter).
 #[inline(always)]
 pub(crate) fn break_protect(battle: &mut Battle, targets: &Targets, move_id: MoveId) {
-    if breaks_protect(move_id) {
+    if own::has(move_id, own::BREAK) {
         break_protections(battle, targets, move_id);
     }
 }

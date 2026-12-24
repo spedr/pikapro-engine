@@ -36,7 +36,7 @@ use super::handlers::{Callback, Handler, Handlers, Holder, sub_order, vol};
 use super::queue::{Action, ActionKind, MonRef};
 use super::targeting::{self, Loc};
 use super::{
-    DamageSource, actor, apply_damage, boosts, check_win, each_update, faint_messages, position_of_mon, status,
+    DamageSource, actor, apply_damage, boosts, check_win, each_update, faint_messages, own, position_of_mon, status,
     volatiles,
 };
 use crate::battle::Battle;
@@ -81,7 +81,7 @@ pub(crate) fn anim(battle: &mut Battle, user: Position, move_id: MoveId, defende
 // Two-turn moves.
 
 /// Moves with a charging turn (`onTryMove` adding `twoturnmove`).
-fn is_two_turn(move_id: MoveId) -> bool {
+pub(crate) const fn is_two_turn(move_id: MoveId) -> bool {
     matches!(
         move_id,
         ids::FLY
@@ -651,6 +651,9 @@ pub(crate) fn uproar_set_status(
 /// Coat) gets a `beforeTurnMove` action aimed like the move.
 pub(crate) fn before_turn_action(action: &Action) -> Option<Action> {
     let ActionKind::Move { move_id, target_loc, .. } = action.kind else { return None };
+    if !own::has(move_id, own::QUEUE) {
+        return None;
+    }
     matches!(move_id, ids::COUNTER | ids::MIRROR_COAT)
         .then(|| Action::new(ActionKind::BeforeTurnMove { move_id, target_loc }, action.mon))
 }
@@ -659,6 +662,9 @@ pub(crate) fn before_turn_action(action: &Action) -> Option<Action> {
 /// Beak Blast, Chilly Reception) gets a `priorityChargeMove` action.
 pub(crate) fn priority_charge_action(action: &Action) -> Option<Action> {
     let ActionKind::Move { move_id, .. } = action.kind else { return None };
+    if !own::has(move_id, own::QUEUE) {
+        return None;
+    }
     matches!(move_id, ids::FOCUS_PUNCH | ids::BEAK_BLAST | ids::CHILLY_RECEPTION)
         .then(|| Action::new(ActionKind::PriorityChargeMove { move_id, target_loc: 0 }, action.mon))
 }

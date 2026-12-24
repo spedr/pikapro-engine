@@ -633,7 +633,7 @@ pub(crate) fn calls_moves(dex: &pikapro_data::Dex, move_id: MoveId) -> bool {
 }
 
 /// Status moves whose effect this module implements beyond their data.
-pub(crate) fn handles(move_id: MoveId) -> bool {
+pub(crate) const fn handles(move_id: MoveId) -> bool {
     matches!(
         move_id,
         ids::AFTER_YOU
@@ -765,7 +765,7 @@ pub(crate) fn try_hit(battle: &mut Battle, target: Position, user: Position, mov
 }
 
 /// Moves whose `onHit` is ported here.
-pub(crate) fn handles_hit(move_id: MoveId) -> bool {
+pub(crate) const fn handles_hit(move_id: MoveId) -> bool {
     matches!(
         move_id,
         ids::AFTER_YOU
@@ -1278,8 +1278,8 @@ pub(crate) fn deals_damage(user: Position, target: Position, move_id: MoveId, da
 /// Moves with a `self` effect the data does not show (Baton Pass's, Burn
 /// Up's and Double Shock's `self.onHit`): a failure is then not reported
 /// by `runMoveEffects`.
-pub(crate) fn has_self(move_id: MoveId) -> bool {
-    move_id == ids::BATON_PASS || super::manipulation::has_self_on_hit(move_id)
+pub(crate) const fn has_self(move_id: MoveId) -> bool {
+    matches!(move_id, ids::BATON_PASS) || super::manipulation::has_self_on_hit(move_id)
 }
 
 // ---------------------------------------------------------------------

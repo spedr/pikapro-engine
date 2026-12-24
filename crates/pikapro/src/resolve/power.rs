@@ -42,7 +42,7 @@ use super::manipulation;
 use super::queue::MonRef;
 use super::status::poisoned;
 use super::targeting;
-use super::{DamageSource, actor, apply_damage, boosts, field};
+use super::{DamageSource, actor, apply_damage, boosts, field, own};
 use crate::battle::Battle;
 use crate::event::{BattleEvent, FailNote};
 use crate::format::Mechanics;
@@ -108,8 +108,8 @@ pub(crate) fn attacker_bit(side: SideId, id: u8) -> u16 {
 }
 
 /// Status moves whose callbacks this module implements.
-pub(crate) fn handles(move_id: MoveId) -> bool {
-    move_id == ids::GROWTH
+pub(crate) const fn handles(move_id: MoveId) -> bool {
+    matches!(move_id, ids::GROWTH)
 }
 
 // ---------------------------------------------------------------------------
@@ -611,7 +611,7 @@ pub(crate) fn damage_callback(battle: &Battle, user: Position, target: Position,
 }
 
 /// `willCrit: true`: the move always crits and skips the crit roll.
-pub(crate) fn will_crit(move_id: MoveId) -> bool {
+pub(crate) const fn will_crit(move_id: MoveId) -> bool {
     matches!(
         move_id,
         ids::FLOWER_TRICK | ids::FROST_BREATH | ids::SURGING_STRIKES | ids::WICKED_BLOW | ids::STORM_THROW
@@ -620,22 +620,22 @@ pub(crate) fn will_crit(move_id: MoveId) -> bool {
 
 /// `overrideOffensivePokemon: 'target'` (Foul Play): the target's attacking
 /// stat and stages.
-pub(crate) fn uses_target_attack(move_id: MoveId) -> bool {
-    move_id == ids::FOUL_PLAY
+pub(crate) const fn uses_target_attack(move_id: MoveId) -> bool {
+    matches!(move_id, ids::FOUL_PLAY)
 }
 
 /// `overrideOffensiveStat` (Body Press: Defense).
-pub(crate) fn offensive_stat(move_id: MoveId) -> Option<Stat> {
-    (move_id == ids::BODY_PRESS).then_some(Stat::Def)
+pub(crate) const fn offensive_stat(move_id: MoveId) -> Option<Stat> {
+    if matches!(move_id, ids::BODY_PRESS) { Some(Stat::Def) } else { None }
 }
 
 /// `overrideDefensiveStat` (Psyshock, Psystrike, Secret Sword: Defense).
-pub(crate) fn defensive_stat(move_id: MoveId) -> Option<Stat> {
-    matches!(move_id, ids::PSYSHOCK | ids::PSYSTRIKE | ids::SECRET_SWORD).then_some(Stat::Def)
+pub(crate) const fn defensive_stat(move_id: MoveId) -> Option<Stat> {
+    if matches!(move_id, ids::PSYSHOCK | ids::PSYSTRIKE | ids::SECRET_SWORD) { Some(Stat::Def) } else { None }
 }
 
 /// `ignoreDefensive: true`: the target's defensive stages are ignored.
-pub(crate) fn ignores_defensive(move_id: MoveId) -> bool {
+pub(crate) const fn ignores_defensive(move_id: MoveId) -> bool {
     matches!(move_id, ids::DARKEST_LARIAT | ids::SACRED_SWORD)
 }
 
@@ -698,7 +698,7 @@ pub(crate) fn own_base_power_spec(move_id: MoveId) -> Option<super::events::Spec
 /// [`on_base_power`] (with `itemmoves::on_base_power`) and
 /// `multiturn::own_base_power` implement, which are the moves whose dex
 /// data lists the callback (`a_move_has_an_own_base_power_handler_when_its_data_says_so`).
-const fn has_own_base_power(move_id: MoveId) -> bool {
+pub(crate) const fn has_own_base_power(move_id: MoveId) -> bool {
     matches!(
         move_id,
         ids::BARB_BARRAGE
@@ -741,8 +741,8 @@ pub(crate) fn own_base_power(battle: &mut Battle, ev: &mut EventCtx<'_>, _: &Han
 }
 
 /// Whether Facade ignores the burn's halving (Gen 6+).
-pub(crate) fn ignores_burn(move_id: MoveId) -> bool {
-    move_id == ids::FACADE
+pub(crate) const fn ignores_burn(move_id: MoveId) -> bool {
+    matches!(move_id, ids::FACADE)
 }
 
 // ---------------------------------------------------------------------------
@@ -894,10 +894,12 @@ pub(crate) fn after_use_move(
     target: Option<Position>,
     hit: bool,
 ) -> bool {
+    let own = own::has(move_id, own::AFTER_USE);
     let hp_before = battle.state.at(user).map_or(0, |m| m.hp);
     if hit {
         // `selfBoost`: `moveHit(pokemon, pokemon, move, move.selfBoost, false, true)`.
         let self_boost = match move_id {
+            _ if !own => None,
             ids::CLANGING_SCALES => Some(StatBoosts::new([0, -1, 0, 0, 0, 0, 0])),
             ids::SCALE_SHOT => Some(StatBoosts::new([0, -1, 0, 0, 1, 0, 0])),
             _ => None,
@@ -906,7 +908,9 @@ pub(crate) fn after_use_move(
             boosts::boost(battle, user, b, Some(user), false, true);
         }
     } else {
-        move_fail(battle, user, move_id, data);
+        if own {
+            move_fail(battle, user, move_id, data);
+        }
         if target != Some(user) && data.category != MoveCategory::Status {
             super::moves::emergency_exit(battle, user, Some(user), hp_before);
         }
@@ -920,6 +924,7 @@ pub(crate) fn after_use_move(
     }
     let hp_before = battle.state.at(user).map_or(0, |m| m.hp);
     match move_id {
+        _ if !own => {}
         ids::FELL_STINGER => {
             if target.is_none_or(|t| battle.state.side(t.side).team[t.slot as usize].is_fainted()) {
                 boosts::boost(battle, user, StatBoosts::new([3, 0, 0, 0, 0, 0, 0]), Some(user), false, false);

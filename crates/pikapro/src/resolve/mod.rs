@@ -63,6 +63,9 @@ pub(crate) mod manipulation;
 // Action order, targeting, move calling.
 mod order;
 
+// Which moves have code of their own at each step.
+mod own;
+
 // Abilities and items: the event framework and the dispatch modules.
 pub(crate) mod abilities;
 pub(crate) mod events;

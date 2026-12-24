@@ -26,7 +26,7 @@ const HAZARDS: [SideCondition; 4] =
     [SideCondition::Spikes, SideCondition::ToxicSpikes, SideCondition::StealthRock, SideCondition::StickyWeb];
 
 /// Status moves implemented here beyond their data.
-pub(crate) fn handles(move_id: MoveId) -> bool {
+pub(crate) const fn handles(move_id: MoveId) -> bool {
     matches!(move_id, ids::STEALTH_ROCK | ids::SPIKES | ids::TOXIC_SPIKES | ids::STICKY_WEB | ids::DEFOG | ids::TIDY_UP)
 }
 

@@ -38,8 +38,8 @@ use crate::state::{MAX_ACTIVE, MAX_TEAM, Position, SideId, Status, SwitchFlag, V
 use crate::util::StackVec;
 
 /// Status moves this module implements (their callbacks are ported here).
-pub(crate) fn handles(move_id: MoveId) -> bool {
-    move_id == ids::TELEPORT || move_id == ids::PARTING_SHOT
+pub(crate) const fn handles(move_id: MoveId) -> bool {
+    matches!(move_id, ids::TELEPORT | ids::PARTING_SHOT)
 }
 
 /// The move's `onTry`. Teleport fails when nothing can come in.

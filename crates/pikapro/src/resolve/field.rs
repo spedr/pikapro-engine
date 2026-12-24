@@ -59,35 +59,34 @@ use crate::util::StackVec;
 
 /// Moves whose effect this module implements (their conditions and
 /// callbacks).
-pub(crate) fn handles(move_id: MoveId) -> bool {
-    [
-        ids::SUNNY_DAY,
-        ids::RAIN_DANCE,
-        ids::SANDSTORM,
-        ids::SNOWSCAPE,
-        ids::ELECTRIC_TERRAIN,
-        ids::GRASSY_TERRAIN,
-        ids::MISTY_TERRAIN,
-        ids::PSYCHIC_TERRAIN,
-        ids::TRICK_ROOM,
-        ids::TAILWIND,
-        ids::REFLECT,
-        ids::LIGHT_SCREEN,
-        ids::AURORA_VEIL,
-        ids::SAFEGUARD,
-        ids::MIST,
-        ids::GRAVITY,
-        ids::MAGIC_ROOM,
-        ids::WONDER_ROOM,
-        ids::HAZE,
-        ids::WIDE_GUARD,
-        ids::QUICK_GUARD,
-        ids::MAGNETIC_FLUX,
-        ids::HAPPY_HOUR,
-        ids::COURT_CHANGE,
-    ]
-    .contains(&move_id)
-        || hazards::handles(move_id)
+pub(crate) const fn handles(move_id: MoveId) -> bool {
+    matches!(
+        move_id,
+        ids::SUNNY_DAY
+            | ids::RAIN_DANCE
+            | ids::SANDSTORM
+            | ids::SNOWSCAPE
+            | ids::ELECTRIC_TERRAIN
+            | ids::GRASSY_TERRAIN
+            | ids::MISTY_TERRAIN
+            | ids::PSYCHIC_TERRAIN
+            | ids::TRICK_ROOM
+            | ids::TAILWIND
+            | ids::REFLECT
+            | ids::LIGHT_SCREEN
+            | ids::AURORA_VEIL
+            | ids::SAFEGUARD
+            | ids::MIST
+            | ids::GRAVITY
+            | ids::MAGIC_ROOM
+            | ids::WONDER_ROOM
+            | ids::HAZE
+            | ids::WIDE_GUARD
+            | ids::QUICK_GUARD
+            | ids::MAGNETIC_FLUX
+            | ids::HAPPY_HOUR
+            | ids::COURT_CHANGE
+    ) || hazards::handles(move_id)
         || slots::handles(move_id)
 }
 
