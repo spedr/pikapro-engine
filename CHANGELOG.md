@@ -71,7 +71,7 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
 
 - `Battle::restart` starts a new battle in the place of another one, in the
   same format: what `Battle::new` returns, without allocating or copying
-  the 8 KB battle. For loops that play one battle after another.
+  the 6 KB battle. For loops that play one battle after another.
 - `Battle::write_active_request` is `Battle::active_request` written where
   the caller keeps it.
 - `PublicTracker::warm`, `OwnOverlay::warm` and `OwnTeam::warm` do for a
@@ -101,6 +101,19 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
 - Champions validation: Greninja-Bond and Tatsugiri-Stretchy use their
   base species' learnsets, and Greninja-Bond is no longer event-only, so
   a team with either may validate differently.
+- Faster, with the same results, events and random draws (measured on a
+  shared 4-core x86-64 VM against the last commit before, plain builds;
+  between PGO builds one-thread steps gain as much, whole battles a little
+  less: 38–51%):
+  - `VecEnv` steps from Python, both players observed: 57–86% more a
+    second in `championsvgc` and 48–96% in `gen9singles` on one thread,
+    48–75% on four. A thousand battles and more gain the most: one that has
+    left the CPU's caches is read ahead of its step.
+  - Whole battles without a view: 38–53% more a second, by format.
+    `Battle::new` and `Battle::fork` take almost a quarter less time.
+  - The Python package runs large `VecEnv` steps on threads that last,
+    instead of starting threads in each step. They come from `rayon-core`,
+    a new dependency of pikapro-py only (MIT or Apache-2.0).
 
 ## 0.3.0 (2026-12-02)
 

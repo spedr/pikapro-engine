@@ -114,7 +114,7 @@ from the state, and the encoders in `pikapro-rl` read only that view.
 - **No heap in state.** Teams, move slots and action lists are fixed-capacity
   inline `StackVec`s, and `BattleState` is `Copy`.
 - **Volatile data belongs to the slots.** The order, durations and data of
-  the volatiles (232 bytes) are `SideState::volatile_counters`, one per
+  the volatiles (230 bytes) are `SideState::volatile_counters`, one per
   active slot: a Pokémon off the field has none. A switch out resets them
   and Ally Switch swaps them with the team positions.
 - **Compact IDs.** Species, moves, abilities and items are `u16` indices into
@@ -128,6 +128,31 @@ from the state, and the encoders in `pikapro-rl` read only that view.
   `Battle::fork(seed)` clones with a new RNG stream.
 - **Legal actions once per request.** They are computed when a request is
   issued and cached on the `Battle`.
+- **Work is skipped when nothing asks for it, and checked in debug builds.**
+  Most hooks and events of a turn have no taker. An event nothing on the field
+  handles is told from masks (`MasksMemo` in `resolve/events.rs`) and draws
+  only what its sort would; `resolve/own.rs` has, per move, the steps the move
+  has code for; `nothing_in_the_way` asks once what five steps before a hit
+  would each ask every target. For shortcuts like these, debug builds also
+  take the long way on a copy and compare. Keep that for every new one: it has
+  caught a real parity bug.
+- **Hard-to-predict tests are arithmetic.** Which Pokémon is faster, how many
+  tie or which slots are filled is close to a coin flip, and a wrong guess
+  costs as much as 50 instructions. Sorts give each entry its rank, flags come
+  from tables, and draws nobody reads go through `BattleRng::skip_if`. The
+  compiler turns some of this back into branches; `core::hint::black_box` on
+  the mask stops it, and the comments say where.
+- **Small structs are written where they are read.** A struct written field by
+  field and copied at once stalls the CPU until the writes reach the cache.
+  Small results are returned in a register (`Relay`, `ActionSpeed`), larger
+  ones written into the caller's place.
+- **Battles are read ahead when they outgrow the caches.** `VecEnv` reads one
+  field of each cache line of the next battle (`warm`) before its step, so the
+  misses overlap. A new field on a line of its own belongs in `warm`.
+- **Threads own their shards.** Each thread of the pool runs its own battles
+  and steals only once it runs out (`Claims` in `pikapro-rl/src/pool.rs`), so
+  a battle stays in one core's cache. The Python package runs large steps on
+  threads that last (`StepThreads`).
 
 ## Data
 

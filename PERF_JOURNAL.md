@@ -38,9 +38,114 @@ size. No hardware counters (`perf` can't be installed, and the VM has no PMU).
 
   The same binary against itself gives `best` within 0.5% up to n = 128, and
   within 2.5% at n = 1024 (4 s per binary).
+- **Where the time goes**, without hardware counters: a small preloaded library
+  that samples the instruction pointer every 97 us (see 21), callgrind with
+  branch and cache simulation, a branch model calibrated against this CPU
+  (see 38), and valgrind's `lackey` for a map of the lines a step touches (see 55).
 - Workloads: `env/F:T:N` is `VecEnv::step` with both players external and
   observed, `N` battles, `T` threads, replayed mask-legal actions; `battle/F`
   is `pikapro_bench::play` with the sample teams, `sets/F` with `set_teams`.
+
+## Result: main (`bd86e07`) against the code of `74826a9`
+
+**Python package** (`pikapro.rl.VecEnv`, plain wheels, both players observed,
+`basic` observation, random actions, the sample teams; steps a second, medians;
+pairs taking turns on the same seeds):
+
+| format | n | threads | main | branch | med [quartiles] | wins |
+|---|--:|--:|--:|--:|--:|--:|
+| championsvgc | 64 | 1 | 120,615 | 199,136 | +66.1% [+61.8, +68.6] | 141/141 |
+| championsvgc | 256 | 1 | 115,776 | 182,539 | +57.2% [+51.1, +65.8] | 130/130 |
+| championsvgc | 1024 | 1 | 87,947 | 163,182 | +85.9% [+77.2, +100.3] | 116/116 |
+| championsvgc | 64 | 4 | 264,141 | 385,943 | +47.7% [+40.8, +54.9] | 299/299 |
+| championsvgc | 256 | 4 | 297,708 | 494,458 | +67.8% [+57.4, +79.2] | 348/348 |
+| championsvgc | 1024 | 4 | 267,429 | 453,157 | +74.4% [+55.7, +93.1] | 353/353 |
+| championsvgc | 4096 | 4 | 294,432 | 516,525 | +74.5% [+61.0, +84.1] | 646/646 |
+| gen9singles | 64 | 1 | 195,499 | 291,282 | +47.8% [+43.6, +52.6] | 208/211 |
+| gen9singles | 1024 | 1 | 116,702 | 228,821 | +96.4% [+84.0, +118.6] | 161/161 |
+| gen9singles | 1024 | 4 | 482,636 | 826,349 | +67.2% [+40.4, +99.0] | 611/611 |
+
+**Rust, plain builds** (workloads as above; the 4-thread ones on the Python
+package's lasting threads), and **PGO against PGO** (with the threads
+`EnvConfig::new` starts):
+
+| workload | threads | plain: best | plain: med [quartiles] | wins | PGO: med [quartiles] |
+|---|--:|--:|--:|--:|--:|
+| VecEnv championsvgc, n = 16 | 1 | +67.4% | +67.3% [+52.9, +83.3] | 306/308 | +68.1% [+63.5, +73.9] |
+| VecEnv championsvgc, n = 256 | 1 | +68.2% | +64.3% [+61.0, +66.3] | 83/83 | |
+| VecEnv championsvgc, n = 1024 | 1 | +101.8% | +83.9% [+75.2, +92.3] | 58/58 | +88.2% [+79.6, +105.0] |
+| VecEnv gen9singles, n = 16 | 1 | +47.2% | +46.8% [+42.4, +50.8] | 1180/1199 | +46.4% [+34.1, +58.7] |
+| VecEnv gen9singles, n = 1024 | 1 | +101.8% | +84.0% [+53.0, +104.0] | 47/47 | |
+| VecEnv championsvgc, n = 16 | 4 | +47.2% | +45.7% [+42.5, +48.9] | 642/660 | |
+| VecEnv championsvgc, n = 256 | 4 | +72.8% | +57.5% [+55.1, +62.8] | 96/96 | |
+| VecEnv championsvgc, n = 1024 | 4 | +82.8% | +78.1% [+70.4, +88.7] | 91/91 | +57.1% [+46.5, +66.1] |
+| VecEnv championsvgc, n = 4096 | 4 | +81.2% | +65.0% [+60.1, +73.7] | 134/134 | |
+| VecEnv gen9singles, n = 1024 | 4 | +68.6% | +54.4% [+43.6, +68.6] | 90/90 | |
+| battle/championsvgc | 1 | +54.6% | +53.4% [+39.2, +72.1] | 126/126 | +51.5% [+41.7, +61.7] |
+| battle/gen9vgc | 1 | +48.4% | +45.8% [+34.2, +59.8] | 267/273 | |
+| battle/gen9ou | 1 | +46.4% | +46.5% [+35.8, +53.9] | 147/154 | +38.1% [+28.3, +45.8] |
+| battle/gen9doubles | 1 | +49.9% | +46.7% [+37.1, +57.6] | 154/159 | |
+| battle/gen9singles | 1 | +39.3% | +38.1% [+32.4, +44.1] | 123/127 | |
+| battle-sets/championsvgc | 1 | +43.7% | +44.2% [+33.2, +62.1] | 134/138 | +37.9% [+33.0, +41.6] |
+| battle-events/championsvgc | 1 | +54.1% | +51.6% [+40.8, +66.6] | 102/104 | |
+| `Battle::new` championsvgc | 1 | +29.7% | +29.5% [+19.4, +39.4] | 978/1106 | +33.4% [+29.5, +37.9] |
+| `Battle::fork` championsvgc | 1 | +31.2% | +29.0% [+17.7, +40.1] | 462/509 | +32.4% [+28.9, +39.6] |
+
+**Instructions** (`cargo bench-insns check`, Ubuntu 24.04, so not comparable with
+`benches/insns-baseline.txt`):
+
+| workload | main | branch | change |
+|---|--:|--:|--:|
+| battle/championsvgc | 384,428,185 | 314,365,589 | -18.23% |
+| battle/gen9vgc | 343,828,031 | 285,668,606 | -16.92% |
+| battle/gen9ou | 791,413,021 | 622,826,903 | -21.30% |
+| battle/gen9doubles | 606,960,932 | 502,122,683 | -17.27% |
+| battle/gen9singles | 979,802,645 | 796,865,760 | -18.67% |
+| battle-events/championsvgc | 198,193,222 | 163,022,933 | -17.75% |
+| battle-sets/championsvgc | 251,681,732 | 211,649,077 | -15.91% |
+| fork/championsvgc | 10,605,685 | 7,888,283 | -25.62% |
+| legal/championsvgc | 2,699,135 | 2,209,990 | -18.12% |
+| legal/gen9vgc | 2,907,945 | 2,195,080 | -24.51% |
+| legal/gen9ou | 2,116,915 | 1,573,900 | -25.65% |
+| legal/gen9doubles | 3,376,845 | 2,456,100 | -27.27% |
+| legal/gen9singles | 2,020,755 | 1,453,700 | -28.06% |
+| request/championsvgc | 10,294,221 | 10,025,824 | -2.61% |
+| render/omniscient | 9,921,016 | 9,921,462 | +0.00% |
+| render/p1 | 9,944,893 | 9,945,339 | +0.00% |
+| render/spectator | 9,811,932 | 9,812,378 | +0.00% |
+| view/championsvgc | 3,296,995 | 3,268,622 | -0.86% |
+| encode-basic/championsvgc | 2,449,411 | 1,665,813 | -31.99% |
+| vec-env/championsvgc | 285,333,120 | 230,125,508 | -19.35% |
+| vec-env/gen9singles | 174,371,848 | 141,198,366 | -19.02% |
+| vec-env-actions/championsvgc | 288,214,077 | 225,725,420 | -21.68% |
+| overlay/championsvgc | 7,561,532 | 4,976,662 | -34.18% |
+| construct/championsvgc | 3,389,758 | 2,817,956 | -16.87% |
+| construct/gen9vgc | 3,234,758 | 2,682,956 | -17.06% |
+| construct/gen9ou | 3,297,358 | 2,769,956 | -15.99% |
+| construct/gen9doubles | 7,601,368 | 6,772,551 | -10.90% |
+| construct/gen9singles | 5,099,063 | 4,457,846 | -12.58% |
+| import/championsvgc | 23,927,346 | 24,004,111 | +0.32% |
+
+## Checks on the final code (`74826a9`; only text changed after it)
+
+- rustfmt, clippy, the dependency rule, notices, docs: clean.
+- Rust: 769 tests passed, 0 failed, 1 ignored (golden replays, determinism and doc
+  tests among them). No fixture, digest or tolerance was changed.
+- Python, editable build and released wheel: 683 passed, 21 skipped, 1 failed each:
+  `test_a_redirect_never_sends_the_token_in_clear_to_another_machine`, which fails
+  on main too in this sandbox (its proxy). Skipped: tests that need torch,
+  stable_baselines3 or poke_env, and those against a real Showdown server.
+- Live Showdown conformance (`tools/showdown-oracle`): 60 battles in each of
+  championsvgc, championsbss, gen9singles, gen9doubles, gen9vgc and gen9ou, 46,590
+  choice probes, the view and the channel checks: 0 failed.
+- 300 battles in each of several formats, every event and list of legal actions
+  hashed: the same as main's.
+
+**Not possible here, to be run by the maintainer:** `cargo bench-insns update` on
+Ubuntu 22.04 (every improved workload is outside the baseline's 2%), timings on
+Apple Silicon and ARM64 (nothing here was measured on either), PGO wheels from
+Python (`tools/pgo_wheel.py`), `docs/python/gen_api.py --check`, and
+`pytest --real-showdown`.
 
 ## Profile of the starting commit (championsvgc, both players observed)
 
@@ -62,7 +167,63 @@ Best-case ns per battle step, 1 thread, by phase:
 - The turn loop misses the L1 instruction cache about 2,000 times per step
   (240 KB of code run by 100 battles, 131 KB of it hot).
 
-## Ranked ideas
+## Profile of the last commit (championsvgc, both players observed)
+
+Best-case ns per battle step, 1 thread, by phase, both binaries in one run:
+
+|    n | | engine | view | overlay | encode | masks | other | total |
+|-----:|-|-------:|-----:|--------:|-------:|------:|------:|------:|
+|   16 | main | 4656 | 476 | 364 | 1217 | 158 | 162 | 7033 |
+|   16 | branch | 2911 | 380 | 206 | 597 | 100 | 114 | 4307 |
+| 1024 | main | 7063 | 890 | 657 | 2842 | 211 | 98 | 11761 |
+| 1024 | branch | 3337 | 456 | 229 | 528 | 182 | 61 | 4793 |
+
+(At n = 1024 the read-ahead is in the total only by what it takes, 28.8% of the
+time: 15.1% reads the observation rows, 9.5% the battle.)
+
+Time by function (sampled every 97 us):
+
+- n = 16: the encoder 10.7% (16.7% in gen9singles), `memset` and `memcpy` 5.9%,
+  `run_queue` 5.7%, `each_update` 3.5%, `spread_move_hit` 3.2%, the tracker's
+  `apply` 3.1%, `use_move` 2.8%, the queue's refresh 2.4%, then nothing above
+  2.4%. No line of this project's code takes more than 1.3%.
+- battle/championsvgc: `run_queue` 8.2%, `each_update` 6.2%, `spread_move_hit`
+  5.1%, `use_move` 4.1%, the queue's refresh 4.0%, `resolve_action_parts` 3.8%.
+
+What it is made of: an IPC near 3, some 56 mispredicted branches a step (119
+before idea 38, 56 after 43; spread thin; by a branch model calibrated on this
+CPU), 8% of the time
+on instructions right after a load (3.4% on wide loads).
+
+**What was looked at and not tried, each worth half a percent or less by its
+share of the profile:** an accuracy step with one event mask (0.4% of the
+instructions), a "plain move" flag for `run_move_effects` (0.2 to 0.5%), a move's
+target stored resolved (0.25%), one copy less of `MoveData` (0.4%), the two side
+rows of an observation written once for both players (0.3%; nothing else in the two
+observations is the same), teams prepared for `set_teams` (0.8% of
+battle-sets only).
+
+**What would need a decision:** see "Proposals" below.
+
+## Proposals (measured, not made)
+
+- **`unsafe` in the pool** (own lasting workers that borrow the caller's buffers;
+  prototype on a scratch branch, against commit `85ab8e1`, 4 threads,
+  med (best)): n = 16 +6.5% (+15.8%), n = 64 +12.6% (+14.1%), n = 256 +14.7%
+  (+20.8%), n = 1024 +10.4% (+21.7%), n = 4096 +1.7% (+1.3%). The Python package
+  gained +8 to +12% (med) at n = 256 to 1024 without `unsafe` of its own, through
+  rayon-core (`3bc1c32`); a Rust caller can do the same by implementing
+  `StepThreads`.
+- **`unsafe` prefetch instructions** for the read-ahead: +16% at n = 1024 against
+  +13% with plain loads (prototype of 1).
+- **Observation buffers that keep their contents between steps.** `step` zeroes
+  and rewrites every row (1.5 to 1.9% of the time at n = 16), and bringing cold
+  rows in is 15% at n = 1024. A caller that gave back the same row could have only
+  what changed written.
+- **A compact observation** (bytes or `f16` instead of `f32`): the rows are half of
+  what a step brings in at large n. It changes the format trained models read.
+
+## Ranked ideas at the start
 
 | # | Idea | Expected | Risk |
 |--:|------|----------|------|
@@ -238,6 +399,76 @@ These time the Rust `VecEnv` with the package's threads and threshold, not
 calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
+
+### 58. The action masks asked place by place, without a loop over the listed moves: DROPPED
+
+`fill_slot_mask_by` (1.0% of the time at n = 16) walks the listed moves bit by
+bit, and how many there are is hard to predict. Asked instead for every action
+of a move at once (16 bytes against a table of bits, a few SSE2 instructions):
+no such branch left, but more instructions (522 to 867 a step,
+vec-env-actions/championsvgc +0.67%, vec-env/gen9singles +0.49%). Time:
+championsvgc n = 16 +0.4/+0.2% (best/med, 799 wins of 1,562), gen9singles n = 16
+-0.3/-0.5%.
+
+### 57. The refresh of the queue before a move, skipped when nothing changed: DROPPED
+
+Before each queued move the engine works out all speeds and priorities again and
+sorts (`update_speed`, the refresh, `queue::sort`: 7.3% of a battle's
+instructions, 4.5% of an environment step's), and most moves change nothing of
+that. Each queued action got two bytes, worked out with its speed: its Pokemon's
+slot, whether its priority is fixed, and with which foes standing its target is
+drawn. While every action is known and has its Pokemon's speed, only the draws
+and the shuffles of tied actions are left. The full refresh then runs 0.25 times
+a turn, not 3.5. Debug builds ran it on a copy each time and compared; all tests
+passed.
+
+Instructions: battle/championsvgc -1.61%, battle/gen9ou -1.15%,
+vec-env-actions/championsvgc -1.00%, vec-env/gen9singles -0.21%. Time (best/med,
+two runs): battle/championsvgc +0.3/+1.0% and +0.3/-0.0%, championsvgc n = 16
++0.2/-0.4% and +0.3/+0.7%, battle/gen9ou +0.8/-0.1%, gen9singles n = 16
+-0.3/-0.2%. Not worth 150 lines.
+
+Learned, for the third time (47, 52): what a skip saves here is well predicted
+and overlaps with other work, at an IPC near 3. Two earlier versions kept the
+facts in the queue instead of in the actions and cost more than they saved.
+
+### 56. `PokemonState` in the order of use: DROPPED
+
+A step reads about 5 cache lines of each of the 8 Pokemon in play, benched ones
+too, because the compiler sorts the fields by alignment. With `repr(C)` and the
+fields sorted by how often a step reads them (counted with valgrind's `lackey`),
+what every step reads of a benched Pokemon is in its first 89 bytes and most of
+what a turn reads in the first 128, at the same 304 bytes. The read-ahead
+then needs 3 lines of a benched Pokemon, not 5. Instructions +0.05 to +0.14%, 7 KB
+less code. Time (best/med): championsvgc 1 thread n = 1024 -1.1/-0.7%, n = 2048
+-1.4/-0.3%, n = 16 -0.2/+0.1%; 4 threads n = 1024 +0.7/-0.2%, n = 4096 -2.7/-0.9%;
+gen9singles 1 thread n = 1024 +0.3/-0.1%, 4 threads n = 4096 +0.8/+1.3% and
++2.3/+0.8%; battle/championsvgc +0.7/+0.6%, battle/gen9ou +0.2/+0.4%. That fits
+the cost of a sequential sweep (2-5 ns a line, see "Machine"): lines next to one
+that is fetched anyway cost little, so touching fewer of them saves little.
+
+### 55. The read-ahead completed: DROPPED
+
+At n = 1024 the read-ahead is 28.8% of the time (15.1% the observation rows, 9.5%
+the battle, the rest the view). A map of every access of 901 real steps
+(valgrind `lackey`, grouped by field) showed that a step uses 132 lines of its
+10,448-byte `Env`, the read-ahead brings 128 of the right ones in and misses 9.7;
+5.2 it brings in for nothing. `Env` aligned to 64 bytes fixes which field is on
+which line; with five more fields read, 2.4 lines are missed. Time (best/med),
+aligned only and with the fields too: championsvgc 1 thread n = 1024 -0.4/-0.1%
+and +0.3/+0.2%; n = 2048 +0.7/-0.5% and +2.0/+0.8%, again +0.0/+0.1%; 4 threads
+n = 1024 +12.4/+0.4% and +6.2/-0.3% (the best times are noise there), n = 4096
+-0.8/-1.7% and -0.8/-0.4%. (Not measured, but likely: the lines it missed are
+next to ones it reads, and the hardware fetches those by itself.)
+
+### 54. The second `Update` around the end of the hit loop, skipped: DROPPED
+
+Two `eachEvent('Update')` run around the end of the hit loop; when the first did
+nothing at all (no handler, no draw) and no faint or recoil came between, the
+second does nothing either. Instructions: battle/championsvgc -0.38%,
+battle/gen9ou -0.10%, vec-env-actions/championsvgc -0.22%, vec-env/gen9singles
+-0.11%. Time (best/med): championsvgc n = 16 +0.0/+0.2%, battle/championsvgc
+-0.0/+0.6%, battle/gen9ou -0.7/-1.0%, gen9singles n = 16 -0.4/-0.1%.
 
 ### 53. One question for five hit steps: KEPT
 
