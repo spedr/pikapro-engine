@@ -239,6 +239,47 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 14. Moves without work the compiler hoisted for rare ones: KEPT
+
+A profile by instruction address (runs of straight-line code, with how often
+each ran) shows costs that no source line explains. Three were large:
+
+- `begin_move_action` cleared `prankster_boosted` on all 12 Pokemon; the
+  loop, of stride 544 bytes, compiled to a vectorised one of 300
+  instructions. It now finds the one that has it (about 517 instructions per
+  step less).
+- `spread_move_hit` was inlined in the hit loop, so that everything in it that
+  is the same for every hit (addresses, mostly) was worked out before the
+  first: about 300 instructions per move, and most moves hit once. No longer
+  inlined (527 per step less).
+- `data` was either the dex's or a changed copy (Fling, Parental Bond), so
+  that each field's address was computed from whichever it was, on every
+  move. The copies now go to the rest of the pipeline as an argument
+  (178 per step less).
+
+Instructions, against main before and after: battle/championsvgc -1.56% to
+-4.27%, gen9ou -2.54% to -4.86%, gen9doubles -1.69% to -3.85%,
+battle-sets/championsvgc -1.30% to -3.50%, vec-env-actions/championsvgc -11.56%
+to -13.20%, vec-env/championsvgc -6.60% to -8.48%, vec-env/gen9singles -8.77%
+to -9.98%. Wall clock against 13, best / median [quartiles]:
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| battle/championsvgc, 1 thread | +1.1% | +1.9% [-4.0, +9.4] | 145/229 |
+| the same, second run | +0.8% | +1.9% [-3.1, +10.2] | 146/225 |
+| battle/gen9ou, 1 thread | +1.3% | +2.1% [-5.4, +11.4] | 162/265 |
+| championsvgc, 1 thread, n = 16 | +1.1% | +1.8% [-3.3, +8.6] | 297/477 |
+| the same, second run | +1.5% | +1.4% [-2.1, +5.2] | 330/520 |
+| gen9singles, 1 thread, n = 16 | +1.8% | +0.5% [-2.5, +4.3] | 458/828 |
+| championsvgc, 1 thread, n = 1024 | +0.5% | +1.4% [-1.2, +6.9] | 66/100 |
+| championsvgc, 4 threads, n = 1024 | +1.5% | +2.1% [-2.8, +9.5] | 114/183 |
+
+Tried with it and dropped: the same for Psycho Shift's copy in
+`spread_move_hit`, three ways (the rest of the function called, called with
+the first half inlined, or a second copy of it for Psycho Shift): 0.2 to 0.9
+points worse on battles, since the helpers of a function with two callers are
+no longer inlined, or the extra call costs more than it saves.
+
 ### 13. The overlay keeps the engine's request as it is: KEPT
 
 `Battle::active_request` built an `ActiveRequest` that the view converted,

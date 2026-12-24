@@ -563,7 +563,7 @@ fn try_move_hit(battle: &mut Battle, targets: &Targets, user: Position, move_id:
 /// remaining targets before the next step.
 fn try_spread_move_hit(
     battle: &mut Battle,
-    mut targets: Targets,
+    targets: Targets,
     user: Position,
     move_id: MoveId,
     data: &MoveData,
@@ -610,18 +610,32 @@ fn try_spread_move_hit(
     }
     // Fling's `onPrepareHit` sets the move's power and
     // effects from the item.
-    let flung;
-    let data = match itemmoves::prepare_hit(battle, user, move_id, data) {
-        Ok(Some(d)) => {
-            flung = d;
-            &flung
-        }
-        Ok(None) => data,
+    match itemmoves::prepare_hit(battle, user, move_id, data) {
+        Ok(Some(flung)) => prepare_and_hit(battle, targets, user, move_id, &flung, spread),
+        Ok(None) => prepare_and_hit(battle, targets, user, move_id, data, spread),
         Err(()) => {
             fail_still(battle, user);
-            return false;
+            false
         }
-    };
+    }
+}
+
+/// The rest of [`try_spread_move_hit`] once the move's own `onPrepareHit`
+/// ran: the `PrepareHit` event, then the hit steps.
+///
+/// This and [`hit_steps`] take the move's data as an argument, rather than
+/// going on with either the dex's or a changed copy: from there on the
+/// compiler would work out the address of each field of the one in use, on
+/// every move, for copies that Fling and Parental Bond alone make.
+#[inline(always)]
+fn prepare_and_hit(
+    battle: &mut Battle,
+    targets: Targets,
+    user: Position,
+    move_id: MoveId,
+    data: &MoveData,
+    spread: bool,
+) -> bool {
     // A pledge waiting for its ally's ends without failing (`null`).
     if !field::prepare_hit(battle, user, move_id) {
         return false;
@@ -635,13 +649,25 @@ fn try_spread_move_hit(
         return false;
     }
     // Parental Bond's `move.multihit = 2`.
-    let parental_bond;
-    let data = if battle.move_state.parental_bond {
-        parental_bond = MoveData { multihit: Some((2, 2)), ..*data };
-        &parental_bond
+    if battle.move_state.parental_bond {
+        let data = MoveData { multihit: Some((2, 2)), ..*data };
+        hit_steps(battle, targets, user, move_id, &data, spread)
     } else {
-        data
-    };
+        hit_steps(battle, targets, user, move_id, data, spread)
+    }
+}
+
+/// The hit steps of `trySpreadMoveHit`, each over all remaining targets
+/// before the next.
+#[inline(never)]
+fn hit_steps(
+    battle: &mut Battle,
+    mut targets: Targets,
+    user: Position,
+    move_id: MoveId,
+    data: &MoveData,
+    spread: bool,
+) -> bool {
     // Status moves go through the pipeline when their data describes them
     // fully or a module implements them.
     if data.category == MoveCategory::Status
@@ -1158,6 +1184,11 @@ fn deduct_pressure_pp(
 /// (the `[damage, targets]` it returns, Showdown's `moveDamage` and
 /// `targetsCopy`): a failed move's own `TryHit` keeps every target, with
 /// no damage; any other failure leaves none.
+///
+/// Never inlined: in the hit loop, everything here that is the same for
+/// every hit (addresses, for the most part, of what rare moves need) would
+/// be worked out before the first one, and most moves hit once.
+#[inline(never)]
 #[expect(clippy::too_many_arguments, reason = "mirrors spreadMoveHit's inputs")]
 fn spread_move_hit(
     battle: &mut Battle,

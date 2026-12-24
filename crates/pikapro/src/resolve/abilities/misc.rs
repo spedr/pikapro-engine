@@ -443,8 +443,10 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
 pub(crate) fn begin_move_action(battle: &mut Battle, user: Position, move_id: MoveId) {
     let boosted = battle.format.dex.moves.get(move_id.0 as usize).is_some_and(|d| d.category == MoveCategory::Status)
         && has_ability(battle, user, a::PRANKSTER);
+    // At most one Pokémon has it. (Found, not stored to all of them: that
+    // loop compiled to a vectorised one of 300 instructions.)
     for side in crate::state::SideId::BOTH {
-        for mon in battle.state.side_mut(side).team.iter_mut() {
+        if let Some(mon) = battle.state.side_mut(side).team.iter_mut().find(|m| m.prankster_boosted) {
             mon.prankster_boosted = false;
         }
     }
