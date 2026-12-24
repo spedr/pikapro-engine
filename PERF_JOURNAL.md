@@ -239,6 +239,30 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 15. A quiet event compares only the inputs it depends on: KEPT
+
+Whether anything handles an event is told from the memo's masks, after
+comparing all their inputs (ability, item, status, volatiles) of the target,
+or, for `eachEvent('Update')` after every hit and action, of all four active
+Pokemon: 22 instructions each. For one event known at compile time most of
+that doesn't matter: the volatiles and statuses that handle it are constants
+(usually none), so it is enough that the ability and item are the mask's.
+Debug builds compare each answer with fresh masks, as before.
+
+Instructions, against main before and after: battle/championsvgc -4.27% to
+-5.75%, gen9ou -4.86% to -5.90%, vec-env-actions/championsvgc -13.20% to
+-14.12%, vec-env/gen9singles -9.98% to -10.94%. Wall clock against 14, 1
+thread, two runs, median [quartiles]: battle/championsvgc +0.5% [-7.5, +6.2]
+and +0.7% [-7.8, +8.4], battle/gen9ou +1.9% [-5.4, +13.1] and +1.3% [-2.5,
++6.3] (355 wins of 551), championsvgc n = 16 +0.5% and +0.9%, gen9singles
+n = 16 +1.3% (511 of 862), 4 threads n = 1024 +0.5% (92 of 161). Every median
+is a gain, none clear of the spread.
+
+Learned: `iter().all(|x| ...)` over the active Pokemon compiled its closure
+out of line, where the event is no constant (+2 points instead of -1.5); a
+loop over positions costs 38 instructions a Pokemon for the addresses alone.
+Looking at the slots by constant index is what pays.
+
 ### 14. Moves without work the compiler hoisted for rare ones: KEPT
 
 A profile by instruction address (runs of straight-line code, with how often

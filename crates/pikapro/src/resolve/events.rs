@@ -1217,6 +1217,12 @@ pub(crate) fn each_event_run(battle: &mut Battle, event: Event, effect: Effect, 
     if battle.order.revived_in_slot {
         return each_event_revived(battle, event, effect, order);
     }
+    // An event that only the Pokémon's own statuses, volatiles, abilities
+    // and items handle: nothing else to look at while they don't.
+    if !prefixed(event) && !has(SIDE_EVENTS | SLOT_EVENTS | FIELD_EVENTS, event) && each_quiet(battle, event) {
+        super::queue::speed_sort_by_speed_draws(order, &mut battle.rng);
+        return;
+    }
     let active = battle.format.active_per_side();
     let at = Masks::locate(battle, Target::Field, None);
     // The Pokémon (by `2 * side + slot`) that could find a handler now:
@@ -1232,7 +1238,7 @@ pub(crate) fn each_event_run(battle: &mut Battle, event: Event, effect: Effect, 
             let i = pos.side.index() * 2 + (pos.slot as usize & 1);
             let could = has(masks.mons[i] | masks.sides[pos.side.index()] | shared, event);
             debug_assert_eq!(could, masks.relevant(active, Target::Pokemon(pos), event));
-            if could && !(event == Event::Update && update_idle(battle, masks, pos)) {
+            if could && !(event == Event::Update && update_idle(battle, pos)) {
                 relevant |= 1 << i;
             }
         }
@@ -1243,6 +1249,44 @@ pub(crate) fn each_event_run(battle: &mut Battle, event: Event, effect: Effect, 
         return;
     }
     each_event_handlers(battle, event, effect, order, at, relevant);
+}
+
+/// Whether `event`, one that no side, slot or field condition handles and
+/// that has no prefixed handlers, would run no handler on any active
+/// Pokémon (or one that does nothing now, [`update_idle`]). It looks at the
+/// slots, not at `eachEvent`'s list: their places are constants. (A slot
+/// whose Pokémon fainted counts too; its volatiles are gone.)
+#[inline(always)]
+fn each_quiet(battle: &Battle, event: Event) -> bool {
+    let doubles = battle.format.active_per_side() > 1;
+    let quiet = |pos: Position, mon: &PokemonState| {
+        if active_quiet(battle, pos, mon, event) {
+            #[cfg(debug_assertions)]
+            {
+                let fresh = Masks::new(battle, Target::Field, None);
+                let mut count = Count::default();
+                collect(battle, &fresh, event, Target::Pokemon(pos), None, 0, &mut count);
+                assert_eq!(count.n, 0, "{event:?} on {pos:?} found quiet, but has handlers");
+            }
+            return true;
+        }
+        event == Event::Update && update_idle(battle, pos)
+    };
+    for side in SideId::BOTH {
+        let team = &battle.state.side(side).team;
+        if let Some(m) = team.first()
+            && !quiet(Position::new(side, 0), m)
+        {
+            return false;
+        }
+        if doubles
+            && let Some(m) = team.get(1)
+            && !quiet(Position::new(side, 1), m)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// [`each_event_run`] with a Pokémon revived in its slot: each target's
@@ -1304,30 +1348,17 @@ fn each_event_handlers(
 /// looked up again). With both an ability's and an item's the event runs
 /// (two handlers are sorted). Checked against the collected handlers in
 /// debug builds.
-fn update_idle(battle: &Battle, masks: &Masks, pos: Position) -> bool {
+fn update_idle(battle: &Battle, pos: Position) -> bool {
     const _: () = assert!(!prefixed(Event::Update));
     let side = battle.state.side(pos.side);
     let Some(mon) = side.team.get(pos.slot as usize) else { return false };
     if mon.volatiles.bits() & VOLATILES_WITH_UPDATE != 0 {
         return false;
     }
-    // The conditions' (each looked at only if some condition of its kind
-    // handles `Update`: none does, so those tests fold away). Sleep Clause
-    // Mod adds `SetStatus` to the field's mask, not to `FIELD_EVENTS`; it
-    // doesn't matter for `Update`.
-    if has(STATUS_EVENTS, Event::Update) && has(status_events(mon.status), Event::Update)
-        || has(SIDE_EVENTS | FIELD_EVENTS, Event::Update)
-            && has(masks.sides[pos.side.index()] | masks.field, Event::Update)
-    {
-        return false;
-    }
-    if has(SLOT_EVENTS, Event::Update) {
-        for &c in side.conditions.slots.get(pos.slot as usize).map_or(&[][..], |s| &s.order[..]) {
-            if has(slot_events(c), Event::Update) {
-                return false;
-            }
-        }
-    }
+    // No condition of another kind handles `Update`. (Sleep Clause Mod adds
+    // `SetStatus` to the field's mask, not to `FIELD_EVENTS`; it doesn't
+    // matter for `Update`.)
+    const _: () = assert!(!has(STATUS_EVENTS | SIDE_EVENTS | SLOT_EVENTS | FIELD_EVENTS, Event::Update));
     // Its ability's handler or its item's, not both.
     let dex = battle.format.dex;
     let by_ability = has(dex.ability(mon.ability).events.0, Event::Update);
@@ -1342,7 +1373,8 @@ fn update_idle(battle: &Battle, masks: &Masks, pos: Position) -> bool {
     #[cfg(debug_assertions)]
     {
         let mut count = Count::default();
-        collect(battle, masks, Event::Update, Target::Pokemon(pos), None, 0, &mut count);
+        let masks = Masks::new(battle, Target::Field, None);
+        collect(battle, &masks, Event::Update, Target::Pokemon(pos), None, 0, &mut count);
         let its_own =
             if by_ability { Effect::Ability(mon.ability) } else { mon.item.map_or(Effect::None, Effect::Item) };
         assert!(
@@ -2652,8 +2684,12 @@ struct MonKey {
 const _: () = assert!(VOLATILES_WITH_HANDLERS >> 64 == u64::MAX as u128);
 
 impl MonKey {
-    const NONE: MonKey =
-        MonKey { packed: MonKey::pack_of(AbilityId(0), None, &Status::None), volatiles_low: 0, volatiles_high: 0 };
+    /// No Pokémon's key (no ability has the id `u16::MAX`).
+    const NONE: MonKey = MonKey {
+        packed: MonKey::pack_of(AbilityId(u16::MAX), None, &Status::None),
+        volatiles_low: 0,
+        volatiles_high: 0,
+    };
 
     /// The ability (bits 0..16), the item (16..32; `u16::MAX` for none)
     /// and the status's kind (32..40): equal exactly when all three are.
@@ -2673,6 +2709,12 @@ impl MonKey {
             Status::Sleep { .. } => 6,
         };
         ability.0 as u64 | (item as u64) << 16 | status << 32
+    }
+
+    /// The ability and item are the ones of the key (its low half).
+    #[inline(always)]
+    fn holds_same(&self, m: &PokemonState) -> bool {
+        self.packed as u32 == MonKey::pack_of(m.ability, m.item, &Status::None) as u32
     }
 
     #[inline(always)]
@@ -3128,6 +3170,30 @@ fn mon_quiet(battle: &Battle, mon: &PokemonState, event: Event) -> bool {
     true
 }
 
+/// [`mon_quiet`] for the Pokémon in the active slot `pos`, with its
+/// ability's and item's events read from the memo's mask for the slot
+/// rather than from the dex, which takes fewer instructions but is slower
+/// (dependent loads). The mask has them while the ability and item are the
+/// ones it was made with; what else the mask came from (the status, the
+/// volatiles) can only have added events to it.
+#[inline(always)]
+fn active_quiet(battle: &Battle, pos: Position, mon: &PokemonState, event: Event) -> bool {
+    if mon.volatiles.bits() & VOLATILE_SOURCES[event as usize] != 0
+        || has(STATUS_EVENTS, event) && has(status_events(mon.status), event)
+    {
+        return false;
+    }
+    if has(battle.event_filter, event) {
+        let memo = &battle.masks_memo;
+        // (An active slot is 0 or 1: `& 1` spares the bounds checks.)
+        let i = pos.side.index() * 2 + (pos.slot as usize & 1);
+        if has(memo.masks.mons[i], event) || !memo.mons[i].holds_same(mon) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Whether no active Pokémon could have an `Ally`, `Foe`, `Any` or
 /// `Source` handler for `event` (fresh [`Masks`]' `prefixed` lacks it):
 /// none of their volatiles of [`VOLATILE_PREFIXED_SOURCES`], and their
@@ -3161,10 +3227,7 @@ fn prefixed_quiet(battle: &Battle, event: Event) -> bool {
 /// a slot or side condition or field effect only when one handles it at
 /// all (the sides' and field's masks are the memo's while the conditions
 /// are unchanged). When an ability or item in the battle handles it, the
-/// target's own handlers are read from the memo's mask for its slot while
-/// its inputs are unchanged ([`MasksMemo::valid_for`]) rather than from
-/// the dex, which takes fewer instructions but is slower (dependent
-/// loads).
+/// target's are read from the memo ([`active_quiet`]).
 /// For a prefixed event that some Pokémon in the battle could handle with
 /// a prefixed handler (`Battle::prefixed_filter`), the active Pokémon's
 /// prefixed handlers too ([`prefixed_quiet`]). It can tell when the target
@@ -3184,16 +3247,8 @@ fn quiet(battle: &Battle, event: Event, target: Position, source: Option<Positio
         return false;
     }
     let side = battle.state.side(target.side);
-    if has(battle.event_filter, event) {
-        // Its ability or item may handle it: the memo's mask for its slot.
-        let memo = &battle.masks_memo;
-        if !memo.valid_for(battle, target)
-            || has(memo.masks.mons[target.side.index() * 2 + target.slot as usize], event)
-        {
-            return false;
-        }
-    } else if let Some(mon) = side.team.get(target.slot as usize) {
-        if !mon_quiet(battle, mon, event) {
+    if let Some(mon) = side.team.get(target.slot as usize) {
+        if !active_quiet(battle, target, mon, event) {
             return false;
         }
         if has(SLOT_EVENTS, event)
