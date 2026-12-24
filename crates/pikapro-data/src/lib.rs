@@ -5,7 +5,7 @@
 //! battle logic lives in `pikapro`.
 //!
 //! Every entity is addressed by a compact integer ID ([`SpeciesId`],
-//! [`MoveId`], ...) that indexes into a [`Dex`]. IDs are what the simulator
+//! [`struct@MoveId`], ...) that indexes into a [`Dex`]. IDs are what the simulator
 //! stores in its hot state; names are only used at the edges (team import,
 //! protocol rendering).
 //!

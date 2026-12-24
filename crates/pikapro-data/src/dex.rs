@@ -893,11 +893,11 @@ pub struct Dex {
     pub name: &'static str,
     /// The species, by [`SpeciesId`].
     pub species: &'static [SpeciesData],
-    /// The moves, by [`MoveId`].
+    /// The moves, by [`struct@MoveId`].
     pub moves: &'static [MoveData],
     /// The abilities, by [`AbilityId`].
     pub abilities: &'static [AbilityData],
-    /// The items, by [`ItemId`].
+    /// The items, by [`struct@ItemId`].
     pub items: &'static [ItemData],
     /// The tables' rows by name, for the name lookups.
     pub names: &'static NameIndex,

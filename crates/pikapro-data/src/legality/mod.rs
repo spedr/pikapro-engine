@@ -25,9 +25,9 @@ pub struct Legality {
     pub name: &'static str,
     /// By [`SpeciesId`].
     pub species: &'static [SpeciesLegality],
-    /// By [`MoveId`].
+    /// By [`struct@MoveId`].
     pub moves: &'static [MoveLegality],
-    /// By [`ItemId`].
+    /// By [`struct@ItemId`].
     pub items: &'static [ItemLegality],
 }
 
