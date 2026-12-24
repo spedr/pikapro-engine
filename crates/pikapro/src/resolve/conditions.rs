@@ -1390,7 +1390,7 @@ pub(crate) const RESIDUAL: u128 = Volatiles::LEECH_SEED
 /// collects every volatile with a `duration`) and `onResidual`, with their
 /// `onResidualOrder`. Fairy Lock's duration is collected with the
 /// pseudo-weathers (`field::residual_handlers`).
-pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
+pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
     // A `static`, read in place (a `const` looped over by value would be
     // copied onto the stack for every Pokémon).
     static ENTRIES: [(u128, Option<u8>, HandlerFn); 12] = [
@@ -1408,22 +1408,13 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
         (Volatiles::ENDURE, None, end_endure),
     ];
     debug_assert_eq!(ENTRIES.iter().fold(0, |a, e| a | e.0), RESIDUAL);
-    for side in SideId::BOTH {
-        for slot in 0..battle.format.active_per_side() {
-            let pos = Position::new(side, slot as u8);
-            let Some(m) = battle.state.at(pos) else { continue };
-            if !m.volatiles.has(RESIDUAL) {
-                continue;
-            }
-            for &(flag, order, run) in &ENTRIES {
-                if m.volatiles.has(flag) {
-                    handlers.push(Handler {
-                        order,
-                        callback: Callback::Plain(run),
-                        ..pokemon_handler(battle, pos, flag)
-                    });
-                }
-            }
+    let Some(m) = battle.state.at(pos) else { return };
+    if !m.volatiles.has(RESIDUAL) {
+        return;
+    }
+    for &(flag, order, run) in &ENTRIES {
+        if m.volatiles.has(flag) {
+            handlers.push(Handler { order, callback: Callback::Plain(run), ..pokemon_handler(battle, pos, flag) });
         }
     }
 }

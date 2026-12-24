@@ -1474,30 +1474,25 @@ pub(crate) const RESIDUAL: u128 =
 /// End-of-turn handlers: this module's volatiles have durations (1 for
 /// Helping Hand, Follow Me and Rage Powder; 2 for Ally Switch) and no
 /// `onResidual`, so they only count down, but they take part in the sort.
-pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
-    for side in SideId::BOTH {
-        for slot in 0..battle.format.active_per_side() {
-            let pos = Position::new(side, slot as u8);
-            let Some(mon) = battle.state.at(pos) else { continue };
-            const FLAGS: [u128; 4] =
-                [Volatiles::HELPING_HAND, Volatiles::FOLLOW_ME, Volatiles::RAGE_POWDER, Volatiles::ALLY_SWITCH];
-            // None of them: nothing to collect.
-            const _: () = assert!(RESIDUAL == FLAGS[0] | FLAGS[1] | FLAGS[2] | FLAGS[3]);
-            if !mon.volatiles.has(RESIDUAL) {
-                continue;
-            }
-            let base = Handler {
-                speed: mon.speed,
-                sub_order: sub_order::CONDITION,
-                holder: Holder::Pokemon(pos),
-                callback: Callback::Plain(tick),
-                ..Handler::default()
-            };
-            for flag in FLAGS {
-                if mon.volatiles.has(flag) {
-                    handlers.push(Handler { volatile_bit: vol(flag), ..base });
-                }
-            }
+pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
+    let Some(mon) = battle.state.at(pos) else { return };
+    const FLAGS: [u128; 4] =
+        [Volatiles::HELPING_HAND, Volatiles::FOLLOW_ME, Volatiles::RAGE_POWDER, Volatiles::ALLY_SWITCH];
+    // None of them: nothing to collect.
+    const _: () = assert!(RESIDUAL == FLAGS[0] | FLAGS[1] | FLAGS[2] | FLAGS[3]);
+    if !mon.volatiles.has(RESIDUAL) {
+        return;
+    }
+    let base = Handler {
+        speed: mon.speed,
+        sub_order: sub_order::CONDITION,
+        holder: Holder::Pokemon(pos),
+        callback: Callback::Plain(tick),
+        ..Handler::default()
+    };
+    for flag in FLAGS {
+        if mon.volatiles.has(flag) {
+            handlers.push(Handler { volatile_bit: vol(flag), ..base });
         }
     }
 }

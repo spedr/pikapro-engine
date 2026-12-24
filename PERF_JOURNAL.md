@@ -239,6 +239,32 @@ calls from Python. Results from Python are the same for 1, 2, 3, 4 and 8 threads
 and in a forked child (new tests in `test_rl.py`). Full gate and the release
 wheel: only the known redirect test fails.
 
+### 51. The residual's handlers are collected in Showdown's order: KEPT
+
+Found by asking why `sort_by_holder`, 1.2% of a battle's instructions but 1.8% of
+its time, exists at all (47 had only made it cheaper, for nothing). Nine modules
+each went over the field for their own volatiles, and the sort then put
+everything back in the order `fieldEvent` collects it. Now one function goes over
+the field in that order: the field's, then per side its conditions' and per
+Pokemon status, volatiles, ability, item, slot conditions, and what the side and
+the field do to it. Each module gives the handlers of one Pokemon. Only two or
+more volatiles of one Pokemon (or two conditions of one slot) are still sorted, by
+when they were added. Debug builds sort every list the old way and assert that
+nothing moves.
+
+Instructions against 50: battle/championsvgc -1.71%, battle/gen9ou -2.48%,
+vec-env-actions/championsvgc -1.11%, vec-env/gen9singles -1.05%.
+
+| | best | med [quartiles] | wins |
+|---|--:|--:|--:|
+| championsvgc, 1 thread, n = 16 | +1.7% | +1.7% [-7.3, +9.6] | 409/707 |
+| gen9singles, 1 thread, n = 16 | +1.0% | +1.3% [-6.9, +8.9] | 580/1032 |
+| battle/championsvgc | +2.5% | +2.4% [-3.1, +8.5] | 238/360 |
+| battle/gen9ou | +3.1% | +3.3% [-5.0, +12.5] | 245/376 |
+| battle/gen9doubles | +0.5% | +0.3% [-5.2, +6.9] | 225/433 |
+| championsvgc, 1 thread, n = 1024 | +1.4% | +1.0% [-3.8, +7.7] | 72/125 |
+| championsvgc, 4 threads, n = 1024 | -3.4% | +1.7% [-2.5, +6.0] | 141/227 |
+
 ### 50. Three small helpers that run many times a turn: KEPT (small)
 
 Self cost by source line, summed over every function a line is inlined into

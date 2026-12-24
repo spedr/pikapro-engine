@@ -1030,54 +1030,48 @@ pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
             ..Handler::default()
         });
     }
-    for side in SideId::BOTH {
-        let s = battle.state.side(side);
-        for &condition in s.conditions.order.iter() {
-            // `onSideResidualOrder` / `SubOrder`; hazards have no duration.
-            let (order, sub_order) = match condition {
-                SideCondition::Reflect => (Some(26), 1),
-                SideCondition::LightScreen => (Some(26), 2),
-                SideCondition::Safeguard => (Some(26), 3),
-                SideCondition::Mist => (Some(26), 4),
-                SideCondition::Tailwind => (Some(26), 5),
-                SideCondition::WaterPledge => (Some(26), 7),
-                SideCondition::FirePledge => (Some(26), 8),
-                SideCondition::GrassPledge => (Some(26), 9),
-                SideCondition::AuroraVeil => (Some(26), 10),
-                SideCondition::WideGuard | SideCondition::QuickGuard => (None, sub_order::SIDE_CONDITION),
-                _ => continue,
-            };
-            handlers.push(Handler {
-                order,
-                sub_order,
-                holder: Holder::Side(side),
-                callback: Callback::Plain(residual_side_condition),
-                arg: condition as u8,
-                ..Handler::default()
-            });
-        }
-        // Per-Pokémon handlers take its speed. Fainted Pokémon still in
-        // their slot take part in the sort.
-        for slot in 0..battle.format.active_per_side().min(s.team.len()) {
-            // (After a stale switch, the fainted Pokémon twice, with the
-            // conditions of the slot it stands in.)
-            let index = super::field_index(battle, side, slot);
-            let pos = Position::new(side, index as u8);
-            let speed = s.team[index].speed;
-            slots::residual_handlers(battle, pos, speed, handlers);
-            pledges::residual_handlers(battle, pos, speed, handlers);
-            // Grassy Terrain's `onResidual`.
-            if field.terrain == Some(Terrain::Grassy) {
-                handlers.push(Handler {
-                    order: Some(5),
-                    sub_order: 2,
-                    speed,
-                    holder: Holder::FieldOn(pos),
-                    callback: Callback::Plain(grassy_terrain_heal),
-                    ..Handler::default()
-                });
-            }
-        }
+}
+
+/// The end-of-turn handlers of a side's conditions.
+pub(crate) fn side_residual_handlers(battle: &Battle, side: SideId, handlers: &mut Handlers) {
+    let s = battle.state.side(side);
+    for &condition in s.conditions.order.iter() {
+        // `onSideResidualOrder` / `SubOrder`; hazards have no duration.
+        let (order, sub_order) = match condition {
+            SideCondition::Reflect => (Some(26), 1),
+            SideCondition::LightScreen => (Some(26), 2),
+            SideCondition::Safeguard => (Some(26), 3),
+            SideCondition::Mist => (Some(26), 4),
+            SideCondition::Tailwind => (Some(26), 5),
+            SideCondition::WaterPledge => (Some(26), 7),
+            SideCondition::FirePledge => (Some(26), 8),
+            SideCondition::GrassPledge => (Some(26), 9),
+            SideCondition::AuroraVeil => (Some(26), 10),
+            SideCondition::WideGuard | SideCondition::QuickGuard => (None, sub_order::SIDE_CONDITION),
+            _ => continue,
+        };
+        handlers.push(Handler {
+            order,
+            sub_order,
+            holder: Holder::Side(side),
+            callback: Callback::Plain(residual_side_condition),
+            arg: condition as u8,
+            ..Handler::default()
+        });
+    }
+}
+
+/// Grassy Terrain's `onResidual` for the Pokémon at `pos`, with its speed.
+pub(crate) fn mon_residual_handlers(battle: &Battle, pos: Position, speed: i32, handlers: &mut Handlers) {
+    if battle.state.field.terrain == Some(Terrain::Grassy) {
+        handlers.push(Handler {
+            order: Some(5),
+            sub_order: 2,
+            speed,
+            holder: Holder::FieldOn(pos),
+            callback: Callback::Plain(grassy_terrain_heal),
+            ..Handler::default()
+        });
     }
 }
 

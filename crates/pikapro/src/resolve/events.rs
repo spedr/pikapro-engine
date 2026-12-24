@@ -866,6 +866,26 @@ pub(crate) fn pokemon_handlers(
     }
 }
 
+// What [`residual_handlers`](super::handlers) takes for granted.
+const _: () = assert!(!has(STATUS_EVENTS | SLOT_EVENTS | SIDE_EVENTS | FIELD_EVENTS, Event::Residual));
+
+/// The volatiles whose `Residual` handlers are here (the others are their
+/// modules').
+pub(crate) const RESIDUAL: u128 = VOLATILE_SOURCES[Event::Residual as usize];
+
+/// The `Residual` handlers of those of the volatiles of the Pokémon at
+/// `pos` ([`RESIDUAL`]).
+pub(crate) fn volatile_residual_handlers(battle: &Battle, pos: Position, handlers: &mut super::handlers::Handlers) {
+    let Some(mon) = battle.state.side(pos.side).get(pos.slot as usize) else { return };
+    for flag in mon.volatile_counters.order.iter() {
+        if let Some(spec) = volatile_spec(mon, flag, Event::Residual, EventPrefix::On) {
+            let holder = Holder::Pokemon(pos);
+            let h = spec_handler(spec, holder, mon.speed, sub_order::CONDITION, Effect::volatile(flag));
+            handlers.push(Handler { volatile_bit: vol(flag), ..h });
+        }
+    }
+}
+
 /// The ability's and item's handlers of `mon`, held by `holder`.
 #[expect(clippy::too_many_arguments, reason = "the collection context")]
 pub(crate) fn held_handlers(

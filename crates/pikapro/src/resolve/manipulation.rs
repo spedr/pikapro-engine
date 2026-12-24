@@ -1297,36 +1297,31 @@ pub(crate) const RESIDUAL: u128 =
 /// End-of-turn handlers (`fieldEvent('Residual')`): Aqua Ring (order 6)
 /// and Ingrain (7) heal; Roost (25), Electrify and Lock-On count down
 /// their `duration`.
-pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
-    for side in SideId::BOTH {
-        for slot in 0..battle.format.active_per_side() {
-            let pos = Position::new(side, slot as u8);
-            let Some(mon) = battle.state.at(pos) else { continue };
-            // None of the table's volatiles: nothing to collect.
-            if !mon.volatiles.has(RESIDUAL) {
-                continue;
-            }
-            let base = Handler {
-                speed: mon.speed,
-                sub_order: sub_order::CONDITION,
-                holder: Holder::Pokemon(pos),
-                ..Handler::default()
-            };
-            let v = mon.volatiles;
-            // A `static`, read in place, not built for every Pokémon.
-            static ENTRIES: [(u128, Option<u8>, HandlerFn); 5] = [
-                (Volatiles::AQUA_RING, Some(6), aqua_ring_residual),
-                (Volatiles::INGRAIN, Some(7), ingrain_residual),
-                (Volatiles::ROOST, Some(25), end_residual),
-                (Volatiles::ELECTRIFY, None, end_residual),
-                (Volatiles::LOCK_ON, None, lock_on_residual),
-            ];
-            debug_assert_eq!(ENTRIES.iter().fold(0, |a, e| a | e.0), RESIDUAL);
-            for &(flag, order, run) in &ENTRIES {
-                if v.has(flag) {
-                    handlers.push(Handler { volatile_bit: vol(flag), order, callback: Callback::Plain(run), ..base });
-                }
-            }
+pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
+    let Some(mon) = battle.state.at(pos) else { return };
+    // None of the table's volatiles: nothing to collect.
+    if !mon.volatiles.has(RESIDUAL) {
+        return;
+    }
+    let base = Handler {
+        speed: mon.speed,
+        sub_order: sub_order::CONDITION,
+        holder: Holder::Pokemon(pos),
+        ..Handler::default()
+    };
+    let v = mon.volatiles;
+    // A `static`, read in place, not built for every Pokémon.
+    static ENTRIES: [(u128, Option<u8>, HandlerFn); 5] = [
+        (Volatiles::AQUA_RING, Some(6), aqua_ring_residual),
+        (Volatiles::INGRAIN, Some(7), ingrain_residual),
+        (Volatiles::ROOST, Some(25), end_residual),
+        (Volatiles::ELECTRIFY, None, end_residual),
+        (Volatiles::LOCK_ON, None, lock_on_residual),
+    ];
+    debug_assert_eq!(ENTRIES.iter().fold(0, |a, e| a | e.0), RESIDUAL);
+    for &(flag, order, run) in &ENTRIES {
+        if v.has(flag) {
+            handlers.push(Handler { volatile_bit: vol(flag), order, callback: Callback::Plain(run), ..base });
         }
     }
 }

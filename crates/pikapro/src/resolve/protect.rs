@@ -28,7 +28,7 @@ use super::targeting::Targets;
 use super::{DamageSource, actor, apply_damage, boosts, field, own, status};
 use crate::battle::Battle;
 use crate::event::BattleEvent;
-use crate::state::{Position, SideId, Volatiles};
+use crate::state::{Position, Volatiles};
 
 /// Every protection volatile.
 const PROTECTIONS: u128 = Volatiles::PROTECT
@@ -252,39 +252,30 @@ fn break_protections(battle: &mut Battle, targets: &Targets, move_id: MoveId) {
 
 /// Protections (duration 1) and `stall` (duration 2) count down at end of
 /// turn.
-pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
-    for side in SideId::BOTH {
-        for slot in 0..battle.format.active_per_side() {
-            let pos = Position::new(side, slot as u8);
-            let Some(mon) = battle.state.at(pos) else { continue };
-            // Neither below: nothing to collect.
-            if !mon.volatiles.has(RESIDUAL) {
-                continue;
-            }
-            let base = Handler {
-                speed: mon.speed,
-                sub_order: sub_order::CONDITION,
-                holder: Holder::Pokemon(pos),
-                ..Handler::default()
-            };
-            let protection = mon.volatiles.bits() & PROTECTIONS;
-            if protection != 0 {
-                // One handler ends every protection (`end_protect`); it is
-                // keyed on the lowest one, should two ever be up at once.
-                handlers.push(Handler {
-                    volatile_bit: vol(protection & protection.wrapping_neg()),
-                    callback: Callback::Plain(end_protect),
-                    ..base
-                });
-            }
-            if mon.volatiles.has(Volatiles::STALL) {
-                handlers.push(Handler {
-                    volatile_bit: vol(Volatiles::STALL),
-                    callback: Callback::Plain(tick_stall),
-                    ..base
-                });
-            }
-        }
+pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
+    let Some(mon) = battle.state.at(pos) else { return };
+    // Neither below: nothing to collect.
+    if !mon.volatiles.has(RESIDUAL) {
+        return;
+    }
+    let base = Handler {
+        speed: mon.speed,
+        sub_order: sub_order::CONDITION,
+        holder: Holder::Pokemon(pos),
+        ..Handler::default()
+    };
+    let protection = mon.volatiles.bits() & PROTECTIONS;
+    if protection != 0 {
+        // One handler ends every protection (`end_protect`); it is
+        // keyed on the lowest one, should two ever be up at once.
+        handlers.push(Handler {
+            volatile_bit: vol(protection & protection.wrapping_neg()),
+            callback: Callback::Plain(end_protect),
+            ..base
+        });
+    }
+    if mon.volatiles.has(Volatiles::STALL) {
+        handlers.push(Handler { volatile_bit: vol(Volatiles::STALL), callback: Callback::Plain(tick_stall), ..base });
     }
 }
 

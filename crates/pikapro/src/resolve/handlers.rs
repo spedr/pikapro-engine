@@ -17,7 +17,7 @@ use pikapro_data::{Event, EventPrefix, MoveId};
 
 pub(crate) use super::events::{Callback, Effect};
 use super::queue::speed_sort;
-use super::{conditions, events, faint_messages, field, multiturn, power, protect, status, volatiles};
+use super::{conditions, events, faint_messages, field, multiturn, pledges, power, protect, slots, status, volatiles};
 use crate::battle::Battle;
 use crate::rng::BattleRng;
 use crate::state::{Position, SideId};
@@ -330,47 +330,7 @@ impl<'a, const N: usize, const I: usize> IntoIterator for &'a SpillList<N, I> {
 /// except one that returns false (its effect ran out or was gone).
 pub(crate) fn run_residual(battle: &mut Battle) {
     let mut handlers = Handlers::new();
-    // The volatiles of every Pokémon in a slot: a module whose volatiles
-    // none of them has collects nothing from them.
-    let mut up = 0;
-    for side in &battle.state.sides {
-        for m in side.team.iter().take(battle.format.active_per_side()) {
-            up |= m.volatiles.bits();
-        }
-    }
-    let mut collect = |some: bool, residual_handlers: fn(&Battle, &mut Handlers)| {
-        if some {
-            residual_handlers(battle, &mut handlers);
-            return;
-        }
-        #[cfg(debug_assertions)]
-        {
-            let mut skipped = Handlers::new();
-            residual_handlers(battle, &mut skipped);
-            assert!(skipped.is_empty(), "residual handlers skipped: {skipped:?}");
-        }
-    };
-    collect(up & protect::RESIDUAL != 0, protect::residual_handlers);
-    collect(true, status::residual_handlers);
-    collect(up & volatiles::RESIDUAL != 0, volatiles::residual_handlers);
-    collect(up & conditions::RESIDUAL != 0, conditions::residual_handlers);
-    collect(true, field::residual_handlers);
-    collect(up & super::manipulation::RESIDUAL != 0, super::manipulation::residual_handlers);
-    collect(up & power::RESIDUAL != 0, power::residual_handlers);
-    // (Its Future Sights are the slots', not volatiles.)
-    collect(up & multiturn::RESIDUAL != 0 || multiturn::future_moves(battle), multiturn::residual_handlers);
-    collect(up & super::order::RESIDUAL != 0, super::order::residual_handlers);
-    // Abilities, items and the event framework's conditions.
-    for side in SideId::BOTH {
-        let team = &battle.state.side(side).team;
-        for slot in 0..battle.format.active_per_side().min(team.len()) {
-            // (After a stale switch, the fainted Pokémon twice.)
-            let pos = Position::new(side, super::field_index(battle, side, slot) as u8);
-            let speed = team[pos.slot as usize].speed;
-            events::field_event_handlers(battle, Event::Residual, pos, EventPrefix::On, speed, &mut handlers);
-        }
-    }
-    sort_by_holder(battle, &mut handlers);
+    residual_handlers(battle, &mut handlers);
     sort(&mut handlers, &mut battle.rng);
     for handler in handlers.iter() {
         // Handlers on a fainted Pokémon are skipped (slot conditions' are
@@ -386,6 +346,82 @@ pub(crate) fn run_residual(battle: &mut Battle) {
         if ran && faint_messages(battle, true) {
             return;
         }
+    }
+}
+
+/// The handlers of `fieldEvent('Residual')`, in the order Showdown collects
+/// them: the field's, then per side its conditions' followed by each active
+/// Pokémon's (`findPokemonEventHandlers`: status, then volatiles in the
+/// order they were added, ability, item, then
+/// `side.slotConditions[position]` in the order they were added: Wish,
+/// Future Sight, ...; then the side's and the field's for it). `speedSort`
+/// swaps elements as it goes, so this starting order decides how ties are
+/// shuffled even between handlers that don't tie with each other.
+fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
+    field::residual_handlers(battle, handlers);
+    for side in SideId::BOTH {
+        field::side_residual_handlers(battle, side, handlers);
+        let s = battle.state.side(side);
+        // Per-Pokémon handlers take its speed. Fainted Pokémon still in
+        // their slot take part in the sort.
+        for slot in 0..battle.format.active_per_side().min(s.team.len()) {
+            // (After a stale switch, the fainted Pokémon twice, with the
+            // conditions of the slot it stands in.)
+            let pos = Position::new(side, super::field_index(battle, side, slot) as u8);
+            let mon = &s.team[pos.slot as usize];
+            status::residual_handlers(mon, pos, handlers);
+            if mon.volatiles.has(RESIDUAL) {
+                volatile_residual_handlers(battle, pos, handlers);
+            }
+            let (event, holder) = (Event::Residual, Holder::Pokemon(pos));
+            events::held_handlers(battle, mon, event, EventPrefix::On, holder, mon.speed, 0, handlers);
+            let future = Position::new(side, slot as u8);
+            if !s.conditions.slots[pos.slot as usize].order.is_empty() | s.future_moves[slot].is_some() {
+                let start = handlers.len();
+                slots::residual_handlers(battle, pos, mon.speed, handlers);
+                multiturn::slot_residual_handlers(battle, future, handlers);
+                sort_by_holder(battle, &mut handlers[start..]);
+            }
+            pledges::residual_handlers(battle, pos, mon.speed, handlers);
+            field::mon_residual_handlers(battle, pos, mon.speed, handlers);
+        }
+    }
+    if battle.order.stale_slots != 0 {
+        sort_by_holder(battle, handlers);
+    }
+    #[cfg(debug_assertions)]
+    {
+        let mut sorted = *handlers;
+        sort_by_holder(battle, &mut sorted);
+        assert_eq!(format!("{:?}", &sorted[..]), format!("{:?}", &handlers[..]), "residual handlers out of order");
+    }
+}
+
+/// The volatiles with a `Residual` handler.
+const RESIDUAL: u128 = protect::RESIDUAL
+    | volatiles::RESIDUAL
+    | conditions::RESIDUAL
+    | super::manipulation::RESIDUAL
+    | power::RESIDUAL
+    | multiturn::RESIDUAL
+    | super::order::RESIDUAL
+    | events::RESIDUAL;
+
+/// The `Residual` handlers of the volatiles ([`RESIDUAL`]) of the Pokémon at
+/// `pos`, in the order they were added.
+#[inline(never)]
+fn volatile_residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
+    let start = handlers.len();
+    protect::residual_handlers(battle, pos, handlers);
+    volatiles::residual_handlers(battle, pos, handlers);
+    conditions::residual_handlers(battle, pos, handlers);
+    super::manipulation::residual_handlers(battle, pos, handlers);
+    power::residual_handlers(battle, pos, handlers);
+    multiturn::residual_handlers(battle, pos, handlers);
+    super::order::residual_handlers(battle, pos, handlers);
+    events::volatile_residual_handlers(battle, pos, handlers);
+    if handlers.len() > start + 1 {
+        sort_by_holder(battle, &mut handlers[start..]);
     }
 }
 
@@ -442,13 +478,9 @@ pub(crate) fn run_switch_in(battle: &mut Battle, switchers: &[Position], speed_o
     }
 }
 
-/// Puts handlers in the order Showdown collects them: field effects, then
-/// per side its side conditions followed by each active Pokémon's handlers
-/// (`findPokemonEventHandlers`: status, then volatiles in the order they
-/// were added, ability, item, then `side.slotConditions[position]` in the
-/// order they were added: Wish, Future Sight, ...). `speedSort` swaps
-/// elements as it goes, so this starting order decides how ties are
-/// shuffled even between handlers that don't tie with each other.
+/// Puts handlers in the order Showdown collects them ([`residual_handlers`]):
+/// for a few whose order is not known where they are collected, as volatiles,
+/// which come in the order they were added.
 fn sort_by_holder(battle: &Battle, handlers: &mut [Handler]) {
     let rank = |h: &Handler| {
         let holder = match h.holder {

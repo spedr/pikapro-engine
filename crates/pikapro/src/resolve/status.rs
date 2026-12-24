@@ -31,7 +31,7 @@ use super::{DamageSource, actor, apply_damage};
 use crate::battle::Battle;
 use crate::event::BattleEvent;
 use crate::format::Mechanics;
-use crate::state::{Mon, PokemonState, Position, SideId, Status};
+use crate::state::{Mon, PokemonState, Position, Status};
 
 /// Moves whose status effect needs code beyond their data: Thunder Wave's
 /// `ignoreImmunity: false` (the move pipeline checks its type immunity).
@@ -412,30 +412,21 @@ pub(crate) fn frz_after_move_secondary(
 /// Like Showdown's `fieldEvent`, this includes a fainted Pokémon still in its
 /// slot whose status `checkFainted` has not cleared yet: its handler is
 /// skipped when run, but it takes part in the sort (and its ties).
-pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
-    for side in SideId::BOTH {
-        let team = &battle.state.side(side).team;
-        for slot in 0..battle.format.active_per_side().min(team.len()) {
-            // (After a stale switch, the fainted Pokémon twice.)
-            let index = super::field_index(battle, side, slot);
-            let pos = Position::new(side, index as u8);
-            let mon = &team[index];
-            let (order, run): (u8, fn(&mut Battle, &Handler) -> bool) = match mon.status {
-                Status::Burn => (10, brn_residual),
-                Status::Poison => (9, psn_residual),
-                Status::Toxic { .. } => (9, tox_residual),
-                _ => continue,
-            };
-            handlers.push(Handler {
-                order: Some(order),
-                speed: mon.speed,
-                sub_order: sub_order::STATUS,
-                holder: Holder::Pokemon(pos),
-                callback: Callback::Plain(run),
-                ..Handler::default()
-            });
-        }
-    }
+pub(crate) fn residual_handlers(mon: &PokemonState, pos: Position, handlers: &mut Handlers) {
+    let (order, run): (u8, fn(&mut Battle, &Handler) -> bool) = match mon.status {
+        Status::Burn => (10, brn_residual),
+        Status::Poison => (9, psn_residual),
+        Status::Toxic { .. } => (9, tox_residual),
+        _ => return,
+    };
+    handlers.push(Handler {
+        order: Some(order),
+        speed: mon.speed,
+        sub_order: sub_order::STATUS,
+        holder: Holder::Pokemon(pos),
+        callback: Callback::Plain(run),
+        ..Handler::default()
+    });
 }
 
 /// Residual damage: `multiplier` times `1/denominator` of max HP (the
@@ -505,6 +496,7 @@ mod tests {
     use crate::battle::BattleOptions;
     use crate::format::Format;
     use crate::rng::Seed;
+    use crate::state::SideId;
     use crate::state::Weather;
     use crate::testing::sample_team;
 

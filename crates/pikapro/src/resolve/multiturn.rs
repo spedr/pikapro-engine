@@ -1067,68 +1067,53 @@ pub(crate) const RESIDUAL: u128 = Volatiles::TWO_TURN_MOVE
     | Volatiles::MIRROR_COAT
     | Volatiles::UPROAR;
 
-/// Whether a slot waits for a future move, whose handler
-/// [`residual_handlers`] collects too.
-#[inline]
-pub(crate) fn future_moves(battle: &Battle) -> bool {
-    battle.state.sides.iter().any(|s| s.future_moves.iter().any(Option::is_some))
+/// `fieldEvent('Residual')` handlers: the durations of this module's
+/// volatiles, and `lockedmove`'s, Uproar's and Rollout's `onResidual`.
+pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
+    // Every volatile below: with none of them, nothing to collect.
+    let Some(m) = battle.state.at(pos).filter(|m| m.volatiles.has(RESIDUAL)) else { return };
+    let base =
+        Handler { speed: m.speed, sub_order: sub_order::CONDITION, holder: Holder::Pokemon(pos), ..Handler::default() };
+    let (v, c) = (m.volatiles, &m.volatile_counters);
+    let mut push = |flag: u128, run: fn(&mut Battle, &Handler) -> bool| {
+        if v.has(flag) {
+            handlers.push(Handler { volatile_bit: vol(flag), callback: Callback::Plain(run), ..base });
+        }
+    };
+    push(Volatiles::TWO_TURN_MOVE, tick_two_turn_move);
+    if c.charging > 0 {
+        push(Volatiles::CHARGING, tick_charging);
+    }
+    push(Volatiles::LOCKED_MOVE, residual_locked_move);
+    push(Volatiles::ROLLOUT, residual_rollout);
+    push(Volatiles::PRIORITY_CHARGE, end_one_turn);
+    push(Volatiles::COUNTER, end_one_turn);
+    push(Volatiles::MIRROR_COAT, end_one_turn);
+    if v.has(Volatiles::UPROAR) {
+        let uproar = Handler { order: Some(28), sub_order: 1, ..base };
+        handlers.push(Handler {
+            volatile_bit: vol(Volatiles::UPROAR),
+            callback: Callback::Plain(residual_uproar),
+            ..uproar
+        });
+    }
 }
 
-/// `fieldEvent('Residual')` handlers: the durations of this module's
-/// volatiles, `lockedmove`'s, Uproar's and Rollout's `onResidual`, and the
-/// `futuremove` slot condition (order 3; it runs even for a fainted
-/// Pokémon's slot).
-pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
-    for side in SideId::BOTH {
-        let s = battle.state.side(side);
-        for slot in 0..battle.format.active_per_side().min(s.team.len()) {
-            let pos = Position::new(side, slot as u8);
-            // Every volatile below: with none of them, nothing to collect.
-            if let Some(m) = battle.state.at(pos)
-                && m.volatiles.has(RESIDUAL)
-            {
-                let base = Handler {
-                    speed: m.speed,
-                    sub_order: sub_order::CONDITION,
-                    holder: Holder::Pokemon(pos),
-                    ..Handler::default()
-                };
-                let (v, c) = (m.volatiles, &m.volatile_counters);
-                let mut push = |flag: u128, run: fn(&mut Battle, &Handler) -> bool| {
-                    if v.has(flag) {
-                        handlers.push(Handler { volatile_bit: vol(flag), callback: Callback::Plain(run), ..base });
-                    }
-                };
-                push(Volatiles::TWO_TURN_MOVE, tick_two_turn_move);
-                if c.charging > 0 {
-                    push(Volatiles::CHARGING, tick_charging);
-                }
-                push(Volatiles::LOCKED_MOVE, residual_locked_move);
-                push(Volatiles::ROLLOUT, residual_rollout);
-                push(Volatiles::PRIORITY_CHARGE, end_one_turn);
-                push(Volatiles::COUNTER, end_one_turn);
-                push(Volatiles::MIRROR_COAT, end_one_turn);
-                if v.has(Volatiles::UPROAR) {
-                    let uproar = Handler { order: Some(28), sub_order: 1, ..base };
-                    handlers.push(Handler {
-                        volatile_bit: vol(Volatiles::UPROAR),
-                        callback: Callback::Plain(residual_uproar),
-                        ..uproar
-                    });
-                }
-            }
-            if s.future_moves[slot].is_some() {
-                handlers.push(Handler {
-                    effect: super::events::Effect::Slot(SlotCondition::FutureMove),
-                    order: Some(3),
-                    speed: s.team[slot].speed,
-                    sub_order: sub_order::SLOT_CONDITION,
-                    holder: Holder::Slot(pos),
-                    callback: Callback::Plain(residual_future_move),
-                    ..Handler::default()
-                });
-            }
-        }
+/// The `futuremove` slot condition's `fieldEvent('Residual')` handler (order
+/// 3; it runs even for a fainted Pokémon's slot).
+pub(crate) fn slot_residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
+    let s = battle.state.side(pos.side);
+    let slot = pos.slot as usize;
+    if s.future_moves[slot].is_some() {
+        handlers.push(Handler {
+            effect: super::events::Effect::Slot(SlotCondition::FutureMove),
+            order: Some(3),
+            speed: s.team[slot].speed,
+            sub_order: sub_order::SLOT_CONDITION,
+            holder: Holder::Slot(pos),
+            callback: Callback::Plain(residual_future_move),
+            ..Handler::default()
+        });
     }
 }
 

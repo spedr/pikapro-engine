@@ -757,61 +757,52 @@ pub(crate) const RESIDUAL: u128 =
 
 /// End-of-turn handlers: volatiles with a duration count down (Showdown's
 /// `fieldEvent('Residual')` includes every volatile with a `duration`).
-pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
-    for side in SideId::BOTH {
-        for slot in 0..battle.format.active_per_side() {
-            let pos = Position::new(side, slot as u8);
-            let Some(mon) = battle.state.at(pos) else { continue };
-            // None of the five below: nothing to collect.
-            if !mon.volatiles.has(RESIDUAL) {
-                continue;
-            }
-            let base = Handler {
-                speed: mon.speed,
-                sub_order: sub_order::CONDITION,
-                holder: Holder::Pokemon(pos),
-                ..Handler::default()
-            };
-            let v = mon.volatiles;
-            if v.has(Volatiles::FLINCH) {
-                handlers.push(Handler {
-                    volatile_bit: vol(Volatiles::FLINCH),
-                    callback: Callback::Plain(end_flinch),
-                    ..base
-                });
-            }
-            if v.has(Volatiles::MUST_RECHARGE) {
-                handlers.push(Handler {
-                    volatile_bit: vol(Volatiles::MUST_RECHARGE),
-                    callback: Callback::Plain(tick_recharge),
-                    ..base
-                });
-            }
-            if v.has(Volatiles::TAUNT) {
-                handlers.push(Handler {
-                    volatile_bit: vol(Volatiles::TAUNT),
-                    order: Some(15),
-                    callback: Callback::Plain(tick_taunt),
-                    ..base
-                });
-            }
-            if v.has(Volatiles::ENCORE) {
-                handlers.push(Handler {
-                    volatile_bit: vol(Volatiles::ENCORE),
-                    order: Some(16),
-                    callback: Callback::Plain(tick_encore),
-                    ..base
-                });
-            }
-            if v.has(Volatiles::DISABLE) {
-                handlers.push(Handler {
-                    volatile_bit: vol(Volatiles::DISABLE),
-                    order: Some(17),
-                    callback: Callback::Plain(tick_disable),
-                    ..base
-                });
-            }
-        }
+pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
+    let Some(mon) = battle.state.at(pos) else { return };
+    // None of the five below: nothing to collect.
+    if !mon.volatiles.has(RESIDUAL) {
+        return;
+    }
+    let base = Handler {
+        speed: mon.speed,
+        sub_order: sub_order::CONDITION,
+        holder: Holder::Pokemon(pos),
+        ..Handler::default()
+    };
+    let v = mon.volatiles;
+    if v.has(Volatiles::FLINCH) {
+        handlers.push(Handler { volatile_bit: vol(Volatiles::FLINCH), callback: Callback::Plain(end_flinch), ..base });
+    }
+    if v.has(Volatiles::MUST_RECHARGE) {
+        handlers.push(Handler {
+            volatile_bit: vol(Volatiles::MUST_RECHARGE),
+            callback: Callback::Plain(tick_recharge),
+            ..base
+        });
+    }
+    if v.has(Volatiles::TAUNT) {
+        handlers.push(Handler {
+            volatile_bit: vol(Volatiles::TAUNT),
+            order: Some(15),
+            callback: Callback::Plain(tick_taunt),
+            ..base
+        });
+    }
+    if v.has(Volatiles::ENCORE) {
+        handlers.push(Handler {
+            volatile_bit: vol(Volatiles::ENCORE),
+            order: Some(16),
+            callback: Callback::Plain(tick_encore),
+            ..base
+        });
+    }
+    if v.has(Volatiles::DISABLE) {
+        handlers.push(Handler {
+            volatile_bit: vol(Volatiles::DISABLE),
+            order: Some(17),
+            callback: Callback::Plain(tick_disable),
+            ..base
+        });
     }
 }
 

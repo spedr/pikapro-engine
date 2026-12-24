@@ -1092,22 +1092,17 @@ pub(crate) const RESIDUAL: u128 = Volatiles::FURY_CUTTER;
 /// End-of-turn handlers: Fury Cutter's duration (no `onResidual`, so
 /// unordered). Echoed Voice's is collected with the pseudo-weathers
 /// (`field::residual_handlers`).
-pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
-    for side in SideId::BOTH {
-        for slot in 0..battle.format.active_per_side() {
-            let pos = Position::new(side, slot as u8);
-            let Some(m) = battle.state.at(pos) else { continue };
-            if m.volatiles.has(RESIDUAL) {
-                handlers.push(Handler {
-                    speed: m.speed,
-                    sub_order: sub_order::CONDITION,
-                    holder: Holder::Pokemon(pos),
-                    volatile_bit: vol(Volatiles::FURY_CUTTER),
-                    callback: Callback::Plain(tick_fury_cutter),
-                    ..Handler::default()
-                });
-            }
-        }
+pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
+    let Some(m) = battle.state.at(pos) else { return };
+    if m.volatiles.has(RESIDUAL) {
+        handlers.push(Handler {
+            speed: m.speed,
+            sub_order: sub_order::CONDITION,
+            holder: Holder::Pokemon(pos),
+            volatile_bit: vol(Volatiles::FURY_CUTTER),
+            callback: Callback::Plain(tick_fury_cutter),
+            ..Handler::default()
+        });
     }
 }
 
