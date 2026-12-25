@@ -162,32 +162,29 @@ pub(super) fn immunity(ev: &mut EventCtx<'_>, ability: AbilityId) -> Option<Rela
     immune.then_some(Relay::False)
 }
 
-/// Whether `ability`'s `onUpdate` cures `status` (the abilities whose
-/// `onUpdate` only cures a status; false for any other).
-fn cures_status(ability: AbilityId, status: Status) -> bool {
-    match ability {
+/// Whether `ability`'s `onUpdate` cures `status`, for the abilities whose
+/// `onUpdate` only cures a status; `None` for any other. ([`update`],
+/// [`update_idle`] and [`update_idle_when_well`] all ask this: the one list
+/// of these abilities.)
+fn cures_status(ability: AbilityId, status: Status) -> Option<bool> {
+    Some(match ability {
         a::IMMUNITY | a::PASTEL_VEIL => matches!(status, Status::Poison | Status::Toxic { .. }),
         a::INSOMNIA | a::VITAL_SPIRIT => matches!(status, Status::Sleep { .. }),
         a::LIMBER => status == Status::Paralysis,
         a::MAGMA_ARMOR => matches!(status, Status::Freeze { .. }),
         a::WATER_VEIL | a::THERMAL_EXCHANGE => status == Status::Burn,
-        _ => false,
-    }
+        _ => return None,
+    })
 }
 
 /// [`abilities::update_idle`] for the abilities whose `onUpdate` is
 /// [`update`]: a status-curing ability without its status, Oblivious
 /// without Attract or Taunt, Own Tempo without confusion.
 pub(crate) fn update_idle(mon: &PokemonState, ability: AbilityId) -> bool {
+    if let Some(cures) = cures_status(ability, mon.status) {
+        return !cures;
+    }
     match ability {
-        a::IMMUNITY
-        | a::PASTEL_VEIL
-        | a::INSOMNIA
-        | a::VITAL_SPIRIT
-        | a::LIMBER
-        | a::MAGMA_ARMOR
-        | a::WATER_VEIL
-        | a::THERMAL_EXCHANGE => !cures_status(ability, mon.status),
         a::OBLIVIOUS => !mon.volatiles.has(Volatiles::ATTRACT) && !mon.volatiles.has(Volatiles::TAUNT),
         a::OWN_TEMPO => !mon.volatiles.has(Volatiles::CONFUSION),
         _ => false,
@@ -197,18 +194,7 @@ pub(crate) fn update_idle(mon: &PokemonState, ability: AbilityId) -> bool {
 /// [`abilities::update_idle_when_well`]: the abilities that cure a status
 /// or confusion.
 pub(crate) fn update_idle_when_well(ability: AbilityId) -> bool {
-    matches!(
-        ability,
-        a::IMMUNITY
-            | a::PASTEL_VEIL
-            | a::INSOMNIA
-            | a::VITAL_SPIRIT
-            | a::LIMBER
-            | a::MAGMA_ARMOR
-            | a::WATER_VEIL
-            | a::THERMAL_EXCHANGE
-            | a::OWN_TEMPO
-    )
+    cures_status(ability, Status::None).is_some() || ability == a::OWN_TEMPO
 }
 
 /// `onUpdate(pokemon)`: the cures (`-activate|<holder>|ability: X`, then
@@ -217,15 +203,14 @@ pub(super) fn update(battle: &mut Battle, holder: Position, ability: AbilityId) 
     let m = mon(battle, holder)?;
     let status = m.status;
     let volatiles = m.volatiles;
-    let cures = match ability {
-        a::IMMUNITY
-        | a::PASTEL_VEIL
-        | a::INSOMNIA
-        | a::VITAL_SPIRIT
-        | a::LIMBER
-        | a::MAGMA_ARMOR
-        | a::WATER_VEIL
-        | a::THERMAL_EXCHANGE => cures_status(ability, status),
+    if let Some(cures) = cures_status(ability, status) {
+        if cures {
+            abilities::activate(battle, holder, ability);
+            status::cure_status(battle, holder);
+        }
+        return None;
+    }
+    match ability {
         a::OBLIVIOUS => {
             if volatiles.has(Volatiles::ATTRACT) {
                 abilities::activate(battle, holder, ability);
@@ -244,20 +229,14 @@ pub(super) fn update(battle: &mut Battle, holder: Position, ability: AbilityId) 
                 abilities::activate(battle, holder, ability);
                 volatiles::remove_volatile(battle, holder, Volatiles::TAUNT);
             }
-            return None;
         }
         a::OWN_TEMPO => {
             if volatiles.has(Volatiles::CONFUSION) {
                 abilities::activate(battle, holder, ability);
                 volatiles::remove_volatile(battle, holder, Volatiles::CONFUSION);
             }
-            return None;
         }
-        _ => false,
-    };
-    if cures {
-        abilities::activate(battle, holder, ability);
-        status::cure_status(battle, holder);
+        _ => {}
     }
     None
 }

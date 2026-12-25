@@ -476,7 +476,7 @@ pub(crate) fn update_idle(battle: &Battle, pos: Position, item: ItemId) -> bool 
 /// whatever else holds, while its holder has no status, isn't confused and
 /// has more than half its HP.
 pub(crate) fn update_idle_when_well(dex: &pikapro_data::Dex, item: ItemId) -> bool {
-    dex.item(item).is_berry && item != pikapro_data::gen9::items::LEPPA_BERRY
+    dex.item(item).is_berry && item != pikapro_data::gen9::items::LEPPA_BERRY && owner(item) == Owner::Consumed
 }
 
 // ---------------------------------------------------------------------------

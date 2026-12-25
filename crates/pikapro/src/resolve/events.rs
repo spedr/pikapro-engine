@@ -4082,6 +4082,70 @@ mod tests {
     const PREFIXES: [EventPrefix; 5] =
         [EventPrefix::On, EventPrefix::Source, EventPrefix::Ally, EventPrefix::Foe, EventPrefix::Any];
 
+    /// `update_idle_when_well` says of an ability or an item what
+    /// `update_idle` says of it in every state of a Pokémon that
+    /// [`is_well`], over every ability and item that handles `Update`: a
+    /// mask may skip its handler ([`IDLE_WHEN_WELL`]) exactly when the
+    /// handler does nothing in all of them.
+    #[test]
+    fn idle_when_well_agrees_with_update_idle() {
+        use pikapro_data::{AbilityId, ItemId};
+
+        let format = Format::gen9_doubles();
+        let teams = [crate::testing::sample_team(&format), crate::testing::sample_team(&format)];
+        let mut battle = Battle::new(format, teams, BattleOptions::new(Seed::fast(1))).unwrap();
+        let dex = battle.format.dex;
+        let pos = Position::new(SideId::P1, 0);
+        // What else a handler might read: the volatiles (Attract and Taunt
+        // for Oblivious, Mental Herb's), just over half the HP or all of it
+        // (berries, Gluttony), a move out of PP (Leppa Berry), and the
+        // item's and ability's own state.
+        let plain = battle.state.side(SideId::P1).team[0];
+        battle.state.side_mut(SideId::P1).in_slot_mut(0).set_volatiles(!Volatiles::CONFUSION);
+        let loaded = battle.state.side(SideId::P1).team[0];
+        let states: Vec<PokemonState> = (0..32)
+            .map(|bits: u32| {
+                let on = |bit: u32| bits >> bit & 1 != 0;
+                let mut mon = if on(0) { loaded } else { plain };
+                mon.hp = if on(1) { mon.max_hp() / 2 + 1 } else { mon.max_hp() };
+                mon.moves[0].pp = if on(2) { 0 } else { mon.moves[0].max_pp };
+                (mon.item_state.booster_started, mon.item_state.umbrella_inactive) = (on(3), on(3));
+                mon.ability_state.gluttony = on(4);
+                assert!(is_well(&mon));
+                mon
+            })
+            .collect();
+        let mut idle = |set: &dyn Fn(&mut PokemonState), ask: &dyn Fn(&Battle) -> bool| {
+            states.iter().all(|&mon| {
+                let slot = &mut battle.state.side_mut(SideId::P1).team[0];
+                *slot = mon;
+                set(slot);
+                ask(&battle)
+            })
+        };
+        let (mut abilities_idle, mut items_idle) = (0, 0);
+        for id in (0..dex.abilities.len() as u16).map(AbilityId) {
+            if has(dex.ability(id).events.0, Event::Update) {
+                let want = idle(&|mon| mon.ability = id, &|battle| abilities::update_idle(battle, pos, id));
+                assert_eq!(abilities::update_idle_when_well(id), want, "{}", dex.ability(id).name);
+                abilities_idle += u32::from(want);
+            }
+        }
+        for id in (0..dex.items.len() as u16).map(ItemId) {
+            if has(dex.item(id).events.0, Event::Update) {
+                // (Gluttony eats a pinch berry at half its HP.)
+                let set = |mon: &mut PokemonState| {
+                    mon.item = Some(id);
+                    mon.ability = pikapro_data::gen9::abilities::GLUTTONY;
+                };
+                let want = idle(&set, &|battle| items::update_idle(battle, pos, id));
+                assert_eq!(items::update_idle_when_well(dex, id), want, "{}", dex.item(id).name);
+                items_idle += u32::from(want);
+            }
+        }
+        assert!(abilities_idle >= 9 && items_idle >= 15, "{abilities_idle} abilities, {items_idle} items");
+    }
+
     /// Every registry entry is in its `*_events` mask, so `event_filter`
     /// and the [`Masks`] never skip a handler.
     #[test]
