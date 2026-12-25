@@ -384,14 +384,18 @@ pub(super) fn after_move_secondary(
             let actor = actor(battle, holder);
             let cause = Cause::ability(ability);
             battle.emit(BattleEvent::StartFrom { actor, what: "typechange", arg: Some(LineArg::Type(ty)), cause });
-            // A right-hand Pokémon's queued Curse is re-aimed at its left.
-            if battle.format.active_per_side() == 2 && holder.slot == 1 {
-                let id = mon(battle, holder)?.id;
-                let me = queue::MonRef { side: holder.side, id };
+            // A right-hand Pokémon's queued Curse is re-aimed at its left:
+            // its first queued move (`queue.willMove(target)`), if that is
+            // Curse. Any other action stays as it is, its mark included.
+            if battle.format.active_per_side() == 2
+                && holder.slot == 1
+                && let Some((_, queued)) = queue::will_move_action(battle, holder)
+                && matches!(queued.kind, queue::ActionKind::Move { move_id: moves::CURSE, .. })
+            {
                 battle.queue.change(
-                    |q| matches!(q.kind, queue::ActionKind::Move { .. }) && q.mon == Some(me),
-                    |action| {
-                        if let queue::ActionKind::Move { move_id: moves::CURSE, target_loc, .. } = &mut action.kind {
+                    |q| matches!(q.kind, queue::ActionKind::Move { .. }) && q.mon == queued.mon,
+                    |curse| {
+                        if let queue::ActionKind::Move { target_loc, .. } = &mut curse.kind {
                             *target_loc = -1;
                         }
                     },
