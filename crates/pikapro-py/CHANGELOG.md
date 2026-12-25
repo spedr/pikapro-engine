@@ -45,11 +45,11 @@ crates have their own [changelog](../../CHANGELOG.md).
   observed, 49–89% more steps a second on one thread and 51–81% on four
   (`championsvgc` and `gen9singles`, measured on a shared 4-core x86-64
   machine). Large numbers of battles gain the most.
-- `VecEnv` steps on several threads: a step that writes straight
-  into your buffers runs on threads that last instead of threads started
-  for it, and does so from 384 KB of outputs per thread, down from 1 MB.
-  The extension module now contains rayon-core (and crossbeam), whose
-  licenses are in THIRD_PARTY_NOTICES.
+- Large `VecEnv` steps on several threads run on a thread pool kept between
+  steps, instead of threads started for each one, and from 384 KB of outputs
+  per thread (was 1 MB). `spin_us` has no effect on these steps. The extension
+  module now contains rayon-core and crossbeam, whose licenses are in
+  THIRD_PARTY_NOTICES.
 - Checked against Pokémon Showdown's master at commit `7aa073f`
   (2026-12-05), up from `fa76963`. Champions battles follow Showdown's
   changes: Flash Fire's boost lasts until its holder leaves the field

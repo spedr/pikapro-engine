@@ -1,7 +1,9 @@
 # Performance journal
 
-A log of the performance hunt on this branch
-(`claude/pikapro-engine-perf-g973jd`). Newest results are in "Ideas tried".
+A log of the performance hunt after 0.3.0, on the branch
+`claude/pikapro-engine-perf-g973jd`: the commits it names are that branch's.
+"The final code" is `7d55898`; the fixes of the reviews after it aren't
+measured here. The newest ideas come first in "Ideas tried".
 
 The maintainer ended the hunt. Its own stopping rule, five ideas in a row under 1% on
 every headline workload, was not met: of the last five, 57 gained 1% in battles, 60 14%
@@ -174,7 +176,7 @@ clear change of VecEnv (-0.55 to +0.44%).
 For such a comparison link with `-Clink-arg=-fuse-ld=lld` and
 `-Clink-arg=-Wl,--shuffle-sections=.text*=N,--shuffle-sections=.rodata*=N,--shuffle-sections=.data*=N`.
 
-## Checks on the final code (`7d55898`; only text changed after it)
+## Checks on the final code (`7d55898`)
 
 - rustfmt, clippy (also with the PyO3 layer), the dependency rule, notices, docs: clean.
 - Rust, whole workspace: 775 passed, 0 failed, 1 ignored (golden replays, determinism

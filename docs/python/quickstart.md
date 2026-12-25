@@ -89,8 +89,8 @@ print(ev.evaluate(policy, "random", "championsvgc", 500, observation="basic", ma
 
 The full script is
 [`examples/sb3_maskable_ppo.py`](../../crates/pikapro-py/examples/sb3_maskable_ppo.py).
-On 4 CPU threads the snippet's `model.learn(400_000)` takes about 40
-seconds
+On 4 CPU threads of an Apple M4 Pro, with version 0.1.0, the snippet's
+`model.learn(400_000)` takes about 40 seconds
 <!-- bench: the snippet as written, timed around model.learn; 2026-11-08, Apple M4 Pro (12 cores, 24 GB) macOS, the 0.1.0 release tree, torch 2.14 (CPU) and sb3-contrib 2.9, Python 3.13: 40 s (10,010 steps/s), one run. The example script (its defaults, 4 threads), same session: 39 s, median of 3 -->
 (the script's figure is the same). The policy clearly beats Random but
 not the heuristics

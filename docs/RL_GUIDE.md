@@ -137,8 +137,8 @@ Examples of wiring, not recommended agents, in
   `BattleView`.
 
 Full runs with their defaults (championsvgc, `"sets"` teams, the `ko`
-reward, `max_turns=100`) on 4 CPU threads of an Apple M4 Pro, evaluated
-over 500 mirrored episodes with a greedy policy:
+reward, `max_turns=100`) with version 0.1.0 on 4 CPU threads of an Apple M4
+Pro, evaluated over 500 mirrored episodes with a greedy policy:
 
 | example | training | vs Random | vs SimpleHeuristics |
 |---|---|---|---|

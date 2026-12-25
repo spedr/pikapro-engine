@@ -25,7 +25,7 @@ pikapro-data                    static tables (the `legality` feature: learnsets
 pikapro-conformance, pikapro-bench   dev tools over the others (publish = false)
 ```
 
-`pikapro-py` adds PyO3 and numpy behind its `python` feature;
+`pikapro-py` adds rayon-core, and PyO3 and numpy behind its `python` feature;
 `pikapro-showdown-server` adds tokio; `pikapro-bench` adds Criterion.
 
 Rules:
@@ -111,14 +111,16 @@ from the state, and the encoders in `pikapro-rl` read only that view.
 
 ## Performance design
 
-- **No heap in state.** Teams, move slots and action lists are fixed-capacity
-  inline `StackVec`s, and `BattleState` is `Copy`. A new battle starts as a
-  copy of a blank one that is built once.
+- **No heap in state.** Teams, move slots and the action queue are
+  fixed-capacity inline `StackVec`s, a slot's legal actions are a bit set
+  (`SlotActions`), and `BattleState` is `Copy`. A new battle starts as a copy
+  of a blank one that is built once.
 - **Volatile data belongs to the slots.** The order, durations and data of
   the volatiles (230 bytes) are `SideState::volatile_counters`, one per
-  active slot: a Pokémon off the field has none. A switch out resets them
-  and Ally Switch swaps them with the team positions. Baton Pass copies them:
-  what it must not pass is kept out or reset there.
+  active slot: a Pokémon off the field has none. Switching out resets them,
+  Ally Switch swaps them with the two Pokémon, and Baton Pass copies them all
+  (`copy_volatiles` in `resolve/order.rs`): a new field that must not be
+  passed on has to be restored there.
 - **`PokemonState` is in the order of use** (`#[repr(C)]`): what every step
   reads of a benched Pokémon comes first. Put a new field beside the ones it
   is read with.
@@ -133,39 +135,43 @@ from the state, and the encoders in `pikapro-rl` read only that view.
   `Battle::fork(seed)` clones with a new RNG stream.
 - **Legal actions once per request.** They are computed when a request is
   issued and cached on the `Battle`.
-- **Work is skipped when nothing asks for it, and checked in debug builds.**
-  Most hooks and events of a turn have no taker. An event nothing on the field
-  handles is told from masks (`MasksMemo` in `resolve/events.rs`) and draws
-  only what its sort would; `resolve/own.rs` has, per move, the steps the move
-  has code for; `nothing_in_the_way` asks once what five steps before a hit
-  would each ask every target. For shortcuts like these, debug builds also
-  take the long way on a copy and compare. Keep that for every new one: it has
-  caught a real parity bug.
-- **Queued actions keep what was worked out.** Showdown works out the priority
-  and speed of all queued actions again before each move. Here each action has
-  a mark that says what that would give, and the refresh is skipped while all
-  have one (`mark` in `resolve/queue.rs`, which lists the rules). Change a
-  queued action only through `Queue::change`, and call `Queue::forget` when a
-  Pokémon changes slots.
-- **Hard-to-predict tests are arithmetic.** Which Pokémon is faster, how many
-  tie or which slots are filled is close to a coin flip, and a wrong guess
-  costs as much as 50 instructions. Sorts give each entry its rank, flags come
-  from tables, and draws nobody reads go through `BattleRng::skip_if`. The
-  compiler turns some of this back into branches; `core::hint::black_box` on
-  the mask stops it, and the comments say where.
-- **Small structs are written where they are read.** A struct written field by
-  field and copied at once stalls the CPU until the writes reach the cache.
-  Small results are returned in a register (`Relay`, `ActionSpeed`), larger
-  ones written into the caller's place.
-- **Battles are read ahead when they outgrow the caches.** `VecEnv` reads one
-  field of each cache line of the next battle (`warm`) before its step, so the
-  misses overlap. A new field on a line of its own belongs in `warm`.
-- **Threads own their shards.** Each thread of the pool runs its own battles
-  and steals only once it runs out (`Claims` in `pikapro-rl/src/pool.rs`), so
-  a battle stays in one core's cache. The Python package runs large steps on
-  threads that last (`StepThreads`).
+- **Work nobody asks for is skipped.** Most events and move hooks of a turn
+  have no handler. Cheap tests find that out: masks of the events that
+  something on the field handles (`MasksMemo` in `resolve/events.rs`), and a
+  table of the steps each move has code of its own for (`resolve/own.rs`). A
+  skipped event still makes the random draws Showdown makes.
+- **Debug builds check most shortcuts.** They also take the long way on a copy
+  of the battle and compare. Do that for every new one: it has caught a real
+  parity bug.
+- **Queued actions keep their priority.** Showdown works out the priority and
+  speed of every queued action again before each move. Here an action has a
+  `mark` while nothing its priority depends on has changed. If all have one
+  and the speeds are the same, only the random draws of that refresh are made
+  (`refresh` and `mark` in `resolve/queue.rs` have the exact rules). So change
+  a queued action only through `Queue::change`, and call `Queue::forget` when
+  a Pokémon changes slots.
+- **No branch where the CPU guesses badly.** Which Pokémon is faster or which
+  slots are filled is close to a coin flip, and a wrong guess costs as much as
+  50 instructions. Such tests are arithmetic or a table instead. Where the
+  compiler would turn one back into a branch, `core::hint::black_box` stops
+  it, and a comment says so.
+- **Results aren't copied right after they are written.** Reading a struct
+  back while its fields are still being written makes the CPU wait. Small
+  results are returned in a register (`Relay`, `ActionSpeed`); larger ones
+  are written where the caller keeps them.
+- **Battles are read ahead when they outgrow the caches.** `VecEnv` reads the
+  next battle's memory (`warm`) before its step, so that it arrives together
+  and not piece by piece. A large new field belongs in `warm`.
+- **Each thread keeps its own battles.** It gets the same ones in every call,
+  so they stay in its core's cache; a thread that finishes early helps the one
+  with the most left (`Claims` in `pikapro-rl/src/pool.rs`). The Python
+  package runs large steps on a thread pool it keeps between steps
+  (`StepThreads`).
 - **Episodes restart in place.** `Env::restart` writes the next battle over
-  the old one, and keeps a copy to put back if the start fails or panics.
+  the old one. It keeps the old one's state to put back if the start fails.
+
+What was tried, kept and dropped, with measurements, is in the
+[performance journal](PERF_JOURNAL.md).
 
 ## Data
 

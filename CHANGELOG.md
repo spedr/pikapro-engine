@@ -16,26 +16,27 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   Seviper, Tatsugiri, Terrakion, Virizion and Zangoose (Heatran, Latias,
   Latios and Tatsugiri with every forme). A team with one fails there.
   `Regulation::MC.info().bans` lists them before the items.
-
 - `pikapro::legal::SlotActions`, one slot's legal actions, is a compact set
   (16 bytes) instead of a `StackVec<SlotAction, 40>` (161 bytes), and
   `LegalActions::slot` returns it by value instead of a slice. The actions
   and their order are the same, so `sample` and `joint` are too. To
   migrate: `iter()` gives `SlotAction`s, not references; `list[k]` is
-  `list.get(k)`; for a slice, take `list.to_vec()`; `list.push(a)` is
-  `list.insert(a)`; `SlotActions::new()` is `SlotActions::new(slot)`.
-  `contains`, `len`, `is_empty` and `==` with an array work as before.
+  `list.get(k)`; for a slice, take `list.to_vec()`; `SlotActions::new()` is
+  `SlotActions::new(slot)`; `list.push(a)` is `list.insert(a)`, which puts `a`
+  in its fixed place whatever the order of the calls, and leaves out an
+  action no slot can have. `contains`, `len`, `is_empty` and `==` with an
+  array work as before.
 - `pikapro_view::OwnActive`, `OwnMoves` and `OwnMove` are now other names
   for `pikapro::request::ActiveRequest`, `MoveChoices` and `MoveRequest`,
   which had the same fields and variants. Code that uses them compiles as
-  before, except a trait implemented for both of a pair (drop one). Their
-  `Debug` output shows the engine's names.
+  before, unless it implements a trait for both types of a pair: drop one of
+  the two. Their `Debug` output shows the engine's names.
 - The order, durations and data of a Pokémon's volatile conditions are
   kept per active slot, not per Pokémon: `SideState::volatile_counters`
   replaces `PokemonState::volatile_counters`. `BattleState::at` and
   `SideState::active` (and their `_mut`) return a `Mon` or a `MonMut`, a
   Pokémon with its slot's counters, instead of a reference to its
-  `PokemonState`. A battle is a fifth smaller and forks 17% faster. To migrate:
+  `PokemonState`. A battle takes about 6 KB instead of 8 KB. To migrate:
   - Fields and methods of `PokemonState` are reached through a `Mon` as
     before, and so is `volatile_counters`. Where a `&PokemonState` is
     asked for, pass `&mon`; to copy it, `*mon`. A binding that is changed
@@ -55,30 +56,31 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
     an `Option` each: `None` unless it is transformed.
   - `pikapro_view::check::check_row` takes a `Mon`.
 - `MoveId` and `ItemId` no longer have a public field: an `Option` of one
-  is now as small as the id and compared at once. `MoveId(5)` still makes
-  one, in constants too, but `u16::MAX` panics (no table has that many
-  entries). To migrate: `id.0` is `id.raw()`, or `id.index()` for a
+  is now no larger than the id, and compared in one step. `MoveId(5)` still
+  makes one, in constants too, but `u16::MAX` panics (no table has that
+  many entries). To migrate: `id.0` is `id.raw()`, or `id.index()` for a
   `usize`; a pattern `MoveId(n)` is a comparison or `id.raw()`.
-  `SpeciesId` and `AbilityId` are as before.
-- `pikapro_rl::env::EnvConfig` has a new public field, `step_threads`: what
-  runs a `VecEnv` call that writes straight into the caller's buffers. To
-  migrate a struct literal that lists every field, add
-  `step_threads: Arc::new(StartThreads)`, which starts threads for each
-  such call as before; `EnvConfig::new` sets it. Implement `StepThreads`
-  over a thread pool crate to save those starts.
+  `SpeciesId` and `AbilityId` keep theirs, and have `raw()` too.
 
 ### Added
 
 - `Battle::restart` starts a new battle in the place of another one, in the
   same format: what `Battle::new` returns, without allocating or copying
   the 6 KB battle. For loops that play one battle after another.
-- `Battle::write_active_request` is `Battle::active_request` written where
-  the caller keeps it.
-- `PublicTracker::warm`, `OwnOverlay::warm` and `OwnTeam::warm` do for a
-  player's view what `Battle::warm` does for the battle: they read a field
-  of each cache line ahead of a step.
-- `StackVec::find_all` is `iter().position()` that asks every place of the
-  capacity without a branch, and `StatBoosts::NONE` is no boost at all.
+- `Battle::swap_events` swaps the event log's buffer for one of yours, so
+  that many battles can share one.
+- `Battle::write_active_request` is `Battle::active_request`, written into a
+  value you pass in.
+- `Battle::warm`, `PublicTracker::warm`, `OwnOverlay::warm` and
+  `OwnTeam::warm` read what the next turn uses into the CPU's caches, for
+  loops over more battles than the caches hold. `pikapro::util::warm` does
+  it for one value.
+- `pikapro_rl::env::EnvConfig::step_threads`: what runs a `VecEnv` call that
+  writes straight into the caller's buffers. `StartThreads`, the default,
+  starts threads for each such call, as before. Implement `StepThreads` over
+  a thread pool to save those starts.
+- `StackVec::position` (`iter().position()` without a branch),
+  `StackVec::map_capacity` and `StatBoosts::NONE`.
 
 ### Changed
 
@@ -101,20 +103,14 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
 - Champions validation: Greninja-Bond and Tatsugiri-Stretchy use their
   base species' learnsets, and Greninja-Bond is no longer event-only, so
   a team with either may validate differently.
-- Faster, with the same results, events and random draws (measured on a
-  shared 4-core x86-64 VM against the last commit before, plain builds;
-  between PGO builds one-thread steps gain as much, whole battles a little
-  less: 38–51%):
-  - `VecEnv` steps from Python, both players observed: 59–82% more a
-    second in `championsvgc` and 49–89% in `gen9singles` on one thread,
-    51–81% on four. A thousand battles and more gain the most: one that has
-    left the CPU's caches is read ahead of its step.
+- Faster, with the same results, events and random draws. Measured on a
+  shared 4-core x86-64 machine, against the same code without these changes:
+  - `VecEnv` steps from Python, both players observed: 49–89% more a second
+    on one thread and 51–81% on four (`championsvgc` and `gen9singles`).
+    A thousand battles or more gain the most.
   - Whole battles without a view: 38–56% more a second, by format.
-    `Battle::new` takes a third less time, `Battle::fork` a fifth less, and
-    working out the legal actions about two thirds less.
-  - The Python package runs large `VecEnv` steps on threads that last,
-    instead of starting threads in each step. They come from `rayon-core`,
-    a new dependency of pikapro-py only (MIT or Apache-2.0).
+  - `Battle::new` takes a third less time, `Battle::fork` a fifth less, and
+    working out the legal actions two thirds less.
 
 ## 0.3.0 (2026-12-02)
 

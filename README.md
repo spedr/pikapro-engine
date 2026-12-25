@@ -13,7 +13,8 @@ to each random number it draws.
 The same seed and choices give the same battle on every platform and
 thread count. One thread plays about 20,800 Champions VGC battles per
 second <!-- bench: engine championsvgc 1 thread; 2026-11-08, Apple M4 Pro (12 cores, 24 GB) macOS, the 0.1.0 release tree, `cargo bench-sim --format championsvgc --battles 20000 --threads 1`, median of 3 -->, roughly 295× Showdown's rate in turns per second
-([how this is measured](docs/python/performance.md#the-engine)).
+([measured on version 0.1.0](docs/python/performance.md#the-engine); later
+versions are faster).
 
 It comes with Python bindings, a reinforcement-learning environment and a
 Showdown-protocol client.

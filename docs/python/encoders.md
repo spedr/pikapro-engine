@@ -82,10 +82,33 @@ format's dex and `move_facts`, `species_types` and `effect16` (type
 effectiveness). `PlayerView::series` has the score and the earlier
 games' records in a best-of series.
 
-[`encode/basic.rs`](../../crates/pikapro-rl/src/encode/basic.rs) is a
-complete encoder to copy. Pass yours as
-`EnvConfig::observation` (`Observation::new(MyEncoder)`). To use it from
-Python, add its name to `observation_arg` in
+This one says of each Pokémon whether it is on the field, and its HP:
+
+```rust
+use pikapro_rl::encode::ctx::ROWS;
+use pikapro_rl::encode::{Encoder, ViewCtx, flag};
+use pikapro_rl::tables::Tables;
+use pikapro_view::PlayerView;
+
+struct ActiveAndHp;
+
+impl Encoder for ActiveAndHp {
+    fn size(&self) -> usize {
+        2 * ROWS * 2
+    }
+
+    fn encode(&self, view: &PlayerView<'_>, tables: &Tables, out: &mut [f32]) {
+        let ctx = ViewCtx::new(view, tables);
+        for (mon, out) in ctx.mons.as_flattened().iter().zip(out.chunks_exact_mut(2)) {
+            out[0] = flag(mon.is_active());
+            out[1] = mon.hp_frac();
+        }
+    }
+}
+```
+
+Pass yours as `EnvConfig::observation` (`Observation::new(ActiveAndHp)`). To
+use it from Python, add its name to `observation_arg` in
 `crates/pikapro-py/src/rl.rs` and build the package from source
 ([install](install.md)).
 

@@ -16,7 +16,8 @@ random-vs-random battles.
 
 Measured with it on championsvgc, with the sample teams, both players
 observed and factored masks. The `VecEnv` figures include encoding the
-`basic` observation:
+`basic` observation. The figures on this page are version 0.1.0's, and later
+versions are faster ([details](#how-these-were-measured)):
 
 | mode | threads | n | steps/s | battles/s | Python wrapper |
 |---|---|---|---|---|---|
@@ -37,14 +38,15 @@ about 22 of them here. For the engine alone, see
   oversubscribing slows both.
 - A step returns when the slowest shard finishes. Battles are split into
   `shards_per_thread` (8) shards per thread. A thread runs its own shards
-  first, the same ones in every call, then takes over the others' last
-  ones; raise it if your battles are uneven.
-- From about 32 battles per thread (the default observation, both players)
-  the threads write straight into your buffers. Smaller steps are written
-  by the workers into their own and copied by the calling thread.
-- Idle workers spin for `spin_us` (50 µs) before they sleep. Raise it if
-  your policy's inference between steps is short, lower it to leave the
-  cores to other work.
+  first, the same ones in every call, then helps the thread with the most
+  left. Raise `shards_per_thread` if your battles are uneven.
+- From about 28 battles per thread (the `basic` observation, factored
+  masks) the threads write straight into your buffers. In smaller steps each
+  worker writes into a buffer of its own, and the calling thread copies the
+  results.
+- In those smaller steps, idle workers spin for `spin_us` (50 µs) before
+  they sleep. Raise it if your policy's inference between steps is short,
+  lower it to leave the cores to other work. Larger steps don't use it.
 - With both players observed, one thread keeps about 50% of the raw
   engine's speed (60% with a built-in opponent). Twelve threads keep
   38–44% of the 12-thread engine's. On this machine more battles per
@@ -175,9 +177,11 @@ second:
 
 ## How these were measured
 
-Every figure is the median of three runs on an Apple M4 Pro (12 cores,
-24 GB of RAM, macOS). The `<!-- bench: ... -->` comment next to each figure
-in the Markdown source gives its command.
+Every figure was measured on version 0.1.0 and is the median of three runs on
+an Apple M4 Pro (12 cores, 24 GB of RAM, macOS). Later versions are faster:
+the [changelog](../../crates/pikapro-py/CHANGELOG.md) says by how much. The
+`<!-- bench: ... -->` comment next to each figure in the Markdown source gives
+its command.
 
 The Showdown comparison counts turns because the two sides' random players
 don't play the same battles. Showdown's turns include writing and parsing
