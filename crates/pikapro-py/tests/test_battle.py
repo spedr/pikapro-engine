@@ -222,6 +222,29 @@ def test_state_and_arrays(format_id):
     assert field[pikapro.column("winner", pikapro.FIELD_COLUMNS)] == (b.winner if b.winner is not None else 2)
 
 
+def test_state_shows_a_transform():
+    """`state()`'s fields of a Transform are the Pokémon's while it is
+    transformed and `None` before and after; volatile conditions' data are
+    in the active slot's `volatile_counters`."""
+    ditto = "Ditto\nAbility: Limber\n- Transform\n\nMew\nAbility: Synchronize\n- Splash\n"
+    snorlax = "Snorlax\nAbility: Thick Fat\n- Splash\n"
+    b = pikapro.Battle("gen9singles", [ditto, snorlax], seed=1)
+
+    def fields(k):
+        side = b.state().sides[0]
+        slot = side.volatile_counters[0]
+        return side.team[k].species, side.team[k].transformed_into, side.team[k].own_species, slot.transform is not None
+
+    b.submit(0, "move 1")
+    b.submit(1, "move 1")
+    assert fields(0) == ("Ditto", "Snorlax", "Ditto", True)
+    assert fields(1) == ("Mew", None, None, True)
+    b.submit(0, "switch 2")
+    b.submit(1, "move 1")
+    assert fields(0) == ("Mew", None, None, False)
+    assert fields(1) == ("Ditto", None, None, False)
+
+
 def test_choice_input_is_strict():
     fmt = "gen9doubles"
     b = pikapro.Battle(fmt, teams(fmt), seed=1)

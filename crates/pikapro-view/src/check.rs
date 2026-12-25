@@ -394,8 +394,8 @@ pub fn check_sound(tracker: &PublicTracker, battle: &Battle) -> Result<(), Viola
             }
             // A Mega Evolution after Transform changes the engine's
             // species (`setSpecies`), not whom it transformed into.
-            if let (Some(tv), Some(_)) = (av.transformed, c.transform)
-                && tv.species != details_species(mon.transformed_into)
+            if let (Some(tv), Some(into)) = (av.transformed, mon.transformed_into)
+                && tv.species != details_species(into)
                 && !view.flags.has(MonFlags::MEGA)
             {
                 return fail(Some(slot), Some(row), "transformed into", format!("{:?}", tv.species));
@@ -406,7 +406,7 @@ pub fn check_sound(tracker: &PublicTracker, battle: &Battle) -> Result<(), Viola
                 if types != mon.types {
                     return fail(Some(slot), Some(row), "types", format!("{types:?} vs {:?}", mon.types));
                 }
-                let own = if c.transform.is_some() { mon.own_species } else { mon.species };
+                let own = mon.own_species.unwrap_or(mon.species);
                 if view.species != details_species(own) {
                     return fail(Some(slot), Some(row), "species", format!("{:?} vs {:?}", view.species, own));
                 }

@@ -31,7 +31,7 @@ fn base_of(dex: &Dex, species: SpeciesId) -> SpeciesId {
 /// Showdown's `pokemon.species`: the species it transformed into, if it
 /// did (`species` stays its own).
 pub(crate) fn species_of(mon: &PokemonState) -> SpeciesId {
-    if mon.volatiles.has(Volatiles::TRANSFORMED) { mon.transformed_into } else { mon.species }
+    if mon.volatiles.has(Volatiles::TRANSFORMED) { mon.transformed_into.unwrap_or(mon.species) } else { mon.species }
 }
 
 /// `canTerastallize(pokemon)` when the Pokémon is created: `null` (never)

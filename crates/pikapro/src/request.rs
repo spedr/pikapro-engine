@@ -315,7 +315,11 @@ impl Battle {
     fn base_stored_stats(&self, mon: &PokemonState) -> Stats<u16> {
         // A transformed Pokémon keeps the forme it transformed in (a
         // temporary one included: Minior-Meteor).
-        let species = if mon.volatiles.has(Volatiles::TRANSFORMED) { mon.own_species } else { mon.species };
+        let species = if mon.volatiles.has(Volatiles::TRANSFORMED) {
+            mon.own_species.unwrap_or(mon.species)
+        } else {
+            mon.species
+        };
         let base = self.format.dex.species(species).base_stats;
         let mut stats = mon.set_stats;
         for stat in [Stat::Atk, Stat::Def, Stat::SpA, Stat::SpD, Stat::Spe] {

@@ -16,6 +16,28 @@ crates have their own [changelog](../../CHANGELOG.md).
   Grumpig, Heatran, Kecleon, Latias, Latios, Porygon-Z, Regice,
   Regidrago, Regieleki, Regigigas, Regirock, Registeel, Seviper,
   Tatsugiri, Terrakion, Virizion and Zangoose.
+- `Battle.state()` shows the engine's new layout: the order, durations
+  and data of volatile conditions are kept per active slot, not per
+  Pokémon. With `side = state.sides[s]`, what to change:
+  - `side.team[k].volatile_counters` is `side.volatile_counters[k]`, for
+    an active Pokémon (`k` is its slot: 0, or 0 and 1 in doubles). A
+    benched Pokémon has none (it had counters with nothing in them).
+  - `side.team[k].volatiles.order` is
+    `side.volatile_counters[k].order.order`.
+  - These moved from `volatile_counters` to the Pokémon itself, under the
+    same name: `ability_order`, `item_order`, `ability_state`,
+    `item_state`, `added_type`, `type_unknown`, `apparent_types`,
+    `times_attacked`, `damaged_by` and `attacked_by`. So
+    `side.team[k].volatile_counters.item_state` is
+    `side.team[k].item_state`.
+  - `volatile_counters.types` is the Pokémon's `changed_types`, and
+    `volatile_counters.transform.species` and `.own_species` are its
+    `transformed_into` and `own_species` (`None` unless it is
+    transformed). The rest of `transform` is in
+    `side.volatile_counters[k].transform`.
+
+  `Battle.arrays()`, `BattlePool.state()`, views, observations and logs
+  are as before.
 
 ### Changed
 

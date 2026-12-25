@@ -305,7 +305,7 @@ impl OwnOverlay {
             let transformed = mon.volatiles.has(Volatiles::TRANSFORMED);
             // `baseStoredStats`: the current forme's (the one it
             // transformed in, if it did), from the set.
-            let forme = if transformed { mon.own_species } else { mon.species };
+            let forme = if transformed { mon.own_species.unwrap_or(mon.species) } else { mon.species };
             *stats = if forme == mon.base_species {
                 let st = mon.set_stats;
                 [st[Stat::Atk], st[Stat::Def], st[Stat::SpA], st[Stat::SpD], st[Stat::Spe]]

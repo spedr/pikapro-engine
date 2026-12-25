@@ -1409,13 +1409,13 @@ pub struct PokemonState {
     /// the status is `Sleep`.
     pub sleep_source_ally: bool,
     /// While transformed ([`Volatiles::TRANSFORMED`]), the species it
-    /// transformed into (weight, species checks).
-    pub transformed_into: SpeciesId,
+    /// transformed into (weight, species checks); otherwise `None`.
+    pub transformed_into: Option<SpeciesId>,
     /// While transformed, its own species when it transformed, possibly a
     /// temporary forme (Minior-Meteor): Showdown's `baseStoredStats`, which
     /// Transform's `setSpecies` leaves alone, come from it (requests'
-    /// `stats`).
-    pub own_species: SpeciesId,
+    /// `stats`). Otherwise `None`.
+    pub own_species: Option<SpeciesId>,
     /// Showdown's `lastItem`: the last item it used or ate (Recycle,
     /// Harvest, Pickup).
     pub last_item: Option<ItemId>,
@@ -1526,8 +1526,8 @@ impl Default for PokemonState {
             changed_types: None,
             added_type: None,
             type_unknown: false,
-            transformed_into: SpeciesId::default(),
-            own_species: SpeciesId::default(),
+            transformed_into: None,
+            own_species: None,
             ability_order: 0,
             item_order: 0,
             ability_state: AbilityState::NEW,
@@ -1714,8 +1714,8 @@ impl MonMut<'_> {
         *self.volatile_counters = VolatileCounters::default();
         // (Transform's data in the Pokémon itself: read only while it is
         // transformed, but part of what makes two positions equal.)
-        self.transformed_into = SpeciesId::default();
-        self.own_species = SpeciesId::default();
+        self.transformed_into = None;
+        self.own_species = None;
         self.times_attacked = 0;
         self.damaged_by = 0;
         self.attacked_by = 0;

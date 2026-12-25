@@ -48,8 +48,8 @@ impl PokemonState {
         // weighs what the Mega forme weighs (`weighthg`), and species
         // checks see it.
         if self.volatiles.has(Volatiles::TRANSFORMED) {
-            self.own_species = species;
-            self.transformed_into = species;
+            self.own_species = Some(species);
+            self.transformed_into = Some(species);
         }
         self.changed_types = Some(data.types);
         self.added_type = None;

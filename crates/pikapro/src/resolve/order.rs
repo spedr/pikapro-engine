@@ -1231,8 +1231,8 @@ pub(crate) fn transform_into(
     mon.clear_volatiles(Volatiles::MIMIC);
     mon.add_volatile(Volatiles::TRANSFORMED);
     mon.volatile_counters.transform = Some(base);
-    mon.transformed_into = into.species;
-    mon.own_species = source.species;
+    mon.transformed_into = Some(into.species);
+    mon.own_species = Some(source.species);
     for stat in [Stat::Atk, Stat::Def, Stat::SpA, Stat::SpD, Stat::Spe] {
         mon.stats[stat] = into.stats[stat];
     }
@@ -1763,9 +1763,6 @@ mod tests {
     fn an_ended_transform_leaves_no_trace() {
         use pikapro_data::gen9::abilities as a;
 
-        use crate::state::PokemonState;
-
-        let blank = PokemonState::default();
         let (mut switched, mut fainted) = (0, 0);
         for format in [Format::gen9_singles(), Format::gen9_doubles()] {
             for seed in 0..40 {
@@ -1800,8 +1797,7 @@ mod tests {
                             if transformed {
                                 continue;
                             }
-                            assert_eq!(mon.transformed_into, blank.transformed_into);
-                            assert_eq!(mon.own_species, blank.own_species);
+                            assert_eq!((mon.transformed_into, mon.own_species), (None, None));
                             if before.contains(&(side, mon.id, true)) {
                                 *(if mon.hp == 0 { &mut fainted } else { &mut switched }) += 1;
                             }

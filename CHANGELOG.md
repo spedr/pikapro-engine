@@ -52,7 +52,7 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
     `damaged_by` and `attacked_by`. `VolatileCounters::types` is
     `PokemonState::changed_types`. `TransformBase::species` and
     `own_species` are `PokemonState::transformed_into` and `own_species`,
-    meaningful while `Volatiles::TRANSFORMED` is set.
+    an `Option` each: `None` unless it is transformed.
   - `pikapro_view::check::check_row` takes a `Mon`.
 - `MoveId` and `ItemId` no longer have a public field: an `Option` of one
   is now as small as the id and compared at once. `MoveId(5)` still makes

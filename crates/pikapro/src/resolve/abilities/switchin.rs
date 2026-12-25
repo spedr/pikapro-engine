@@ -582,7 +582,7 @@ pub(crate) fn seen_details(side: &crate::state::SideState, mon: &PokemonState) -
     if !seen.volatiles.has(Volatiles::TRANSFORMED) {
         return None;
     }
-    Some(seen.transformed_into)
+    seen.transformed_into
 }
 
 /// Whether the Pokémon at `pos` is disguised by Illusion.

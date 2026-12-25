@@ -1172,7 +1172,7 @@ fn stuck(side: &SideState, slot: usize) -> bool {
 
 /// `pokemon.species`: the species it transformed into, if it did.
 fn species(mon: &PokemonState) -> pikapro_data::SpeciesId {
-    if mon.volatiles.has(Volatiles::TRANSFORMED) { mon.transformed_into } else { mon.species }
+    if mon.volatiles.has(Volatiles::TRANSFORMED) { mon.transformed_into.unwrap_or(mon.species) } else { mon.species }
 }
 
 #[cfg(test)]
