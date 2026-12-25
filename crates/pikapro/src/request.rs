@@ -448,17 +448,25 @@ impl Battle {
     ) -> bool {
         let dex = self.format.dex;
         let mut any = false;
+        // The end of the turn sets `m.disabled` for every disable, and a
+        // move request comes right after it. While the battle waits for a
+        // switch in the middle of a turn, what has blocked a move since
+        // (Taunt, Encore, ...) isn't in it yet.
+        let up_to_date = self.issued_request(pos.side) == Request::Move;
         out.fill_from(&mon.moves, |i, m| {
-            // Every disable sets `m.disabled`; the request of the last
-            // active Pokémon shows the moves only Imprison disables as
-            // usable.
+            // The request of the last active Pokémon shows the moves only
+            // Imprison disables as usable.
             let disabled = m.pp == 0
-                || if alive {
+                || if !alive {
+                    self.fainted_move_disabled(&mon, m.id)
+                } else if up_to_date {
                     m.disabled && !(last_active && resolve::request_shows_usable(self, pos, i))
                 } else {
-                    self.fainted_move_disabled(&mon, m.id)
+                    !last_active && m.disabled || !resolve::request_shows_usable(self, pos, i)
                 };
-            debug_assert!(!alive || m.disabled || resolve::request_shows_usable(self, pos, i) == (m.pp > 0));
+            debug_assert!(
+                !alive || !up_to_date || m.disabled || resolve::request_shows_usable(self, pos, i) == (m.pp > 0)
+            );
             let target = resolve::request_target(&mon, m.id, m.target.unwrap_or_else(|| dex.move_(m.id).target));
             any |= !disabled;
             MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled }
@@ -611,6 +619,38 @@ mod tests {
         let choice = battle.legal_actions(SideId::P2).joint()[0];
         battle.submit(SideId::P2, choice).unwrap();
         assert!(SideId::BOTH.iter().all(|&s| !battle.request_data(s).answered));
+    }
+
+    /// While the battle waits in the middle of a turn for the other side's
+    /// switch (U-turn), a move Taunt has blocked in that turn shows as
+    /// disabled, before the end of the turn has marked it.
+    #[test]
+    fn a_move_blocked_in_mid_turn_shows_as_disabled() {
+        use pikapro_data::gen9::{moves as m, species as s};
+
+        use super::MoveChoices;
+        use crate::state::Volatiles;
+        use crate::{Choice, PokemonSet, SlotAction, Target, Team, TeamPreview};
+
+        let set = |species, moves: &[_]| PokemonSet::new(species).with_moves(moves);
+        let mut format = Format::gen9_doubles();
+        format.team_preview = TeamPreview::None;
+        let p1 = [set(s::WEAVILE, &[m::TAUNT]), set(s::SNORLAX, &[m::U_TURN]), set(s::DRAGAPULT, &[m::SPLASH])];
+        let p2 = [set(s::SHUCKLE, &[m::SPLASH, m::TACKLE]), set(s::TORKOAL, &[m::SPLASH])];
+        let teams = [Team::new(p1.to_vec()), Team::new(p2.to_vec())];
+        let mut b = Battle::new(format, teams, BattleOptions::new(Seed::fast(1))).unwrap();
+        let disabled = |b: &Battle| match b.active_request(SideId::P2, 0).unwrap().moves {
+            MoveChoices::Moves(moves) => moves.iter().map(|m| m.disabled).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(disabled(&b), [false, false]);
+        let use_move = |index, target| SlotAction::Move { index, target, gimmick: None };
+        let foe = |slot| Some(Target::Foe(slot));
+        b.submit(SideId::P1, Choice::Actions([use_move(0, foe(0)), use_move(0, foe(1))])).unwrap();
+        b.submit(SideId::P2, Choice::Actions([use_move(1, foe(0)), use_move(0, None)])).unwrap();
+        assert_eq!(b.issued_request(SideId::P1), Request::ForceSwitch { slots: [false, true] });
+        assert!(b.state().side(SideId::P2).team[0].volatiles.has(Volatiles::TAUNT));
+        assert_eq!(disabled(&b), [true, false]);
     }
 
     /// Only the format's active slots have an entry: a benched Pokémon
