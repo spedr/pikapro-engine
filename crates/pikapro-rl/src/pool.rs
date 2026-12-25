@@ -230,7 +230,8 @@ impl<S: Slot> Env<S> {
     /// [`Env::with_battle`] in place, with a new battle of `sheets`: every
     /// field is set as `with_battle` sets it (building one and moving it
     /// into place would copy an episode, several kilobytes, several times).
-    /// On an error the old episode is whole.
+    /// On an error, and on a panic of the engine or of `slot`, the old
+    /// episode is whole ([`Undo`]).
     pub(crate) fn restart(
         &mut self,
         options: BattleOptions,
@@ -254,8 +255,11 @@ impl<S: Slot> Env<S> {
             unreported,
             slot: payload,
         } = self;
-        battle.restart([&sheets[0].team, &sheets[1].team], options)?;
-        *payload = slot(battle);
+        let mut undo = Undo { old: battle.clone(), battle, done: false };
+        let begun = undo.battle.restart([&sheets[0].team, &sheets[1].team], options).map(|()| slot(undo.battle));
+        // (An error leaves the battle as it was.)
+        undo.done = true;
+        *payload = begun?;
         *policy = BattleRng::new(Seed::fast(!seed));
         *kept_sheets = sheets;
         *kept_episode = episode;
@@ -326,6 +330,26 @@ impl<S: Slot> Env<S> {
     /// over, and nothing of it shows until its next one starts.
     pub fn is_poisoned(&self) -> bool {
         self.poisoned.is_some()
+    }
+}
+
+/// Puts `old` back into `battle` when dropped before it is `done`: when a
+/// panic unwinds through a restart in place. Without it the battle would be
+/// the new episode's, perhaps half built, beside the old one's teams, number,
+/// seed and payload, and calls that read them together ([`Pool::with_env`],
+/// Python's `battle(i)`) would mix two episodes. The copy of the battle it
+/// takes costs a `championsvgc` environment 0.15% of its time.
+struct Undo<'a> {
+    battle: &'a mut Battle,
+    old: Battle,
+    done: bool,
+}
+
+impl Drop for Undo<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            std::mem::swap(self.battle, &mut self.old);
+        }
     }
 }
 
@@ -1896,6 +1920,54 @@ mod tests {
             pool.reset(Some(vec![2])).unwrap();
             assert_eq!(pool.episodes(), [0, 1, 6, 3]);
             assert!(pool.masks(MaskKind::Choice).unwrap()[4 * size..6 * size].iter().any(|&m| m));
+        }
+    }
+
+    /// A panic while the next episode starts (once its battle has replaced
+    /// the old one in place) or an error leaves the old episode whole: its
+    /// battle, teams, number, seed and counts, which go together. The start
+    /// after it works.
+    #[test]
+    fn a_failed_restart_leaves_the_old_episode_whole() {
+        for format in [Format::gen9_singles(), Format::champions_vgc()] {
+            let c = PoolConfig { log: true, ..config(format, 2) };
+            let pool = Pool::new(c.clone(), 1).unwrap();
+            for _ in 0..3 {
+                pool.step(pool.sample_random(ActionMode::Choice).unwrap(), ActionMode::Choice).unwrap();
+            }
+            pool.with_env_mut(1, |env| {
+                let all = |env: &Env| {
+                    let b = &env.battle;
+                    let battle = format!("{:?} {:?} {:?}", b.state(), b.events(), b.seed());
+                    let requests = SideId::BOTH.map(|side| format!("{:?}", b.legal_actions(side)));
+                    let rest = (env.episode, env.seed(), env.started, env.decisions, env.revealed);
+                    (battle, requests, format!("{rest:?} {:?} {:?}", env.policy, env.is_poisoned()))
+                };
+                let (before, old_sheets) = (all(env), env.sheets.clone());
+                assert!(env.battle.turn() > 0 && env.decisions > 0);
+                let (options, seed) = (battle_options(&c, 77), 77);
+                let other = Arc::new([old_sheets[1].clone(), old_sheets[0].clone()]);
+                let start = |env: &mut Env, sheets: &Arc<[TeamSheet; 2]>, boom: bool| {
+                    env.restart(options, sheets.clone(), 9, 5, seed, |battle| {
+                        assert!(battle.turn() <= 1 && battle.seed() == Seed::fast(seed), "the new battle is in place");
+                        assert!(!boom, "boom");
+                    })
+                };
+                let panicked = catch_unwind(AssertUnwindSafe(|| start(env, &other, true)));
+                assert_eq!(panic_message(&*panicked.unwrap_err()), "boom");
+                assert_eq!(all(env), before);
+                assert!(Arc::ptr_eq(&env.sheets, &old_sheets));
+                let empty = Arc::new([old_sheets[0].clone(), TeamSheet::new(pikapro::Team::new(vec![]))]);
+                start(env, &empty, false).unwrap_err();
+                assert_eq!(all(env), before);
+                assert!(Arc::ptr_eq(&env.sheets, &old_sheets));
+                start(env, &other, false).unwrap();
+                assert_eq!((env.episode, env.seed(), env.started, env.decisions), (9, 77, 5, 0));
+                assert!(Arc::ptr_eq(&env.sheets, &other));
+                let new = new_battle(&c, &other, seed).unwrap();
+                assert_eq!((env.battle.state(), env.battle.events()), (new.state(), new.events()));
+            })
+            .unwrap();
         }
     }
 

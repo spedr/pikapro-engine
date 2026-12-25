@@ -622,8 +622,8 @@ enum Place<'a> {
 }
 
 /// Battle `i`'s episode number `started` (its first is 0): a series' next
-/// game with `carry`, put in `place`. On an error `place` is left as it
-/// was.
+/// game with `carry`, put in `place`. On an error or a panic `place` is left
+/// as it was.
 fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, place: Place<'_>) -> Result<(), String> {
     let ctx = job.ctx;
     let config = job.config;
@@ -656,7 +656,11 @@ fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, place: P
     let start = Start { opponent, agent_side, series };
     // (A battle that restarts goes on with the shard's event buffer, which
     // the last one had: `lend_events`.)
-    let slot = |battle: &mut Battle| EnvSlot::new(battle, ctx, open, closed, &sheets, seed, start);
+    let slot = |battle: &mut Battle| {
+        #[cfg(test)]
+        assert!(!ctx.panic_start.is_some_and(|f| f(episode)), "episode {episode}: panics (test)");
+        EnvSlot::new(battle, ctx, open, closed, &sheets, seed, start)
+    };
     match place {
         Place::Over(env) => {
             let options = battle_options(config, seed);

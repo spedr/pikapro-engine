@@ -290,6 +290,10 @@ pub(crate) struct Ctx {
     /// Tests: the episodes that fail to start, with an error.
     #[cfg(test)]
     fail_start: Option<fn(u64) -> bool>,
+    /// Tests: the episodes that panic while they start, once their battle has
+    /// replaced the last one.
+    #[cfg(test)]
+    panic_start: Option<fn(u64) -> bool>,
 }
 
 /// The trackers' configuration for `config`.
@@ -464,6 +468,8 @@ impl VecEnv {
             shape,
             #[cfg(test)]
             fail_start: None,
+            #[cfg(test)]
+            panic_start: None,
         });
         let pool_config = PoolConfig {
             seed: config.seed,

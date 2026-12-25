@@ -372,6 +372,68 @@ fn an_episode_that_fails_to_start_is_skipped() {
     }
 }
 
+/// An episode that panics while it starts, once its battle has replaced the
+/// last one in place, is skipped the same way, and what the calls that read a
+/// battle give until the next start is the last episode's, whole: its battle
+/// is what its seed, teams and choices replay to, at the turn the final row
+/// says.
+#[test]
+fn a_panic_while_an_episode_starts_leaves_the_last_one_whole() {
+    let odd = |e: u64| e % 2 == 1;
+    let replay = |r: &EpisodeRecord, format: &Format| {
+        let teams = r.sheets.each_ref().map(|s| s.team.clone());
+        let mut battle =
+            pikapro::Battle::new(format.clone(), teams, pikapro::BattleOptions::new(pikapro::Seed::fast(r.seed)))
+                .unwrap();
+        for &(side, choice) in &r.choices {
+            battle.submit(side, choice).unwrap();
+        }
+        battle
+    };
+    for format in [Format::gen9_singles(), Format::champions_vgc()] {
+        for autoreset in [Autoreset::NextStep, Autoreset::SameStep] {
+            let c = EnvConfig { autoreset, record: true, ..config(format.clone(), 3) };
+            let (clean, _) = ends(&env(c.clone(), 1), 1200);
+            for threads in [1, 2] {
+                let mut e = env(c.clone(), threads);
+                Arc::get_mut(&mut e.ctx).unwrap().panic_start = Some(|e| e % 2 == 1);
+                let failed = ends(&e, 400);
+                assert!(failed.1.iter().all(|err| err.message.ends_with(": panics (test)")), "{:?}", failed.1);
+                check_skipped(failed, &clean, autoreset == Autoreset::SameStep, odd);
+            }
+            // Step by step.
+            let mut e = env(c, 1);
+            Arc::get_mut(&mut e.ctx).unwrap().panic_start = Some(|e| e % 2 == 1);
+            let (mut b, mut checked) = (e.buffers(), 0);
+            let actions = vec![RANDOM_ACTION; 3 * 2 * e.actions_per_player()];
+            e.reset(Some(SEED + 7), &mut b.as_out()).unwrap();
+            e.take_errors();
+            for _ in 0..200 {
+                e.step(&actions, &mut b.as_out()).unwrap();
+                for err in e.take_errors() {
+                    let i = err.battle;
+                    let record = e.record(i, false).unwrap();
+                    assert!(odd(err.episode) && record.episode != err.episode);
+                    e.with_env(i, |env| {
+                        let want = replay(&record, &format);
+                        assert!(env.is_poisoned() && env.battle.state() == want.state());
+                        assert_eq!((env.battle.seed(), env.battle.result()), (want.seed(), want.result()));
+                        assert_eq!((env.episode, env.seed()), (record.episode, record.seed));
+                        assert!(Arc::ptr_eq(&env.sheets, &record.sheets));
+                        assert_eq!(env.slot.agent_side(), record.agent_side);
+                        if autoreset == Autoreset::SameStep {
+                            assert_eq!(b.final_turns[i], env.battle.turn());
+                        }
+                    })
+                    .unwrap();
+                    checked += 1;
+                }
+            }
+            assert!(checked >= 3, "{checked}");
+        }
+    }
+}
+
 /// A built-in opponent that panics when its team has one Pokémon, and
 /// plays as [`RandomPolicy`](crate::policy::RandomPolicy) otherwise.
 #[derive(Debug)]
