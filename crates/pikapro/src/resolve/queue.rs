@@ -130,6 +130,19 @@ pub(crate) struct Action {
 /// The bits of [`Action::mark`]: enough for [`refresh`] to tell that working
 /// out the action's priority and speed again would change neither, and what
 /// that would draw.
+///
+/// What the mark was worked out from must not change without the queue
+/// knowing. That is the action itself (its move, target location and
+/// original target) and its Pokémon's slot:
+/// - Only what has just worked out an action's speed sets its mark
+///   ([`Action::set_speed`]). An action that other code puts in the queue
+///   ([`Queue::push`], [`Queue::insert`]) or changes in it
+///   ([`Queue::change`]) has none, and nothing else reaches the actions.
+/// - Whatever moves a Pokémon to another slot calls [`Queue::forget`]
+///   (`switch_in`, `order::swap_position`).
+///
+/// [`refresh`] looks at all the rest again (the speeds, who stands, the
+/// terrain, `ModifyPriority` handlers, a Pokémon revived in its slot).
 mod mark {
     /// The kinds of foes standing with which it draws the move's target
     /// (`order::draw_target`).
@@ -171,8 +184,8 @@ impl Action {
         self.mark = speed.mark;
     }
 
-    /// Something its [`mark`] was worked out from changes.
-    pub fn forget(&mut self) {
+    /// Something its [`mark`] was worked out from changes, or may have.
+    fn forget(&mut self) {
         self.mark = 0;
     }
 
@@ -283,10 +296,23 @@ impl Queue {
         self.items.tail(self.head as usize)
     }
 
+    /// The queued actions, to change. (Private: whoever changes what an
+    /// action's [`mark`] was worked out from must [`Action::forget`] it.
+    /// Other modules have [`Queue::change`], which does.)
     #[inline]
-    pub fn as_mut_slice(&mut self) -> &mut [Action] {
+    fn as_mut_slice(&mut self) -> &mut [Action] {
         self.strict = false;
         self.items.tail_mut(self.head as usize)
+    }
+
+    /// Changes the first action that `which` is true of, if there is one:
+    /// its order, its move or its target. (The next refresh works out its
+    /// priority and speed.)
+    pub fn change(&mut self, which: impl FnMut(&&mut Action) -> bool, change: impl FnOnce(&mut Action)) {
+        if let Some(action) = self.as_mut_slice().iter_mut().find(which) {
+            change(action);
+            action.forget();
+        }
     }
 
     #[inline]
@@ -314,9 +340,10 @@ impl Queue {
         self.strict = false;
     }
 
-    pub fn push(&mut self, action: Action) {
+    pub fn push(&mut self, mut action: Action) {
         self.make_room();
         self.strict = false;
+        action.forget();
         self.items.push(action);
     }
 
@@ -332,9 +359,10 @@ impl Queue {
     }
 
     /// Inserts at `index` counted from the front of the queue.
-    pub fn insert(&mut self, index: usize, action: Action) {
+    pub fn insert(&mut self, index: usize, mut action: Action) {
         self.make_room();
         self.strict = false;
+        action.forget();
         self.items.insert(self.head as usize + index, action);
     }
 
@@ -349,11 +377,11 @@ impl Queue {
         slot.set_speed(speed);
     }
 
-    /// Its actions of `mon`, or of all if `None`, change places
-    /// ([`Action::forget`]).
-    pub fn forget(&mut self, mon: Option<MonRef>) {
+    /// The Pokémon in `moved` change slots, or leave or enter one: what is
+    /// queued for them has to be worked out again ([`Action::forget`]).
+    pub fn forget(&mut self, moved: [MonRef; 2]) {
         for action in self.items.tail_mut(self.head as usize) {
-            if mon.is_none() || action.mon == mon {
+            if action.mon.is_some_and(|m| m == moved[0] || m == moved[1]) {
                 action.forget();
             }
         }
@@ -1238,6 +1266,37 @@ mod tests {
                 assert_eq!(a.sort_key().cmp(&b.sort_key()), a.compare(b), "{a:?} vs {b:?}");
             }
         }
+    }
+
+    /// Color Change re-aims its holder's queued Curse at the ally
+    /// (`curse.target`), which draws no target: the refreshes after it must
+    /// see that. (In debug builds a refresh skipped wrongly panics.)
+    #[test]
+    fn a_curse_color_change_re_aims_is_refreshed() {
+        use pikapro_data::gen9::{abilities as a, moves as m, species as s};
+
+        use crate::{BattleOptions, Choice, Format, PokemonSet, SlotAction, Target, Team};
+
+        let mut re_aimed = 0;
+        for seed in 0..20 {
+            // The foe's lead hits the holder first (Color Change: Water);
+            // the holder's partner knocks that foe out before the Curse.
+            let holder = PokemonSet::new(s::SNORLAX).with_ability(a::COLOR_CHANGE).with_moves(&[m::CURSE]);
+            let partner = PokemonSet::new(s::GARCHOMP).with_moves(&[m::EARTH_POWER]);
+            let lead = PokemonSet::new(s::PIKACHU).with_level(80).with_moves(&[m::AQUA_JET]);
+            let other = PokemonSet::new(s::SHUCKLE).with_moves(&[m::SPLASH]);
+            let teams = [Team::new(vec![partner, holder]), Team::new(vec![lead, other])];
+            let mut format = Format::gen9_doubles();
+            format.team_preview = crate::TeamPreview::None;
+            let mut b = Battle::new(format, teams, BattleOptions::new(crate::Seed::fast(seed))).unwrap();
+            let use_move = |target| SlotAction::Move { index: 0, target, gimmick: None };
+            b.submit(SideId::P1, Choice::Actions([use_move(Some(Target::Foe(0))), use_move(None)])).unwrap();
+            b.submit(SideId::P2, Choice::Actions([use_move(Some(Target::Foe(1))), use_move(None)])).unwrap();
+            let changed =
+                b.events().iter().any(|e| matches!(e, crate::BattleEvent::StartFrom { what: "typechange", .. }));
+            re_aimed += u32::from(changed && b.state().side(SideId::P2).team[0].is_fainted());
+        }
+        assert!(re_aimed >= 15, "{re_aimed}");
     }
 
     #[test]

@@ -632,15 +632,15 @@ pub(super) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
                 // A Ghost-type Curse queued by the target now aims at its
                 // left ally slot.
                 let id = mon_mut(battle, target).id;
-                for action in battle.queue.as_mut_slice() {
-                    if action.mon.is_some_and(|m| m.side == target.side && m.id == id)
-                        && let ActionKind::Move { move_id: ids::CURSE, target_loc, .. } = &mut action.kind
-                    {
-                        *target_loc = -1;
-                        action.forget();
-                        break;
-                    }
-                }
+                let me = super::queue::MonRef { side: target.side, id };
+                battle.queue.change(
+                    |a| a.mon == Some(me) && matches!(a.kind, ActionKind::Move { move_id: ids::CURSE, .. }),
+                    |action| {
+                        if let ActionKind::Move { target_loc, .. } = &mut action.kind {
+                            *target_loc = -1;
+                        }
+                    },
+                );
             }
             Succeeded
         }

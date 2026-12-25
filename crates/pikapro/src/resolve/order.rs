@@ -547,9 +547,9 @@ pub(crate) fn new_ability_state(battle: &mut Battle, pos: Position) {
 fn swap_position(battle: &mut Battle, user: Position, slot: u8, move_id: MoveId) {
     let a = actor(battle, user);
     battle.emit(BattleEvent::Swap { actor: a, slot, move_id });
+    battle.queue.forget([mon_ref(battle, user), mon_ref(battle, Position::new(user.side, slot))]);
     let side = battle.state.side_mut(user.side);
     side.team.swap(user.slot as usize, slot as usize);
-    battle.queue.forget(None);
     side.volatile_counters.swap(user.slot as usize, slot as usize);
     // The move goes on from the user's new position.
     if let Some((pos, m)) = battle.active_move
@@ -894,8 +894,9 @@ pub(crate) fn on_hit(battle: &mut Battle, target: Position, user: Position, move
             if battle.format.active_per_side() == 1 {
                 return fail;
             }
-            let Some((i, _)) = queue::will_move_action(battle, target) else { return fail };
-            battle.queue.as_mut_slice()[i].order = 201;
+            let Some((_, action)) = queue::will_move_action(battle, target) else { return fail };
+            let its = |a: &&mut Action| a.mon == action.mon && matches!(a.kind, ActionKind::Move { .. });
+            battle.queue.change(its, |action| action.order = 201);
             activate(battle, target, move_id, None, 0);
             ok
         }

@@ -825,8 +825,7 @@ pub(crate) fn switch_in(battle: &mut Battle, incoming: MonRef, slot: usize, from
     }
     let side = battle.state.side_mut(incoming.side);
     let position = side.position_of(incoming.id).expect("incoming Pokémon is on the team");
-    // (What is still queued for the Pokémon that was in the slot.)
-    battle.queue.forget(Some(MonRef { side: incoming.side, id: side.team[slot].id }));
+    battle.queue.forget([incoming, MonRef { side: incoming.side, id: side.team[slot].id }]);
     side.team.swap(slot, position);
     // The incoming Pokémon has no volatile conditions yet, or those of the
     // slot it comes from.

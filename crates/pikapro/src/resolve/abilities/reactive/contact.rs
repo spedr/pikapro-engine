@@ -388,15 +388,14 @@ pub(super) fn after_move_secondary(
             if battle.format.active_per_side() == 2 && holder.slot == 1 {
                 let id = mon(battle, holder)?.id;
                 let me = queue::MonRef { side: holder.side, id };
-                if let Some(action) = battle
-                    .queue
-                    .as_mut_slice()
-                    .iter_mut()
-                    .find(|q| matches!(q.kind, queue::ActionKind::Move { .. }) && q.mon == Some(me))
-                    && let queue::ActionKind::Move { move_id: moves::CURSE, target_loc, .. } = &mut action.kind
-                {
-                    *target_loc = -1;
-                }
+                battle.queue.change(
+                    |q| matches!(q.kind, queue::ActionKind::Move { .. }) && q.mon == Some(me),
+                    |action| {
+                        if let queue::ActionKind::Move { move_id: moves::CURSE, target_loc, .. } = &mut action.kind {
+                            *target_loc = -1;
+                        }
+                    },
+                );
             }
             None
         }
