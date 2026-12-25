@@ -1756,6 +1756,64 @@ mod tests {
         assert_eq!(mon.stats, own_stats);
     }
 
+    /// Every way a Transform ends (switching out, dragged out, fainting,
+    /// passing with Baton Pass) leaves nothing of it in the Pokémon, so that
+    /// positions that are the same in play compare equal and hash alike.
+    #[test]
+    fn an_ended_transform_leaves_no_trace() {
+        use pikapro_data::gen9::abilities as a;
+
+        use crate::state::PokemonState;
+
+        let blank = PokemonState::default();
+        let (mut switched, mut fainted) = (0, 0);
+        for format in [Format::gen9_singles(), Format::gen9_doubles()] {
+            for seed in 0..40 {
+                let team = |lead: u8| {
+                    let ditto = PokemonSet::new(species::DITTO).with_ability(a::IMPOSTER).with_moves(&[m::TRANSFORM]);
+                    let mew = PokemonSet::new(species::MEW).with_moves(&[
+                        m::TRANSFORM,
+                        m::BATON_PASS,
+                        m::DRAGON_TAIL,
+                        m::PSYCHIC,
+                    ]);
+                    let other = PokemonSet::new(species::SNORLAX).with_moves(&[m::WHIRLWIND, m::EARTHQUAKE]);
+                    let sets = [ditto.clone(), mew.clone(), other, ditto, mew.with_ability(a::SYNCHRONIZE)];
+                    Team::new(sets.into_iter().cycle().skip(lead as usize).take(5).collect())
+                };
+                let options = BattleOptions::new(Seed::fast(6_300_000 + seed));
+                let mut b = Battle::new(format.clone(), [team(0), team(1)], options).unwrap();
+                let mut rng = crate::BattleRng::new(Seed::fast(seed));
+                let mut before = Vec::new();
+                while !b.is_over() && b.turn() < 60 {
+                    for side in SideId::BOTH {
+                        if !b.legal_actions(side).is_waiting() {
+                            let choice = b.legal_actions(side).sample(&mut rng);
+                            b.submit(side, choice).unwrap();
+                        }
+                    }
+                    let mut now = Vec::new();
+                    for side in SideId::BOTH {
+                        for mon in &b.state.side(side).team {
+                            let transformed = mon.volatiles.has(Volatiles::TRANSFORMED);
+                            now.push((side, mon.id, transformed));
+                            if transformed {
+                                continue;
+                            }
+                            assert_eq!(mon.transformed_into, blank.transformed_into);
+                            assert_eq!(mon.own_species, blank.own_species);
+                            if before.contains(&(side, mon.id, true)) {
+                                *(if mon.hp == 0 { &mut fainted } else { &mut switched }) += 1;
+                            }
+                        }
+                    }
+                    before = now;
+                }
+            }
+        }
+        assert!(switched >= 50 && fainted >= 50, "{switched} switched out, {fainted} fainted");
+    }
+
     /// `clearVolatile` deletes only `abilityState.started` and
     /// `itemState.started`: the rest waits for `switchIn`'s new states (a
     /// fainted Neutralizing Gas revived in its slot still has `ending`).

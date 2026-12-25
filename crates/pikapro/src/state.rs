@@ -1712,6 +1712,10 @@ impl MonMut<'_> {
         self.added_type = None;
         self.type_unknown = false;
         *self.volatile_counters = VolatileCounters::default();
+        // (Transform's data in the Pokémon itself: read only while it is
+        // transformed, but part of what makes two positions equal.)
+        self.transformed_into = SpeciesId::default();
+        self.own_species = SpeciesId::default();
         self.times_attacked = 0;
         self.damaged_by = 0;
         self.attacked_by = 0;
