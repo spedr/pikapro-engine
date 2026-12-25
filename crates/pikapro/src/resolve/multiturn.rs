@@ -929,14 +929,10 @@ pub(crate) fn damaged(battle: &mut Battle, target: Position, user: Position, dat
 /// Pokémon that has left the field is forgotten.
 pub(crate) fn end_turn(battle: &mut Battle) {
     let active_per_side = battle.format.active_per_side();
-    let on_field = |side: &crate::state::SideState, id: u8| {
-        (0..active_per_side.min(crate::MAX_ACTIVE))
-            .fold(false, |on, p| on | (side.active[p].is_some() & (side.team.stored(p).id == id)))
-    };
-    // Each side's entries are changed in place, its foe's side read: p1's,
-    // then p2's.
-    let end = |own: &mut crate::state::SideState, foe: &crate::state::SideState| {
-        for m in own.team.iter_mut().take(active_per_side) {
+    let on_field = super::manipulation::on_field(battle);
+    let left = |d: &DamagedBy| on_field & super::power::attacker_bit(d.side, d.id) == 0;
+    for side in &mut battle.state.sides {
+        for m in side.team.iter_mut().take(active_per_side) {
             let entries = &mut m.record.damaged_by;
             // Most often every attacker is still there. (How many there are
             // is hard to predict: two places are always done, and what a
@@ -946,22 +942,19 @@ pub(crate) fn end_turn(battle: &mut Battle) {
                 let there = i < entries.len();
                 let d = entries.stored_mut(i);
                 d.this_turn = false;
-                gone |= there & !on_field(foe, d.id);
+                gone |= there & left(d);
             }
             if entries.len() > 2 {
                 for d in entries[2..].iter_mut() {
                     d.this_turn = false;
-                    gone |= !on_field(foe, d.id);
+                    gone |= left(d);
                 }
             }
             if gone {
-                entries.retain(|d| on_field(foe, d.id));
+                entries.retain(|d| !left(d));
             }
         }
-    };
-    let [p1, p2] = &mut battle.state.sides;
-    end(p1, p2);
-    end(p2, p1);
+    }
 }
 
 /// Metal Burst's and Comeuppance's `onModifyTarget`: aimed at the slot of
