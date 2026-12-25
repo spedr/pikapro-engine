@@ -12,6 +12,7 @@
 //!
 //! With `--show KEY`, that battle's log instead of the hashes.
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -30,12 +31,15 @@ use pikapro_view::HpReport;
 /// An engine battle stops at this turn, and an environment's is cut there.
 const TURNS: u16 = 150;
 /// The battles of an environment, and the steps it plays.
-const ENV_BATTLES: usize = 32;
-const ENV_STEPS: usize = 200;
+const ENV: (usize, usize) = (32, 200);
+/// Those of a large one: enough for `VecEnv` to read each battle ahead of its
+/// step, and for its threads to write straight into the caller's buffers.
+const LARGE_ENV: (usize, usize) = (1024, 50);
 
 /// What a uniform draw seldom puts together: moves, abilities and items that
 /// change the order of the turn, a target, a type or what may be chosen.
-/// Half of the `any` teams draw half of their sets from these.
+/// In half of the `any` teams, each move, ability and item comes from these
+/// lists half of the time.
 const MOVES: &[&str] = &[
     "After You",
     "Ally Switch",
@@ -318,6 +322,12 @@ fn play(format: &Format, teams: [Team; 2], seed: u64, rng: &mut BattleRng, log: 
 /// A battle's log, and whether it panicked.
 type Log = (String, bool);
 
+/// What a panic said.
+fn panic_text(panic: &(dyn Any + Send)) -> &str {
+    let text = panic.downcast_ref::<String>().map(String::as_str);
+    text.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("a panic without a message")
+}
+
 fn engine_battle(source: &Source<'_>, kind: &str, seed: u64) -> Log {
     let mut log = String::new();
     let played = catch_unwind(AssertUnwindSafe(|| {
@@ -327,8 +337,7 @@ fn engine_battle(source: &Source<'_>, kind: &str, seed: u64) -> Log {
     }));
     let panicked = played.is_err();
     if let Err(e) = played {
-        let text = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
-        writeln!(log, "panicked: {}", text.unwrap_or_default()).unwrap();
+        writeln!(log, "panicked: {}", panic_text(&*e)).unwrap();
     }
     (log, panicked)
 }
@@ -336,13 +345,15 @@ fn engine_battle(source: &Source<'_>, kind: &str, seed: u64) -> Log {
 /// Environment `k`, whose number picks its settings: the logs of its battles.
 fn env_battles(source: &Source<'_>, k: u64, seed: u64) -> Vec<Log> {
     let format = source.any.format;
+    // Two in eight are large, with a thread each for half of the battles.
+    let (battles, steps) = if k % 4 == 1 { LARGE_ENV } else { ENV };
     let preview = format.team_preview != TeamPreview::None;
     let mut rng = BattleRng::new(Seed::fast(seed ^ 0xe4_0000_0000));
-    let pairs = (0..ENV_BATTLES as u64).map(|i| {
+    let pairs = (0..battles as u64).map(|i| {
         let kind = if (i / 2) % 2 == 0 { "legal" } else { "any" };
-        Arc::new(source.teams(kind, seed * 64 + i, &mut rng).map(TeamSheet::new))
+        Arc::new(source.teams(kind, (seed << 10) + i, &mut rng).map(TeamSheet::new))
     });
-    let mut config = EnvConfig::new(format.clone(), ENV_BATTLES, Teams::Pairs(pairs.collect()));
+    let mut config = EnvConfig::new(format.clone(), battles, Teams::Pairs(pairs.collect()));
     config.seed = seed;
     config.opponent = Opponent::External.into();
     config.max_turns = Some(TURNS);
@@ -356,27 +367,28 @@ fn env_battles(source: &Source<'_>, k: u64, seed: u64) -> Vec<Log> {
     let (last, series) = (config.autoreset == Autoreset::SameStep, config.series.is_some());
     let env = VecEnv::new(config, 1 + (k % 2) as usize).expect("an environment");
     let mut out = StepBuffers::with(env.shape(), last, series);
-    let actions = vec![RANDOM_ACTION; ENV_BATTLES * 2 * env.actions_per_player()];
-    let mut logs = vec![(String::new(), false); ENV_BATTLES];
+    let actions = vec![RANDOM_ACTION; battles * 2 * env.actions_per_player()];
+    let mut logs = vec![(String::new(), false); battles];
     env.reset(Some(seed), &mut out.as_out()).expect("a reset");
-    for step in 0..ENV_STEPS {
+    for step in 0..steps {
         for (i, (log, _)) in logs.iter_mut().enumerate() {
-            env_row(log, step, i, &out);
+            env_row(log, step, (i, battles), &out);
         }
         env.step(&actions, &mut out.as_out()).expect("a step");
         for error in env.take_errors() {
             logs[error.battle].1 = true;
-            writeln!(logs[error.battle].0, "step {step} failed").unwrap();
+            writeln!(logs[error.battle].0, "step {step} failed: {}", error.message).unwrap();
         }
     }
     logs
 }
 
-/// What a step wrote for battle `i`, a line a field.
-fn env_row(log: &mut String, step: usize, i: usize, out: &StepBuffers) {
-    /// Battle `i`'s part of a buffer.
-    fn part<T>(buffer: &[T], i: usize) -> &[T] {
-        let width = buffer.len() / ENV_BATTLES;
+/// What a step wrote for battle `i.0` of `i.1`, a few fields to a line. The
+/// observations and the masks are hashed.
+fn env_row(log: &mut String, step: usize, i: (usize, usize), out: &StepBuffers) {
+    /// The battle's part of a buffer.
+    fn part<T>(buffer: &[T], (i, battles): (usize, usize)) -> &[T] {
+        let width = buffer.len() / battles;
         &buffer[i * width..][..width]
     }
     let floats = |b: &[f32]| Hash::of(part(b, i).iter().map(|x| u64::from(x.to_bits())));
@@ -411,7 +423,6 @@ fn env_row(log: &mut String, step: usize, i: usize, out: &StepBuffers) {
 
 fn main() {
     let args = Args::read();
-    std::panic::set_hook(Box::new(|_| {})); // reported with the battle's line
     let sources: Vec<Source<'_>> = args.formats.iter().map(Source::new).collect();
     let id = |s: usize| args.formats[s].id;
 
@@ -428,6 +439,8 @@ fn main() {
         return;
     }
 
+    // A battle that panics is counted, and `--show` prints what it said.
+    std::panic::set_hook(Box::new(|_| {}));
     // The work, in pieces: 50 battles, or an environment.
     const PIECE: u64 = 50;
     let mut work: Vec<(usize, &str, u64)> = Vec::new();
@@ -448,7 +461,13 @@ fn main() {
                         writeln!(text, "{key} {hash:016x}{}", if panicked { " panicked" } else { "" }).unwrap();
                     };
                     if kind == "env" {
-                        let logs = env_battles(&sources[s], first, args.seed + first);
+                        // (`VecEnv` catches its battles' panics: this is
+                        // one outside of them, which ends the comparison.)
+                        let play = AssertUnwindSafe(|| env_battles(&sources[s], first, args.seed + first));
+                        let logs = catch_unwind(play).unwrap_or_else(|e| {
+                            eprintln!("env:{}:{first} panicked: {}", id(s), panic_text(&*e));
+                            std::process::exit(101)
+                        });
                         logs.into_iter().enumerate().for_each(|(i, l)| line(format!("env:{}:{first}:{i}", id(s)), l));
                     } else {
                         for k in first..(first + PIECE).min(args.battles) {

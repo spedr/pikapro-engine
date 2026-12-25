@@ -4,9 +4,12 @@
     python3 tools/compare-versions/compare.py [BASE]    # BASE: main by default
 
 Builds main.rs against both, plays the same random battles on each and
-compares them. Exits with 0 if every battle is the same, and with 1 and the
-first line that differs if not. README.md has the details.
+compares them. Exits with 0 if every battle is the same, with 1 and the first
+line that differs if not, and with 2 if a build or a run fails. README.md has
+the details.
 """
+
+from __future__ import annotations
 
 import argparse
 import io
@@ -111,12 +114,15 @@ def main() -> int:
     p.add_argument("base", nargs="?", default="main", help="the commit to compare with (default: main)")
     p.add_argument("--formats", help="format ids, separated by commas (default: every preset)")
     p.add_argument("--battles", type=int, default=1500, help="engine battles per format and kind of team (default: 1500)")
-    p.add_argument("--envs", type=int, default=8, help="environments of 32 battles per format (default: 8)")
+    p.add_argument("--envs", type=int, default=8, help="environments per format (default: 8)")
     p.add_argument("--seed", type=int, default=1, help="the first seed (default: 1); another one plays other battles")
     p.add_argument("--threads", type=int, default=os.cpu_count() or 1)
     p.add_argument("--checks", action="store_true", help="build with the debug assertions (several times slower)")
     p.add_argument("--show", type=int, default=3, metavar="N", help="how many of the differences to show (default: 3)")
     a = p.parse_args()
+
+    if a.battles + a.envs <= 0:
+        p.error("nothing to play")
 
     commit = git("rev-parse", "--verify", f"{a.base}^{{commit}}").decode().strip()
     profile = "checks" if a.checks else "release"
@@ -148,10 +154,12 @@ def main() -> int:
     first = {tuple(k.split(":")[:2]): k for k in reversed(keys)}
     for key in list(dict.fromkeys([*first.values(), *keys]))[: a.show]:
         show_difference(key, programs, args)
-    if not played:
-        sys.exit("nothing was played")
     return 1 if keys else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError as e:
+        print(f"stopped: {' '.join(map(str, e.cmd))} exited with {e.returncode}", file=sys.stderr)
+        sys.exit(2)
