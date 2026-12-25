@@ -125,6 +125,11 @@ cargo test -p pikapro-conformance --test golden
 Never edit a fixture by hand or delete one to make a test pass. Each
 fixture directory has a `MANIFEST`, so a missing fixture fails the test.
 
+A change that shouldn't alter any battle (a faster or simpler version of
+the same code) can also be checked against the code before it:
+`python3 tools/compare-versions/compare.py` plays the same random battles on
+both ([its README](../tools/compare-versions/README.md)).
+
 ## What is compared
 
 - **Every line Showdown writes**, `|split|` blocks included, then each of
