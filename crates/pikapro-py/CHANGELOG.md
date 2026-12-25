@@ -41,7 +41,11 @@ crates have their own [changelog](../../CHANGELOG.md).
 
 ### Changed
 
-- `VecEnv` steps faster on several threads: a step that writes straight
+- `VecEnv` steps faster, with the same results: with both players
+  observed, 49–89% more steps a second on one thread and 51–81% on four
+  (`championsvgc` and `gen9singles`, measured on a shared 4-core x86-64
+  machine). Large numbers of battles gain the most.
+- `VecEnv` steps on several threads: a step that writes straight
   into your buffers runs on threads that last instead of threads started
   for it, and does so from 384 KB of outputs per thread, down from 1 MB.
   The extension module now contains rayon-core (and crossbeam), whose

@@ -112,11 +112,16 @@ from the state, and the encoders in `pikapro-rl` read only that view.
 ## Performance design
 
 - **No heap in state.** Teams, move slots and action lists are fixed-capacity
-  inline `StackVec`s, and `BattleState` is `Copy`.
+  inline `StackVec`s, and `BattleState` is `Copy`. A new battle starts as a
+  copy of a blank one that is built once.
 - **Volatile data belongs to the slots.** The order, durations and data of
   the volatiles (230 bytes) are `SideState::volatile_counters`, one per
   active slot: a Pokémon off the field has none. A switch out resets them
-  and Ally Switch swaps them with the team positions.
+  and Ally Switch swaps them with the team positions. Baton Pass copies them:
+  what it must not pass is kept out or reset there.
+- **`PokemonState` is in the order of use** (`#[repr(C)]`): what every step
+  reads of a benched Pokémon comes first. Put a new field beside the ones it
+  is read with.
 - **Compact IDs.** Species, moves, abilities and items are `u16` indices into
   `&'static` tables.
 - **Integer-only math.** `clippy::float_arithmetic` is denied in core and data.
@@ -136,6 +141,12 @@ from the state, and the encoders in `pikapro-rl` read only that view.
   would each ask every target. For shortcuts like these, debug builds also
   take the long way on a copy and compare. Keep that for every new one: it has
   caught a real parity bug.
+- **Queued actions keep what was worked out.** Showdown works out the priority
+  and speed of all queued actions again before each move. Here each action has
+  a mark that says what that would give, and the refresh is skipped while all
+  have one (`mark` in `resolve/queue.rs`, which lists the rules). Change a
+  queued action only through `Queue::change`, and call `Queue::forget` when a
+  Pokémon changes slots.
 - **Hard-to-predict tests are arithmetic.** Which Pokémon is faster, how many
   tie or which slots are filled is close to a coin flip, and a wrong guess
   costs as much as 50 instructions. Sorts give each entry its rank, flags come
@@ -153,6 +164,8 @@ from the state, and the encoders in `pikapro-rl` read only that view.
   and steals only once it runs out (`Claims` in `pikapro-rl/src/pool.rs`), so
   a battle stays in one core's cache. The Python package runs large steps on
   threads that last (`StepThreads`).
+- **Episodes restart in place.** `Env::restart` writes the next battle over
+  the old one, and keeps a copy to put back if the start fails or panics.
 
 ## Data
 

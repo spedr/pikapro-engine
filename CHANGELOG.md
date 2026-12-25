@@ -105,12 +105,13 @@ package has its own [changelog](crates/pikapro-py/CHANGELOG.md).
   shared 4-core x86-64 VM against the last commit before, plain builds;
   between PGO builds one-thread steps gain as much, whole battles a little
   less: 38–51%):
-  - `VecEnv` steps from Python, both players observed: 57–86% more a
-    second in `championsvgc` and 48–96% in `gen9singles` on one thread,
-    48–75% on four. A thousand battles and more gain the most: one that has
+  - `VecEnv` steps from Python, both players observed: 59–82% more a
+    second in `championsvgc` and 49–89% in `gen9singles` on one thread,
+    51–81% on four. A thousand battles and more gain the most: one that has
     left the CPU's caches is read ahead of its step.
-  - Whole battles without a view: 38–53% more a second, by format.
-    `Battle::new` and `Battle::fork` take almost a quarter less time.
+  - Whole battles without a view: 38–56% more a second, by format.
+    `Battle::new` takes a third less time, `Battle::fork` a fifth less, and
+    working out the legal actions about two thirds less.
   - The Python package runs large `VecEnv` steps on threads that last,
     instead of starting threads in each step. They come from `rayon-core`,
     a new dependency of pikapro-py only (MIT or Apache-2.0).
