@@ -215,19 +215,18 @@ const NO_COPY: u128 = Volatiles::ENCORE
 /// Follow Me and Rage Powder.
 const REDIRECTION: u128 = Volatiles::FOLLOW_ME | Volatiles::RAGE_POWDER;
 
-/// `move.tracksTarget` in the format's dex: Snipe Shot (Pursuit's and Sky
-/// Drop's are Past).
+/// `move.tracksTarget` in the format's dex.
 fn tracks_target(battle: &Battle, move_id: MoveId) -> bool {
     battle.format.dex.moves.get(move_id.index()).is_some_and(data_tracks_target)
 }
 
 /// `move.tracksTarget`, one of the data's `unmodelled` list: only Snipe
-/// Shot has it.
+/// Shot and Sky Drop have it. (Sky Drop is Past, in no legal team; a test
+/// checks these against every move's list.)
 fn data_tracks_target(data: &MoveData) -> bool {
     const SNIPE_SHOT: i16 = pikapro_data::gen9::DEX.moves[ids::SNIPE_SHOT.index()].num;
-    let tracks = data.num == SNIPE_SHOT;
-    debug_assert_eq!(tracks, data.unmodelled.contains(&"tracksTarget"), "{}", data.name);
-    tracks
+    const SKY_DROP: i16 = pikapro_data::gen9::DEX.moves[ids::SKY_DROP.index()].num;
+    (data.num == SNIPE_SHOT) | (data.num == SKY_DROP)
 }
 
 /// `smartTarget` moves.
@@ -1738,6 +1737,15 @@ mod tests {
         assert_eq!(mon.moves[0].id, m::TRANSFORM);
         assert_eq!(mon.types, ditto);
         assert_eq!(mon.stats, own_stats);
+    }
+
+    #[test]
+    fn tracks_target_is_the_datas() {
+        for format in Format::presets() {
+            for data in format.dex.moves {
+                assert_eq!(data_tracks_target(data), data.unmodelled.contains(&"tracksTarget"), "{}", data.name);
+            }
+        }
     }
 
     /// Every way a Transform ends (switching out, dragged out, fainting,
