@@ -58,8 +58,8 @@ use std::time::{Duration, Instant};
 use pikapro::legal::{Revealed, format_actions};
 use pikapro::request::MoveChoices;
 use pikapro::{
-    Battle, BattleOptions, BattleRng, Choice, ChoiceError, Format, LegalActions, MAX_TEAM, Progress, Request, Seed,
-    SideId, SlotAction, TeamError,
+    Battle, BattleEvent, BattleOptions, BattleRng, Choice, ChoiceError, Format, LegalActions, MAX_TEAM, Progress,
+    Request, Seed, SideId, SlotAction, TeamError,
 };
 use pikapro_protocol::TeamSheet;
 
@@ -255,10 +255,9 @@ impl<S: Slot> Env<S> {
             unreported,
             slot: payload,
         } = self;
-        let mut undo = Undo { old: battle.clone(), battle, done: false };
+        let mut undo = Undo::new(battle);
         let begun = undo.battle.restart([&sheets[0].team, &sheets[1].team], options).map(|()| slot(undo.battle));
-        // (An error leaves the battle as it was.)
-        undo.done = true;
+        undo.done = begun.is_ok();
         *payload = begun?;
         *policy = BattleRng::new(Seed::fast(!seed));
         *kept_sheets = sheets;
@@ -333,22 +332,40 @@ impl<S: Slot> Env<S> {
     }
 }
 
-/// Puts `old` back into `battle` when dropped before it is `done`: when a
-/// panic unwinds through a restart in place. Without it the battle would be
-/// the new episode's, perhaps half built, beside the old one's teams, number,
-/// seed and payload, and calls that read them together ([`Pool::with_env`],
-/// Python's `battle(i)`) would mix two episodes. The copy of the battle it
-/// takes costs a `championsvgc` environment 0.15% of its time.
+/// Puts `old` and its `events` back into `battle` when dropped before it is
+/// `done`: when a restart in place fails, or a panic unwinds through it.
+/// Without it the battle would be the new episode's, perhaps half built,
+/// beside the old one's teams, number, seed and payload, and calls that read
+/// them together ([`Pool::with_env`], Python's `battle(i)`) would mix two
+/// episodes. The copy of the battle it takes costs a `championsvgc`
+/// environment 0.15% of its time.
 struct Undo<'a> {
     battle: &'a mut Battle,
+    /// The old battle, without its events.
     old: Battle,
+    events: Vec<BattleEvent>,
     done: bool,
+}
+
+impl<'a> Undo<'a> {
+    /// Before `battle` restarts. What it logged is moved out, not copied
+    /// (it may be a whole episode), and the new battle gets a buffer of that
+    /// size. A buffer without events stays where it is (the one a vector
+    /// environment's shard lends).
+    fn new(battle: &'a mut Battle) -> Undo<'a> {
+        let mut events = Vec::with_capacity(battle.events().len());
+        if !battle.events().is_empty() {
+            battle.swap_events(&mut events);
+        }
+        Undo { old: battle.clone(), battle, events, done: false }
+    }
 }
 
 impl Drop for Undo<'_> {
     fn drop(&mut self) {
         if !self.done {
             std::mem::swap(self.battle, &mut self.old);
+            self.battle.swap_events(&mut self.events);
         }
     }
 }
@@ -1944,7 +1961,9 @@ mod tests {
                     (battle, requests, format!("{rest:?} {:?} {:?}", env.policy, env.is_poisoned()))
                 };
                 let (before, old_sheets) = (all(env), env.sheets.clone());
-                assert!(env.battle.turn() > 0 && env.decisions > 0);
+                // Its events are put back too: the same buffer, not a copy.
+                let buffer = env.battle.events().as_ptr();
+                assert!(env.battle.turn() > 0 && env.decisions > 0 && !env.battle.events().is_empty());
                 let (options, seed) = (battle_options(&c, 77), 77);
                 let other = Arc::new([old_sheets[1].clone(), old_sheets[0].clone()]);
                 let start = |env: &mut Env, sheets: &Arc<[TeamSheet; 2]>, boom: bool| {
@@ -1955,11 +1974,11 @@ mod tests {
                 };
                 let panicked = catch_unwind(AssertUnwindSafe(|| start(env, &other, true)));
                 assert_eq!(panic_message(&*panicked.unwrap_err()), "boom");
-                assert_eq!(all(env), before);
+                assert_eq!((all(env), env.battle.events().as_ptr()), (before.clone(), buffer));
                 assert!(Arc::ptr_eq(&env.sheets, &old_sheets));
                 let empty = Arc::new([old_sheets[0].clone(), TeamSheet::new(pikapro::Team::new(vec![]))]);
                 start(env, &empty, false).unwrap_err();
-                assert_eq!(all(env), before);
+                assert_eq!((all(env), env.battle.events().as_ptr()), (before, buffer));
                 assert!(Arc::ptr_eq(&env.sheets, &old_sheets));
                 start(env, &other, false).unwrap();
                 assert_eq!((env.episode, env.seed(), env.started, env.decisions), (9, 77, 5, 0));
