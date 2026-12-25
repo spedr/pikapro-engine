@@ -30,7 +30,7 @@
 use pikapro_data::gen9::moves as ids;
 use pikapro_data::{MoveCategory, MoveFlags, MoveId, MoveTarget, Stat};
 
-use super::handlers::{Callback, Handler, Handlers, Holder, sub_order, vol};
+use super::handlers::{Callback, Handler, HandlerFn, Handlers, Holder, sub_order, vol};
 use super::queue::{self, Action, ActionKind, speed_sort};
 use super::{DamageSource, actor, apply_damage, moves};
 use super::{conditions, field};
@@ -558,12 +558,12 @@ fn visibly_disabled_moves(battle: &Battle, pos: Position) -> u8 {
     let mon = battle.state.at(pos).expect("disabling moves of an active Pokémon");
     let short = !mon.volatiles.has(VISIBLE_DISABLES) && !field::gravity(battle);
     let mut moves = 0;
-    // Nor does it often have a move that disables itself, or used one last
-    // that can't be used twice: asked for all its moves at once.
+    // Most often no move is disabled: none has an `onDisableMove` of its own,
+    // and the last one used is not a `cantusetwice` move.
     let twice =
         |m: MoveId| battle.format.dex.moves.get(m.index()).is_some_and(|m| m.flags.contains(MoveFlags::CANT_USE_TWICE));
     if short
-        && mon.moves.find_all(|m| super::itemmoves::has_own_disable(m.id)).is_none()
+        && mon.moves.position(|m| super::itemmoves::has_own_disable(m.id)).is_none()
         && !mon.last_move.is_some_and(twice)
     {
         debug_assert!((0..mon.moves.len()).all(|i| !visibly_disabled(battle, pos, i)), "visibly_disabled_moves");
@@ -759,7 +759,7 @@ pub(crate) const RESIDUAL: u128 =
 /// `fieldEvent('Residual')` includes every volatile with a `duration`).
 pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
     let Some(mon) = battle.state.at(pos) else { return };
-    // None of the five below: nothing to collect.
+    // None of the table's volatiles: nothing to collect.
     if !mon.volatiles.has(RESIDUAL) {
         return;
     }
@@ -770,39 +770,19 @@ pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut H
         ..Handler::default()
     };
     let v = mon.volatiles;
-    if v.has(Volatiles::FLINCH) {
-        handlers.push(Handler { volatile_bit: vol(Volatiles::FLINCH), callback: Callback::Plain(end_flinch), ..base });
-    }
-    if v.has(Volatiles::MUST_RECHARGE) {
-        handlers.push(Handler {
-            volatile_bit: vol(Volatiles::MUST_RECHARGE),
-            callback: Callback::Plain(tick_recharge),
-            ..base
-        });
-    }
-    if v.has(Volatiles::TAUNT) {
-        handlers.push(Handler {
-            volatile_bit: vol(Volatiles::TAUNT),
-            order: Some(15),
-            callback: Callback::Plain(tick_taunt),
-            ..base
-        });
-    }
-    if v.has(Volatiles::ENCORE) {
-        handlers.push(Handler {
-            volatile_bit: vol(Volatiles::ENCORE),
-            order: Some(16),
-            callback: Callback::Plain(tick_encore),
-            ..base
-        });
-    }
-    if v.has(Volatiles::DISABLE) {
-        handlers.push(Handler {
-            volatile_bit: vol(Volatiles::DISABLE),
-            order: Some(17),
-            callback: Callback::Plain(tick_disable),
-            ..base
-        });
+    // A `static`, read in place, not built for every Pokémon.
+    static ENTRIES: [(u128, Option<u8>, HandlerFn); 5] = [
+        (Volatiles::FLINCH, None, end_flinch),
+        (Volatiles::MUST_RECHARGE, None, tick_recharge),
+        (Volatiles::TAUNT, Some(15), tick_taunt),
+        (Volatiles::ENCORE, Some(16), tick_encore),
+        (Volatiles::DISABLE, Some(17), tick_disable),
+    ];
+    debug_assert_eq!(ENTRIES.iter().fold(0, |a, e| a | e.0), RESIDUAL);
+    for &(flag, order, run) in &ENTRIES {
+        if v.has(flag) {
+            handlers.push(Handler { volatile_bit: vol(flag), order, callback: Callback::Plain(run), ..base });
+        }
     }
 }
 

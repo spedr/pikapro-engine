@@ -409,9 +409,9 @@ pub struct PublicTracker {
 }
 
 impl PublicTracker {
-    /// Reads a field of each cache line of what following a turn reads, to
-    /// have it in the CPU's caches (as
-    /// [`Battle::warm`](pikapro::Battle::warm)); changes nothing.
+    /// Reads the parts of the tracker that following a turn uses into the
+    /// CPU's caches, as [`Battle::warm`](pikapro::Battle::warm) does the
+    /// battle; changes nothing.
     #[inline]
     pub fn warm(&self) {
         use pikapro::util::warm;

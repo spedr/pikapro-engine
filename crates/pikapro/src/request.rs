@@ -102,8 +102,8 @@ pub enum RequestKind {
 /// `maybe_trapped` it offers switches, under `maybe_disabled` moves, that
 /// the battle may refuse. Showdown then answers `[Unavailable choice]` with
 /// the request updated.
-///
-/// (The recorded channel fixtures' digests hash the fields in this order.)
+// Keep the order of the fields: the digests in pikapro-conformance's channel
+// fixtures hash them in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ActiveRequest {
     /// The moves it can choose (`moves`).

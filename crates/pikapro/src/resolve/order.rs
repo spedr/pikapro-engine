@@ -220,9 +220,10 @@ fn tracks_target(battle: &Battle, move_id: MoveId) -> bool {
     battle.format.dex.moves.get(move_id.index()).is_some_and(data_tracks_target)
 }
 
-/// `move.tracksTarget`, one of the data's `unmodelled` list: only Snipe
-/// Shot and Sky Drop have it. (Sky Drop is Past, in no legal team; a test
-/// checks these against every move's list.)
+/// `move.tracksTarget`: Snipe Shot and Sky Drop (Past, in no legal team).
+///
+/// Compared by number, which is quicker than looking for the name in the
+/// data's `unmodelled` list. A test checks that both agree for every move.
 fn data_tracks_target(data: &MoveData) -> bool {
     const SNIPE_SHOT: i16 = pikapro_data::gen9::DEX.moves[ids::SNIPE_SHOT.index()].num;
     const SKY_DROP: i16 = pikapro_data::gen9::DEX.moves[ids::SKY_DROP.index()].num;
@@ -304,10 +305,10 @@ pub(crate) fn standing(battle: &Battle, side: SideId) -> u32 {
     stands(0) | stands(1)
 }
 
-/// In [`DRAWS`]: aimed at its partner, which draws nothing, unless the
-/// team has one Pokémon or the move is a `smartTarget` one: then `ASK`.
+/// In [`DRAWS`]: aimed at its partner, which draws nothing. Without a
+/// partner, or for a `smartTarget` move, it counts as [`ASK`].
 const AT_ALLY: u8 = 1 << 4;
-/// In [`DRAWS`]: [`get_target`] tells.
+/// In [`DRAWS`]: the table can't tell, so [`get_target`] is run.
 const ASK: u8 = 1 << 5;
 
 /// What a move draws for its target in doubles, by its kind of target, the
@@ -366,9 +367,10 @@ static DRAWS: [[[u8; 8]; 2]; 16] = {
 /// that never reads the target. Most queued moves draw nothing (singles, a
 /// target that still stands, a move on its user) and are told apart here.
 ///
-/// `foes`: [`standing`] of the user's foes. Returns when it draws, while the
-/// user and what it aims at stay where they are: bit `n` is whether it does
-/// with the foes in `n` standing. `None` if that depends on more.
+/// `foes` is [`standing`] of the user's foes. Returns when the move draws,
+/// which holds while the user and its target keep their slots: bit `n` is
+/// set if it does while the foes in `n` stand. `None` if the table can't
+/// tell.
 #[inline(always)]
 pub(crate) fn draw_target(
     battle: &mut Battle,
@@ -391,11 +393,10 @@ pub(crate) fn draw_target(
     let mut draws = Some(0);
     if battle.format.active_per_side() > 1 {
         let case = DRAWS[target_type as usize & 15][user.slot as usize & 1][(loc + 2) as usize & 7];
-        // At its partner, there or fainted.
-        let alone = (battle.state.side(user.side).team.len() < 2) | smart_target_move(move_id);
+        // Whether a move aimed at the partner has to ask after all.
+        let ask_ally = (battle.state.side(user.side).team.len() < 2) | smart_target_move(move_id);
         // (One branch: the compiler would make two, each hard to predict.)
-        if core::hint::black_box((case & ASK != 0) | (case & AT_ALLY != 0) & alone) {
-            // At itself, or at no one with a move for its partner.
+        if core::hint::black_box((case & ASK != 0) | (case & AT_ALLY != 0) & ask_ally) {
             get_target(battle, user, move_id, target_type, loc, None);
             draws = None;
         } else {
@@ -627,7 +628,7 @@ pub(crate) fn deduct_extra_pp(battle: &mut Battle, pos: Position, move_id: MoveI
 /// removes up to `amount` PP. Returns the PP removed.
 fn deduct_pp_of(battle: &mut Battle, pos: Position, move_id: MoveId, amount: u8) -> u8 {
     let Some(mut mon) = battle.state.at_mut(pos) else { return 0 };
-    let Some(index) = mon.moves.find_all(|s| s.id == move_id) else { return 0 };
+    let Some(index) = mon.moves.position(|s| s.id == move_id) else { return 0 };
     mon.record.used_moves |= 1 << index;
     let slot = &mut mon.moves[index];
     let removed = amount.min(slot.pp);

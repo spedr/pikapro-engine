@@ -2,16 +2,17 @@
 //!
 //! The battles are split into contiguous shards, several per thread. The
 //! calling thread and plain `std` worker threads, living as long as the
-//! pool, claim shards until none is left (each its own ones first, the same
-//! in every call, so that a battle stays in one core's caches; then the
-//! others' last ones): each call sends every worker the same job, each
-//! thread runs it on the shards it claims and writes the
-//! results into the shard's buffers, and the caller copies each shard's
-//! buffers into one output as soon as that shard is done, while the others
-//! still run (a single copy per call, into memory the caller hands to
-//! numpy, mostly hidden behind the other shards' work). A call can also run
-//! on threads started for it, which may borrow the caller's memory and
-//! write straight into it.
+//! pool, claim shards until none is left. A thread takes its own first, the
+//! same ones in every call, so that a battle stays in one core's caches; then
+//! it helps the thread with the most left.
+//!
+//! Each call sends every worker the same job. Each thread runs it on the
+//! shards it claims and writes the results into the shard's buffers, and the
+//! caller copies each shard's buffers into one output as soon as that shard
+//! is done, while the others still run (a single copy per call, into memory
+//! the caller hands to numpy, mostly hidden behind the other shards' work). A
+//! call can also run on other threads ([`StepThreads`]), which may borrow the
+//! caller's memory and write straight into it.
 //!
 //! Everything is deterministic and independent of the thread count: battle
 //! `i`'s `k`-th episode is episode `e = i + k * n`, played with battle seed
@@ -622,8 +623,8 @@ impl StepThreads for StartThreads {
 
 /// Hands out a call's shards, each once. Every thread has its own run of
 /// them, the same in every call, so that a battle's memory stays in the
-/// caches of one core; a thread that is through with its own takes over
-/// from the thread with the most left.
+/// caches of one core. A thread that has finished its own helps the one
+/// with the most left.
 #[derive(Debug)]
 struct Claims {
     /// By thread (0: the calling one).

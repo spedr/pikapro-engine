@@ -546,7 +546,8 @@ impl ActionSpace {
                     *x = true;
                 }
             }
-            // (Every position is asked: which can come in is hard to predict.)
+            // Every position is written, legal or not: the CPU guesses badly
+            // which Pokémon can come in.
             let switches = actions.switches();
             for p in 0..MAX_TEAM as u8 {
                 if let Some(x) = switch_index(p).and_then(|k| out.get_mut(self.switch_base() + k)) {

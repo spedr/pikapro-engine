@@ -2367,7 +2367,9 @@ impl PublicTracker {
     ///   doubt, but for a charged move, whose release names it.
     #[inline(always)]
     fn pressure(&self, user: Actor, move_id: MoveId, target: Option<Actor>) -> (u8, u8) {
-        // (Only a Pokémon on the field has a say.)
+        // Only a foe on the field counts, and almost never is one known to
+        // have Pressure. Both slots are asked without a branch: an unknown
+        // ability counts as `u16::MAX`, which is no ability's index.
         let foes = self.side(user.pos.side.foe());
         let known = |slot: usize| {
             foes.slots[slot]
@@ -2460,7 +2462,7 @@ impl PublicTracker {
     /// (`deductPP`'s floor; Pressure against a move out of PP).
     fn spend(&mut self, user: Actor, move_id: MoveId, uses: u8, pp: u8) {
         let Some(mon) = self.mon_mut(user) else { return };
-        let spent = match mon.moves.find_all(|m| m.id == move_id) {
+        let spent = match mon.moves.position(|m| m.id == move_id) {
             Some(i) => {
                 let m = &mut mon.moves[i];
                 m.uses = m.uses.saturating_add(uses);

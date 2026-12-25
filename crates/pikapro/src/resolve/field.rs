@@ -970,10 +970,10 @@ fn court_change(battle: &mut Battle, user: Position) -> bool {
     true
 }
 
-/// End-of-turn handlers (`fieldEvent('Residual')`), collected in Showdown's
-/// order: pseudo-weathers, weather and terrain; then per side its side
-/// conditions (in insertion order) and per active Pokémon its slot
-/// conditions and the side's and the field's handlers for it.
+/// The field's own end-of-turn handlers (`fieldEvent('Residual')`), in
+/// Showdown's order: the pseudo-weathers, then weather and terrain.
+/// (`handlers::residual_handlers` collects the sides' and the Pokémon's
+/// after them.)
 pub(crate) fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
     let field = battle.state.field;
     // Field-level handlers have no speed.
@@ -1352,6 +1352,7 @@ pub(crate) fn try_hit(battle: &mut Battle, target: Position, user: Position, mov
     // A called move has its caller's priority.
     let priority = super::order::active_priority(battle, data);
     let psychic = battle.state.field.terrain == Some(Terrain::Psychic);
+    // (One branch: the compiler would make three, each hard to predict.)
     if !core::hint::black_box(psychic & (priority > 0) & (data.target != MoveTarget::User)) {
         return true;
     }

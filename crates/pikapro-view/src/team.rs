@@ -91,7 +91,9 @@ pub struct OwnTeam {
 }
 
 impl OwnTeam {
-    /// [`PublicTracker::warm`](crate::PublicTracker::warm), of the team.
+    /// Reads the team into the CPU's caches ahead of a step, as
+    /// [`Battle::warm`](pikapro::Battle::warm) does the battle; changes
+    /// nothing.
     #[inline]
     pub fn warm(&self) {
         self.mons.iter().for_each(|m| pikapro::util::warm(&m.level));

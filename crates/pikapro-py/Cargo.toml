@@ -31,7 +31,8 @@ pikapro-validate.workspace = true
 pikapro-view.workspace = true
 pyo3 = { version = "0.29", optional = true }
 numpy = { version = "0.29", optional = true }
-# Threads that last and may borrow (threads.rs): what a VecEnv step runs on.
+# Threads that outlive a call and may borrow from it: what a large VecEnv step
+# runs on (src/threads.rs).
 rayon-core = "1.13"
 
 [lints]

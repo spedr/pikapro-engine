@@ -2,9 +2,9 @@
 //! battle per step:
 //!
 //! - [`Basic`]: one small `f32` vector for a plain network. The default
-//!   observation, and the example to copy.
-//! - The [`Encoder`] trait, for code of your own, with the resolved view
-//!   ([`ViewCtx`], [`MonRef`]) to read.
+//!   observation.
+//! - The [`Encoder`] trait, for code of your own (it has an example), with
+//!   the resolved view ([`ViewCtx`], [`MonRef`]) to read.
 //!
 //! Which features to encode is the modeler's choice.
 
@@ -29,7 +29,35 @@ use crate::tables::Tables;
 ///
 /// To write one, resolve the view with [`ViewCtx::new`] and read its rows
 /// ([`MonRef`]'s helpers give HP, types, moves and items as the player
-/// knows them); [`Basic`] is a short example.
+/// knows them):
+///
+/// ```
+/// use pikapro_rl::encode::ctx::ROWS;
+/// use pikapro_rl::encode::{Encoder, ViewCtx, flag};
+/// use pikapro_rl::tables::Tables;
+/// use pikapro_view::PlayerView;
+///
+/// /// Whether each Pokémon is on the field, and its HP: the player's six,
+/// /// then the foe's.
+/// struct ActiveAndHp;
+///
+/// impl Encoder for ActiveAndHp {
+///     fn size(&self) -> usize {
+///         2 * ROWS * 2
+///     }
+///
+///     fn encode(&self, view: &PlayerView<'_>, tables: &Tables, out: &mut [f32]) {
+///         let ctx = ViewCtx::new(view, tables);
+///         for (mon, out) in ctx.mons.as_flattened().iter().zip(out.chunks_exact_mut(2)) {
+///             out[0] = flag(mon.is_active());
+///             out[1] = mon.hp_frac();
+///         }
+///     }
+/// }
+/// ```
+///
+/// [`EnvConfig::observation`](crate::env::EnvConfig::observation) takes it, as
+/// `Observation::new(ActiveAndHp)`.
 pub trait Encoder: Send + Sync {
     /// Values written per side: the length of `out` in [`Encoder::encode`].
     fn size(&self) -> usize;

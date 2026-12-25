@@ -297,7 +297,7 @@ pub(super) fn modify_type_event(
     manipulation::modify_type(battle, user, move_id, data);
 }
 
-/// The own `onTryMove` of a move that has one ([`own::TRY_MOVE`]).
+/// A move's own `onTryMove`, if it has one ([`own::TRY_MOVE`]).
 #[inline(never)]
 fn own_try_move(battle: &mut Battle, user: Position, move_id: MoveId, data: &MoveData, defender: Position) -> bool {
     power::try_move(battle, user, move_id)
@@ -586,7 +586,7 @@ enum Tried {
     Ended(bool),
 }
 
-/// The own `onTry` and `onPrepareHit` of a move that has one
+/// A move's own `onTry` and `onPrepareHit`, if it has one of them
 /// ([`own::TRY`]).
 #[inline(never)]
 fn own_try(battle: &mut Battle, targets: &Targets, user: Position, move_id: MoveId, data: &MoveData) -> Tried {
@@ -672,10 +672,10 @@ fn try_spread_move_hit(
 /// The rest of [`try_spread_move_hit`] once the move's own `onPrepareHit`
 /// ran: the `PrepareHit` event, then the hit steps.
 ///
-/// This and [`hit_steps`] take the move's data as an argument, rather than
-/// going on with either the dex's or a changed copy: from there on the
-/// compiler would work out the address of each field of the one in use, on
-/// every move, for copies that Fling and Parental Bond alone make.
+/// This and [`hit_steps`] are functions of their own so that `data` is a
+/// plain reference in them. Next to the changed copies that only Fling and
+/// Parental Bond make, the compiler would work out the address of every
+/// field in advance, on every move.
 #[inline(always)]
 fn prepare_and_hit(
     battle: &mut Battle,
@@ -706,7 +706,7 @@ fn prepare_and_hit(
     }
 }
 
-/// The own `onTryImmunity` of a move that has one ([`own::TRY_IMMUNITY`]).
+/// A move's own `onTryImmunity`, if it has one ([`own::TRY_IMMUNITY`]).
 #[inline(never)]
 fn own_try_immunity(battle: &mut Battle, target: Position, user: Position, move_id: MoveId) -> bool {
     power::try_immunity(battle, target, user, move_id)
@@ -1156,7 +1156,8 @@ pub(crate) fn suppressing_secondaries(battle: &Battle) -> bool {
 /// one handler, the Pokémon's ability: no sort, no draw.)
 #[inline]
 pub(super) fn emergency_exit(battle: &mut Battle, pos: Position, source: Option<Position>, hp_before: u16) {
-    // Asked first: the same answer all battle long, where the HP's is not.
+    // Asked first: most battles have no Emergency Exit or Wimp Out, which is
+    // easier for the CPU to guess than the HP.
     if events::filtered(battle, Event::EmergencyExit) {
         return;
     }
@@ -1291,7 +1292,7 @@ fn deduct_pressure_pp(
     }
 }
 
-/// The own `onTryHit` of a move that has one ([`own::TRY_HIT`]).
+/// A move's own `onTryHit`, if it has one ([`own::TRY_HIT`]).
 #[inline(never)]
 fn own_try_hit(battle: &mut Battle, target: Position, user: Position, move_id: MoveId) -> bool {
     let tried = volatiles::try_hit(battle, target, user, move_id)
@@ -1315,9 +1316,8 @@ fn own_try_hit(battle: &mut Battle, target: Position, user: Position, move_id: M
 /// `targetsCopy`): a failed move's own `TryHit` keeps every target, with
 /// no damage; any other failure leaves none.
 ///
-/// Never inlined: in the hit loop, everything here that is the same for
-/// every hit (addresses, for the most part, of what rare moves need) would
-/// be worked out before the first one, and most moves hit once.
+/// Never inlined: inside the hit loop, the compiler would work out whatever
+/// is the same for every hit before the first one, and most moves hit once.
 #[inline(never)]
 #[expect(clippy::too_many_arguments, reason = "mirrors spreadMoveHit's inputs")]
 fn spread_move_hit(
@@ -1569,9 +1569,9 @@ fn get_damage(
     roll_damage(battle, user, target, move_id, data, spread, typeless, hit).map(|d| 2 * d)
 }
 
-/// The own `onHit` of a move that has one ([`own::ON_HIT`]) on target `t`,
-/// given `didSomething` and whether the move still switches its user out:
-/// both after it.
+/// A move's own `onHit`, if it has one ([`own::ON_HIT`]), on target `t`. Takes
+/// and returns `didSomething` and whether the move still switches its user
+/// out.
 #[inline(never)]
 fn own_on_hit(
     battle: &mut Battle,

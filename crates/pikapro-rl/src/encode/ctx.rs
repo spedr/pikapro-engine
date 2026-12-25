@@ -1,6 +1,7 @@
 //! [`ViewCtx`]: a [`PlayerView`] resolved once per encode into ego-centric
-//! observation rows ([`MonRef`]), with helpers for the common facts. Every
-//! built-in encoder reads the view through it, and custom encoders can too.
+//! observation rows ([`MonRef`]), with helpers for the common facts:
+//! encoders read the view through it. (The built-in `Basic` takes the same
+//! rows one at a time from `each_row`, without building a `ViewCtx`.)
 //!
 //! **Rows.** Side 0 is the player's (`view.me`), side 1 the opponent's.
 //! - Own row `k` is the player's Pokémon with identity `k`
@@ -206,7 +207,8 @@ impl<'a> MonRef<'a> {
         match (self.own_mon, self.left_out(), self.public) {
             (Some(o), _, _) => (o.hp, o.max_hp),
             (None, Some(t), _) => (t.stats[0], t.stats[0]),
-            // (Added, not chosen: whether it was shown is hard to predict.)
+            // HP never shown is stored as 0 of 0, and counts as full. (Added
+            // without a branch: the CPU guesses badly whether it was shown.)
             (None, None, Some(p)) => {
                 debug_assert!(p.hp.is_known() || p.hp.hp == 0, "HP of no maximum: {:?}", p.hp);
                 let full = u16::from(!p.hp.is_known()) * FULL_HP;
@@ -637,8 +639,7 @@ pub(crate) trait Rows<'a> {
 /// Pokémon in a slot, benched, or not listed by the request; a foe in a slot
 /// or not): inlined too, that reads each kind's facts without asking which
 /// source has them. And each kind has its own loop, which takes the same path
-/// for every row: battles are too different for the processor to predict
-/// which rows are on the field.
+/// for every row: the CPU guesses badly which rows are on the field.
 #[inline(always)]
 pub(crate) fn each_row<'a>(view: &PlayerView<'a>, tables: &Tables, out: &mut impl Rows<'a>) {
     let active = (tables.active as usize).min(MAX_ACTIVE);
@@ -648,8 +649,8 @@ pub(crate) fn each_row<'a>(view: &PlayerView<'a>, tables: &Tables, out: &mut imp
     // Own rows, by identity. The request lists the Pokémon in the
     // battle once it has started (all of them at team preview, where
     // it marks the first ones `active` though nothing is on the field
-    // yet: no slot then). From the last position, so that of two with one
-    // identity (no battle has them) the last stands.
+    // yet: no slot then). Positions are taken last to first: if two had the
+    // same identity (none do), the later one would win.
     let started = !matches!(view.public.phase, Phase::Setup | Phase::TeamPreview);
     // The rows left, a bit each.
     let mut left = (1u32 << ROWS) - 1;

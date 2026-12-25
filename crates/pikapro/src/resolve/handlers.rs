@@ -372,14 +372,25 @@ fn residual_handlers(battle: &Battle, handlers: &mut Handlers) {
             status::residual_handlers(mon, pos, handlers);
             if mon.volatiles.has(RESIDUAL) {
                 volatile_residual_handlers(battle, pos, handlers);
+            } else {
+                debug_assert!(
+                    {
+                        let mut missed = Handlers::new();
+                        volatile_residual_handlers(battle, pos, &mut missed);
+                        missed.is_empty()
+                    },
+                    "a module's volatiles are missing from `RESIDUAL`"
+                );
             }
             let (event, holder) = (Event::Residual, Holder::Pokemon(pos));
             events::held_handlers(battle, mon, event, EventPrefix::On, holder, mon.speed, 0, handlers);
-            let future = Position::new(side, slot as u8);
+            // (Future Sight's handler is this slot's, also when `pos` is the
+            // other one after a stale switch.)
+            let own_slot = Position::new(side, slot as u8);
             if !s.conditions.slots[pos.slot as usize].order.is_empty() | s.future_moves[slot].is_some() {
                 let start = handlers.len();
                 slots::residual_handlers(battle, pos, mon.speed, handlers);
-                multiturn::slot_residual_handlers(battle, future, handlers);
+                multiturn::slot_residual_handlers(battle, own_slot, handlers);
                 sort_by_holder(battle, &mut handlers[start..]);
             }
             pledges::residual_handlers(battle, pos, mon.speed, handlers);
@@ -438,7 +449,8 @@ pub(crate) fn run_switch_in(battle: &mut Battle, switchers: &[Position], speed_o
     let mut handlers = Handlers::new();
     let per_half = battle.format.active_per_side() as i32;
     // By slot (`2 * side + slot`): its place in `speed_order` (0 if it has
-    // none), and whether it is one of the `switchers`.
+    // none), and whether it is one of the `switchers`. (Tables, not
+    // searches: the CPU guesses badly where in the lists a slot is.)
     let slot_of = |p: &Position| (p.side.index() * 2 + p.slot as usize) & 3;
     let mut places = [0; 4];
     for (i, p) in speed_order.iter().enumerate() {
@@ -478,9 +490,9 @@ pub(crate) fn run_switch_in(battle: &mut Battle, switchers: &[Position], speed_o
     }
 }
 
-/// Puts handlers in the order Showdown collects them ([`residual_handlers`]):
-/// for a few whose order is not known where they are collected, as volatiles,
-/// which come in the order they were added.
+/// Puts handlers in the order Showdown collects them (see
+/// [`residual_handlers`]), for those that aren't collected in that order
+/// here: volatiles, for example, come in the order they were added.
 fn sort_by_holder(battle: &Battle, handlers: &mut [Handler]) {
     let rank = |h: &Handler| {
         let holder = match h.holder {

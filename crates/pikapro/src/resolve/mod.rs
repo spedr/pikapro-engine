@@ -484,10 +484,10 @@ fn stale_index(battle: &Battle, side: SideId, slot: usize) -> usize {
 pub(crate) fn position_of_mon(battle: &Battle, mon: MonRef) -> Option<Position> {
     const _: () = assert!(MAX_ACTIVE == 2);
     let team = &battle.state.side(mon.side).team;
-    // Which of the two slots it is in goes either way: both are compared,
-    // and only whether it is in one is a branch. (1, 2 or 0: slot 0, slot 1
-    // or neither. As a sum, which the compiler doesn't turn back into a
-    // branch on the first.)
+    // The CPU guesses badly which of the two slots it is in, so both are
+    // compared and only "in neither" is a branch. The sum below is 1 for
+    // slot 0, 2 for slot 1 and 0 for neither. (The compiler would turn an
+    // `if` on `first` into a branch.)
     debug_assert!(!team.is_empty());
     let first = u8::from(team.stored(0).id == mon.id);
     let slots = battle.format.active_per_side().min(team.len());
@@ -599,11 +599,13 @@ fn update_speed(battle: &mut Battle) -> u8 {
     let mut fresh = 0;
     for side in SideId::BOTH {
         for slot in 0..battle.format.active_per_side() {
-            // (Which slots are empty is hard to predict: an empty one's
-            // is worked out too, and what is there written back.)
+            // The CPU guesses badly which slots are empty, so there is no
+            // branch on it: the speed is worked out for an empty slot too,
+            // and `write` (all ones, or 0 for an empty slot) then keeps the
+            // old one. `black_box` stops the compiler from turning the mask
+            // back into a branch.
             let s = battle.state.side(side);
             let (filled, mon) = (s.active[slot].is_some(), s.team.stored(slot));
-            // (Hidden from the compiler, which would branch on it.)
             let write = core::hint::black_box(i32::from(filled).wrapping_neg());
             let speed = mon.speed ^ (mon.speed ^ stage_speed(battle, mon)) & write;
             fresh |= u8::from(filled) << (side.index() * 2 + slot);
@@ -684,10 +686,8 @@ pub(crate) fn each_event(battle: &mut Battle, event: Option<pikapro_data::Event>
 /// Pokémon's position and stored speed (`getAllActive()`). Returns how many
 /// there are.
 ///
-/// (Written where the caller reads it: a returned list is copied, 16 bytes
-/// at a time, right after its entries are written, and the CPU can't pass
-/// several small writes on to one large read; it waits until they have
-/// reached the cache. See `queue::ActionSpeed`, too.)
+/// (Written into the caller's array: a returned one would be copied right
+/// after it is written, which is slow; `queue::ActionSpeed` says why.)
 #[inline(always)]
 fn active_order(battle: &Battle, order: &mut [(Position, i32); 2 * MAX_ACTIVE]) -> usize {
     let mut n = 0;
@@ -705,9 +705,9 @@ fn active_order(battle: &Battle, order: &mut [(Position, i32); 2 * MAX_ACTIVE]) 
 }
 
 /// Showdown's `eachEvent('Update')`: Attract and Syrup Bomb ending, items
-/// and abilities that react to the state (Sitrus Berry, ...). Its own
-/// copy of [`each_event`], with the event's tests folded: it runs after
-/// every action and every hit, and almost never finds a handler.
+/// and abilities that react to the state (Sitrus Berry, ...). It runs after
+/// every action and every hit and almost never has anything to do, so
+/// [`events::quiet_update`] is asked first.
 pub(crate) fn each_update(battle: &mut Battle) {
     #[cfg(debug_assertions)]
     let before = battle.clone();
@@ -727,7 +727,8 @@ pub(crate) fn each_update(battle: &mut Battle) {
     }
 }
 
-/// [`each_update`] when it may do something.
+/// [`each_update`] when a handler may run: [`each_event`], compiled for
+/// `Update` alone.
 #[inline(never)]
 fn each_update_run(battle: &mut Battle) {
     let mut order = [(Position::default(), 0); 2 * MAX_ACTIVE];

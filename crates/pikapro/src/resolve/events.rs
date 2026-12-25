@@ -621,8 +621,9 @@ pub(crate) struct MoveState {
 impl MoveState {
     /// The state of a move that has done nothing yet.
     ///
-    /// Written out, as [`VolatileCounters`](crate::state::VolatileCounters)'
-    /// one: each move starts with a copy.
+    /// Written out, not derived, as
+    /// [`VolatileCounters`](crate::state::VolatileCounters)' `NEW` is and
+    /// for the same reason: each move starts with a copy.
     const NEW: MoveState = MoveState {
         ignore_ability: false,
         infiltrates: false,
@@ -866,15 +867,16 @@ pub(crate) fn pokemon_handlers(
     }
 }
 
-// What [`residual_handlers`](super::handlers) takes for granted.
+// `handlers::residual_handlers` asks this module only for the handlers of
+// volatiles, abilities and items: no other condition here has a `Residual`.
 const _: () = assert!(!has(STATUS_EVENTS | SLOT_EVENTS | SIDE_EVENTS | FIELD_EVENTS, Event::Residual));
 
 /// The volatiles whose `Residual` handlers are here (the others are their
 /// modules').
 pub(crate) const RESIDUAL: u128 = VOLATILE_SOURCES[Event::Residual as usize];
 
-/// The `Residual` handlers of those of the volatiles of the Pokémon at
-/// `pos` ([`RESIDUAL`]).
+/// Adds the `Residual` handlers of the volatiles in [`RESIDUAL`] that the
+/// Pokémon at `pos` has.
 pub(crate) fn volatile_residual_handlers(battle: &Battle, pos: Position, handlers: &mut super::handlers::Handlers) {
     let Some(mon) = battle.state.side(pos.side).get(pos.slot as usize) else { return };
     for flag in mon.volatile_counters.order.iter() {
@@ -1365,8 +1367,8 @@ fn run_located(battle: &mut Battle, ev: &mut EventCtx<'_>, own: Option<Spec>, at
 /// When no Pokémon could find a handler, the order is never read: only
 /// the sort's draws (on ties) are made.
 ///
-/// Always inlined: `eachEvent('Update')` gets its own copy
-/// (`resolve::each_update`), with the event's tests folded.
+/// Always inlined: `resolve::each_update_run` is a copy compiled for `Update`
+/// alone.
 #[inline(always)]
 pub(crate) fn each_event_run(battle: &mut Battle, event: Event, effect: Effect, order: &mut [(Position, i32)]) {
     if filtered(battle, event) {
@@ -1411,10 +1413,10 @@ pub(crate) fn each_event_run(battle: &mut Battle, event: Event, effect: Effect, 
     each_event_handlers(battle, event, effect, order, at, relevant);
 }
 
-/// `eachEvent('Update')` when no handler would run, or only ones that do
-/// nothing now ([`update_idle`]): makes its sort's draws, for equal speeds,
-/// and returns true. Told with one test for all the Pokémon together; else
-/// it does nothing and returns false, and [`each_event_run`] decides.
+/// `eachEvent('Update')` when it would do nothing: no Pokémon has a handler,
+/// or only one that does nothing now ([`update_idle`]). Then this makes the
+/// draws of the event's sort (for equal speeds) and returns true. Otherwise
+/// it changes nothing and returns false: [`each_event_run`] has to run.
 #[inline(always)]
 pub(crate) fn quiet_update<const DOUBLES: bool>(battle: &mut Battle) -> bool {
     debug_assert_eq!(DOUBLES, battle.format.active_per_side() > 1);
@@ -1426,17 +1428,19 @@ pub(crate) fn quiet_update<const DOUBLES: bool>(battle: &mut Battle) -> bool {
     }
     let memo = &battle.masks_memo;
     let held = has(battle.event_filter, EVENT);
-    // The speed of the Pokémon in slot `i` (`2 * side + slot`), and as
-    // [`active_quiet`] whether it could find a handler (bit `i`). An empty
-    // slot has neither: a bit past the speed's makes it one of its own.
-    // (Added, not chosen: a choice compiles to a branch, and which slots
-    // are empty is hard to predict.)
+    // For slot `i` (`2 * side + slot`): its Pokémon's speed, and bit `i` if
+    // that Pokémon could find a handler (as [`active_quiet`]). An empty slot
+    // never could, and must tie with no other: a bit above the 32 of the
+    // speed, another one for each slot, makes its number unique. (Or-ed in:
+    // an `if` compiles to a branch, and the CPU guesses badly which slots
+    // are empty.)
     let look = |i: usize| {
         let side = &battle.state.sides[i >> 1];
         let mon = side.team.stored(i & 1);
         let mask = memo.masks.mons[i];
-        // Most often it is a berry that waits. (Asked in doubles only: with
-        // two Pokémon, it takes longer than asking those that have one.)
+        // Most often the handler is that of a berry not eaten yet, and the
+        // mask says so. (In doubles only: in singles, `update_idle` below
+        // is quicker.)
         let waits = DOUBLES && (mask & IDLE_WHEN_WELL != 0) & is_well(mon);
         let own = has(mask, EVENT) & !waits | !memo.mons[i].holds_same(mon);
         let could = (mon.volatiles.bits() & VOLATILE_SOURCES[EVENT as usize] != 0) | held & own;
@@ -1460,7 +1464,8 @@ pub(crate) fn quiet_update<const DOUBLES: bool>(battle: &mut Battle) -> bool {
         could &= could - 1;
     }
     if DOUBLES && pairs <= 1 {
-        // (Whether two of four are equal is hard to predict: no branch.)
+        // At most one tie: one `random(2)`, as [`draw_ties`] makes, or none.
+        // (No branch: the CPU guesses badly which.)
         battle.rng.skip_if(pairs != 0, 2);
     } else if pairs != 0 {
         super::queue::draw_ties(pairs, &mut battle.rng);
@@ -1554,17 +1559,18 @@ fn each_event_handlers(
     }
 }
 
-/// `eachEvent('Update')` on the Pokémon at `pos` would run one handler,
-/// its ability's or its item's, which would do nothing now
-/// ([`abilities::update_idle`], [`items::update_idle`]): the event can be
-/// skipped. `Update` is not prefixed, so the handlers it collects are the
-/// Pokémon's own (status, volatiles, ability, item and slot conditions),
-/// its side's and the field's; with one handler there is no sort, no
-/// draw, and a handler that does nothing changes nothing (`call` only
-/// counts it in `Battle::handler_calls`, which says when masks must be
-/// looked up again). With both an ability's and an item's the event runs
-/// (two handlers are sorted). Checked against the collected handlers in
-/// debug builds.
+/// Whether `eachEvent('Update')` on the Pokémon at `pos` would do nothing, so
+/// that it can be skipped: it finds no handler, or only its ability's or its
+/// item's, which would do nothing now ([`abilities::update_idle`],
+/// [`items::update_idle`]).
+///
+/// `Update` is not prefixed, so the handlers it collects are the Pokémon's
+/// own (status, volatiles, ability, item and slot conditions), its side's
+/// and the field's. With one handler there is no sort and no draw, and a
+/// handler that does nothing changes nothing (`call` only counts it in
+/// `Battle::handler_calls`, which says when masks must be looked up again).
+/// With both an ability's and an item's the event runs, since two handlers
+/// are sorted. Debug builds check this against the collected handlers.
 fn update_idle(battle: &Battle, pos: Position) -> bool {
     const _: () = assert!(!prefixed(Event::Update));
     let side = battle.state.side(pos.side);
@@ -1582,7 +1588,8 @@ fn update_idle(battle: &Battle, pos: Position) -> bool {
     let by_item = mon.item.filter(|&i| has(dex.item(i).events.0, Event::Update));
     let idle = match by_item {
         Some(item) => !by_ability && items::update_idle(battle, pos, item),
-        // (Neither: its item is not the one the memo knows.)
+        // (`!by_ability`: neither has one. This is asked of such a Pokémon
+        // when its ability or item changed since the memo was made.)
         None => !by_ability || abilities::update_idle(battle, pos, mon.ability),
     };
     if !idle {
@@ -1728,10 +1735,10 @@ pub(crate) fn run_event_on(
     run_event_unfiltered(battle, &mut ev, own)
 }
 
-/// The events something could handle when they run on one Pokémon, for a
-/// stretch of cached masks ([`with_cached_masks`]), where that doesn't
-/// change: one bit tells of each what [`unhandled`] works out from the
-/// state.
+/// The events that something could handle when they run on one Pokémon, a
+/// bit each: the opposite of [`unhandled`], worked out for all events at
+/// once. Only for use inside a stretch of cached masks
+/// ([`with_cached_masks`]), where the answers can't change.
 #[derive(Clone, Copy)]
 pub(crate) struct Heard(u128);
 
@@ -1773,8 +1780,8 @@ impl Heard {
     }
 }
 
-/// [`run_modify`] in a stretch of cached masks, `heard` being what is heard
-/// on `target`.
+/// [`run_modify`] in a stretch of cached masks. `heard` is [`Heard::on`] of
+/// `target`.
 #[expect(clippy::too_many_arguments, reason = "mirrors runEvent's arguments")]
 #[inline(always)]
 pub(crate) fn run_modify_heard(
@@ -2614,10 +2621,10 @@ pub(crate) struct Masks {
 /// event has this bit.
 const INACTIVE: u128 = 1 << 127;
 
-/// A slot's mask has this bit when its Pokémon's ability and item handle
-/// `Update` only with one that does nothing while the Pokémon is well
-/// ([`is_well`]): a berry it waits to eat (but Leppa Berry) or an ability
-/// that cures it. No event has this bit.
+/// A slot's mask has this bit when either its Pokémon's ability or its item
+/// handles `Update`, not both, and that handler does nothing while the
+/// Pokémon is well ([`is_well`]): any berry but Leppa Berry, or an ability
+/// that only cures a status or confusion. No event has this bit.
 const IDLE_WHEN_WELL: u128 = 1 << 126;
 const _: () = assert!(pikapro_data::Event::ALL.len() < 126);
 

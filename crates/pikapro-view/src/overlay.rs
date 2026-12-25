@@ -143,7 +143,9 @@ pub enum Unavailable {
 }
 
 impl OwnOverlay {
-    /// [`PublicTracker::warm`](crate::PublicTracker::warm), of the overlay.
+    /// Reads the overlay into the CPU's caches ahead of a step, as
+    /// [`Battle::warm`](pikapro::Battle::warm) does the battle; changes
+    /// nothing.
     #[inline]
     pub fn warm(&self) {
         use pikapro::util::warm;
@@ -296,9 +298,10 @@ impl OwnOverlay {
             *gender = mon.gender;
             *hp = mon.hp;
             *max_hp = mon.max_hp();
-            // `0 fnt`: a fainted Pokémon's request shows no status. Who has
-            // fainted is hard to predict: a mask (`black_box`: the compiler
-            // would make it a jump over the read).
+            // `0 fnt`: a fainted Pokémon's request shows no status
+            // (`StatusKind::None`, which is 0). A mask, since the CPU guesses
+            // badly who has fainted; `black_box` stops the compiler from
+            // turning it back into a branch.
             let alive = core::hint::black_box(u8::from(mon.hp != 0).wrapping_neg());
             *status = StatusKind::ALL[usize::from(StatusKind::of(mon.status) as u8 & alive)];
             *active = i < n_active;

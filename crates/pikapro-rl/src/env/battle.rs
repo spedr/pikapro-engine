@@ -455,9 +455,10 @@ fn next_episode(job: &Job<'_>, env: &Env<EnvSlot>, i: usize) -> u64 {
     i as u64 + env.started * job.config.n as u64
 }
 
-/// Swaps the battle's empty event buffer for the shard's, before its step,
-/// and back after it. Not one that holds events: those of a battle that
-/// failed, which must not reach the next battle.
+/// Swaps the battle's event buffer with the shard's: called before its step to
+/// lend it the buffer, and after it to take the buffer back. A battle that
+/// failed may still hold events: its buffer is left alone, so that they
+/// don't reach the next battle.
 pub(super) fn lend_events(env: &mut Env<EnvSlot>, events: &mut Vec<BattleEvent>) {
     debug_assert!(events.is_empty(), "no battle's events are left in the shard's buffer");
     if env.battle.events().is_empty() {
@@ -654,8 +655,7 @@ fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, place: P
     let open = ots.then(|| [&sheets[0], &sheets[1]]);
     let closed = ots && ctx.ots_view != OtsView::Both;
     let start = Start { opponent, agent_side, series };
-    // (A battle that restarts goes on with the shard's event buffer, which
-    // the last one had: `lend_events`.)
+    // (A restarted battle keeps the event buffer it was lent: `lend_events`.)
     let slot = |battle: &mut Battle| {
         #[cfg(test)]
         assert!(!ctx.panic_start.is_some_and(|f| f(episode)), "episode {episode}: panics (test)");
@@ -668,8 +668,9 @@ fn episode(job: &Job<'_>, i: usize, started: u64, carry: Option<Carry>, place: P
         }
         Place::New(new) => {
             let mut battle = new_battle(config, &sheets, seed).map_err(failed)?;
-            // (Nor does a new one keep the buffer it starts with.)
             let slot = slot(&mut battle);
+            // Drop the event buffer it allocated: battles hold none between
+            // steps, and borrow the shard's (`lend_events`).
             battle.swap_events(&mut Vec::new());
             *new = Some(Env::with_battle(battle, sheets.clone(), episode, started + 1, seed, |_| slot));
         }

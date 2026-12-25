@@ -141,7 +141,8 @@ impl Tables {
     /// A move's packed facts.
     #[inline]
     pub fn move_facts(&self, id: MoveId) -> MoveFacts {
-        // (Chosen as a reference: one value, not one per field.)
+        // (A reference to a default, copied once: choosing between two
+        // values would choose each field.)
         static NONE: MoveFacts = MoveFacts { base_power: 0, ty: 0, category: 0, accuracy: 0, max_pp: 0, priority: 0 };
         *self.data.move_facts.get(id.index()).unwrap_or(&NONE)
     }

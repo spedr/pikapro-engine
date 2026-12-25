@@ -208,8 +208,8 @@ pub struct EnvConfig {
     /// opponent's actions come from the caller).
     pub observe_builtin: bool,
     /// How long an idle worker of the pool polls for the next call before
-    /// it sleeps (a call that writes straight into the caller's buffers runs
-    /// on threads started for it, and the workers wait).
+    /// it sleeps. (A call that writes straight into the caller's buffers
+    /// runs on [`EnvConfig::step_threads`], not on the workers.)
     pub spin: Duration,
     /// Shards per thread (with more than one thread): more shards hold up
     /// a call less when a thread falls behind, fewer cost less to hand out.
@@ -218,13 +218,14 @@ pub struct EnvConfig {
     pub shards_per_thread: usize,
     /// With more than one thread: the bytes per thread a call must write
     /// ([`StepOut::bytes_per_battle`] times `n`, over the threads) for the
-    /// call's shards to run on threads started for it, which write
+    /// call's shards to run on [`EnvConfig::step_threads`], which write
     /// straight into the caller's buffers, rather than on the pool's
     /// workers, whose outputs the calling thread then copies there (a few
     /// milliseconds per 10 MB, while starting 16 threads costs about a
     /// millisecond). `None`: always the workers. With one thread the calling
     /// thread always writes straight into the caller's buffers. 1 MB
-    /// (2^20 bytes) by default. For the benchmarks.
+    /// (2^20 bytes) by default; the Python package sets it lower, as its
+    /// threads need no starting.
     #[doc(hidden)]
     pub direct_bytes_per_thread: Option<usize>,
     /// With more than one thread: what runs a call that writes straight

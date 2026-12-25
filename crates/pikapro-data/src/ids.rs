@@ -9,6 +9,12 @@ macro_rules! id_type {
         pub struct $name(pub u16);
 
         impl $name {
+            /// The raw table index, as it was given.
+            #[inline]
+            pub const fn raw(self) -> u16 {
+                self.0
+            }
+
             /// The raw table index.
             #[inline]
             pub const fn index(self) -> usize {
@@ -18,8 +24,8 @@ macro_rules! id_type {
     };
 }
 
-/// An id whose `Option` is as small as the id, and compared at once: the
-/// state holds many. It keeps its index plus one, so 0 is `None`.
+/// An id whose `Option` is no larger than the id and compares as one number,
+/// as the state holds many. It keeps its index plus one, so 0 is `None`.
 macro_rules! small_option_id_type {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
@@ -27,8 +33,7 @@ macro_rules! small_option_id_type {
         /// An `Option` of it takes no more room than the id itself.
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         pub struct $name {
-            /// The index plus one.
-            after: core::num::NonZeroU16,
+            index_plus_one: core::num::NonZeroU16,
         }
 
         #[doc = concat!("The [`", stringify!($name), "`](struct@", stringify!($name), ") of a raw table index.")]
@@ -39,7 +44,7 @@ macro_rules! small_option_id_type {
         #[inline(always)]
         pub const fn $name(index: u16) -> $name {
             match core::num::NonZeroU16::new(index.wrapping_add(1)) {
-                Some(after) => $name { after },
+                Some(index_plus_one) => $name { index_plus_one },
                 None => panic!("u16::MAX is no id"),
             }
         }
@@ -48,7 +53,7 @@ macro_rules! small_option_id_type {
             /// The raw table index, as it was given.
             #[inline(always)]
             pub const fn raw(self) -> u16 {
-                self.after.get() - 1
+                self.index_plus_one.get() - 1
             }
 
             /// The raw table index.
@@ -117,6 +122,7 @@ mod tests {
             assert_eq!((MoveId(i).raw(), MoveId(i).index()), (i, usize::from(i)));
             assert_eq!(format!("{:?}", ItemId(i)), format!("ItemId({i})"));
         }
+        assert_eq!((SpeciesId(7).raw(), AbilityId(7).raw()), (7, 7));
         assert!(MoveId(3) < MoveId(4) && Some(MoveId(0)) > None);
         assert_eq!(MoveId::default(), MoveId(0));
     }

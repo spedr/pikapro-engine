@@ -5,14 +5,16 @@
 //! on the move with an arm for each of those moves. Compiled, such a `match`
 //! compares the move with some ids in the middle first, and which way that
 //! comparison goes is a coin flip, though the answer is nearly always "no
-//! arm". [`has`] tells it for all the hooks of a step at once, with one
+//! arm". [`has`] answers for all the hooks of a step at once, with one
 //! load.
 //!
 //! The table is made at compile time. A hook that only answers yes or no is
 //! a `const fn`, asked for every move ([`answered`]); [`HOOKS`] lists the
-//! others with the moves they name. A test reads their source and compares;
-//! debug builds also run what a step skips and check that it does nothing
-//! ([`skipped`]).
+//! others with the moves they name, and a test compares that list with their
+//! source. Where a step is skipped through [`run`] or [`skipped`], debug
+//! builds also run its hooks on a copy and check that they do nothing. A
+//! step that is only asked about with [`has`] has no such check: a new hook
+//! of it that isn't in [`HOOKS`] is never called, and nothing says so.
 
 use pikapro_data::MoveId;
 use pikapro_data::gen9::moves as ids;
@@ -263,8 +265,8 @@ pub(crate) fn has(move_id: MoveId, steps: u32) -> bool {
     OWN[move_id.index() % SIZE] & steps != 0
 }
 
-/// The hooks of `step`, `run`, if `move_id` has one; true (for "go on") if
-/// not.
+/// Calls `run`, which asks the hooks of `step`, if `move_id` has one of
+/// them. Otherwise returns true ("go on").
 #[inline(always)]
 #[cfg_attr(debug_assertions, track_caller)]
 pub(crate) fn run(battle: &mut Battle, move_id: MoveId, step: u32, run: impl FnOnce(&mut Battle) -> bool) -> bool {
@@ -340,13 +342,9 @@ mod tests {
             "moves" => include_str!("moves.rs"),
             "multiturn" => include_str!("multiturn.rs"),
             "order" => include_str!("order.rs"),
-            "pledges" => include_str!("pledges.rs"),
             "power" => include_str!("power.rs"),
-            "protect" => include_str!("protect.rs"),
             "slots" => include_str!("slots.rs"),
-            "status" => include_str!("status.rs"),
             "switching" => include_str!("switching.rs"),
-            "typing" => include_str!("../typing.rs"),
             "volatiles" => include_str!("volatiles.rs"),
             other => panic!("add {other}.rs here"),
         };

@@ -1,7 +1,8 @@
 //! The threads a [`VecEnv`](pikapro_rl::env::VecEnv) step runs on when it
 //! writes straight into numpy's memory: a rayon-core pool, whose threads
-//! last and may borrow the arrays. (pikapro-rl, without dependencies or
-//! `unsafe` code, can only start threads for each call, which costs more.)
+//! outlive the call and may borrow the arrays. (pikapro-rl, without
+//! dependencies or `unsafe` code, can only start threads for each call,
+//! which costs more.)
 
 use std::sync::OnceLock;
 
@@ -37,6 +38,7 @@ struct Started {
 impl StepThreads for LastingThreads {
     fn run(&self, threads: usize, job: &(dyn Fn(usize) + Sync)) {
         let started = self.pool.get_or_init(|| Started {
+            // (At least one: rayon reads 0 as one thread per core.)
             pool: ThreadPoolBuilder::new()
                 .num_threads(threads.saturating_sub(1).max(1))
                 .thread_name(|_| "pikapro-step".into())
@@ -51,6 +53,7 @@ impl StepThreads for LastingThreads {
                     job(0);
                 });
             }
+            // No pool, a forked child, or another number of threads.
             _ => StartThreads.run(threads, job),
         }
     }

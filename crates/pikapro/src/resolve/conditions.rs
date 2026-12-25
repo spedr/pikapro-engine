@@ -1133,13 +1133,8 @@ pub(crate) fn is_visibly_trapped(battle: &Battle, pos: Position) -> bool {
 fn trapped(battle: &Battle, pos: Position, hidden: bool) -> bool {
     let Some(m) = battle.state.at(pos) else { return false };
     // Most often nothing below traps it, and its types don't matter.
-    const TRAPS: u128 = Volatiles::COMMANDING
-        | Volatiles::COMMANDED
-        | Volatiles::TRAPPED
-        | Volatiles::INGRAIN
-        | Volatiles::PARTIALLY_TRAPPED
-        | Volatiles::OCTOLOCK;
-    if !(m.volatiles.has(TRAPS) | (hidden & m.trapped) | (battle.state.field.fairy_lock_turns > 0)) {
+    const HELD: u128 = TRAPS | Volatiles::COMMANDING | Volatiles::COMMANDED;
+    if !(m.volatiles.has(HELD) | (hidden & m.trapped) | (battle.state.field.fairy_lock_turns > 0)) {
         return false;
     }
     // Commander's volatiles trap (priority -11, after Shed
@@ -1702,8 +1697,8 @@ pub(crate) fn trap_pokemon_event(battle: &mut Battle, pos: Position) {
     }
 }
 
-/// The volatiles with `onTrapPokemon`: Ingrain and Octolock have it too (No
-/// Retreat no longer: the `trapped` volatile it adds traps).
+/// The volatiles with `onTrapPokemon`. (No Retreat has none: the `trapped`
+/// volatile it adds traps.)
 const TRAPS: u128 = Volatiles::TRAPPED | Volatiles::PARTIALLY_TRAPPED | Volatiles::INGRAIN | Volatiles::OCTOLOCK;
 
 /// `runEvent('TrapPokemon', pokemon)` ([`trap_pokemon_event`]).

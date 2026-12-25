@@ -349,8 +349,9 @@ fn filled_slots(battle: &Battle, side: SideId) -> usize {
 #[inline(always)]
 pub(crate) fn any_in_slots(battle: &Battle, test: impl Fn(&crate::state::PokemonState) -> bool) -> bool {
     const _: () = assert!(crate::state::MAX_ACTIVE == 2);
-    // Most often it holds for none of the first two of each team, there or
-    // not, in a slot or not, which is quick to ask.
+    // Most often `test` holds for nobody. So the first two places of each
+    // team are asked together first, also when they are empty or, in
+    // singles, on the bench: one branch for all four.
     let near = |s: &crate::state::SideState| test(s.team.stored(0)) | test(s.team.stored(1));
     let [a, b] = &battle.state.sides;
     if !(near(a) | near(b)) {

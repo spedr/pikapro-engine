@@ -139,13 +139,14 @@ pub(crate) struct Action {
 ///   ([`Queue::push`], [`Queue::insert`]) or changes in it
 ///   ([`Queue::change`]) has none, and nothing else reaches the actions.
 /// - Whatever moves a Pokémon to another slot calls [`Queue::forget`]
-///   (`switch_in`, `order::swap_position`).
+///   (`switch_in`, `order::swap_position`). Team preview's picks need not:
+///   the queue is refreshed only before a move.
 ///
 /// [`refresh`] looks at all the rest again (the speeds, who stands, the
 /// terrain, `ModifyPriority` handlers, a Pokémon revived in its slot).
 mod mark {
-    /// The kinds of foes standing with which it draws the move's target
-    /// (`order::draw_target`).
+    /// Bit `n` (0 to 3): working the action out again draws a target while
+    /// the foes in `n` stand (what `order::draw_target` returned).
     pub const DRAWS: u16 = 0b1111;
     /// The Pokémon's slot, as `2 * side + slot`, from this bit on.
     pub const SLOT: u32 = 4;
@@ -735,9 +736,10 @@ pub(crate) fn resolve_action(battle: &mut Battle, mut action: Action, mid_turn: 
     actions
 }
 
-/// [`resolve_action`] in parts: returns the resolved action, and leaves
-/// the extra actions that go before it (in queue order) in `extra`, which
-/// is only made when there are some (most actions have none).
+/// [`resolve_action`] in parts: resolves `action` in place and returns its
+/// priority and speed, which are not set in it yet. The extra actions that
+/// go before it (in queue order) are left in `extra`, which is only made
+/// when there are some (most actions have none).
 fn resolve_action_parts(
     battle: &mut Battle,
     action: &mut Action,
@@ -954,6 +956,7 @@ fn draw_targets(battle: &mut Battle) {
     let standing = SideId::BOTH.map(|side| order::standing(battle, side));
     for i in 0..battle.queue.as_slice().len() {
         let mark = battle.queue.as_slice()[i].mark;
+        // The foes' side: the side bit of the Pokémon's slot, flipped.
         let foes = standing[(!mark >> (mark::SLOT + 1) & 1) as usize];
         battle.rng.skip_if(mark >> (foes & 3) & 1 != 0, foes.count_ones());
     }
@@ -1106,17 +1109,18 @@ pub(crate) fn insert_choice(battle: &mut Battle, mut action: Action, mid_turn: b
     battle.queue.insert_with(index, &action, speed, tie);
 }
 
-/// Showdown's `queue.sort()`.
+/// Showdown's `queue.sort()`: [`speed_sort`] by [`Action::compare`].
 ///
-/// Actions that never compare `Equal` have one order, and the selection
-/// sort draws nothing for them (every group is one action): any sort that
-/// finds it is the same sort. Up to eight actions (a turn's queue) are
-/// sorted by a key that orders as [`Action::compare`] does
-/// ([`Action::sort_key`]: equal keys exactly when `Equal`): with no two
-/// equal, each goes to the place that is the number of those before it (no
-/// branch on which comes first, which is hard to predict), and with any,
-/// the list goes to `speed_sort` untouched.
-/// Debug builds check every such sort against `speed_sort`.
+/// Up to eight actions (a turn's queue) are sorted by [`Action::sort_key`],
+/// a number that compares as they do, with the same result and the same
+/// draws:
+/// - already in order: only tied actions are shuffled, among themselves;
+/// - no ties: there is one order and nothing to draw. Each action goes to
+///   the place that is the number of those before it (no branch on which
+///   comes first, which the CPU guesses badly);
+/// - otherwise: [`speed_sort_by_key`].
+///
+/// Debug builds check the result against [`speed_sort`].
 pub(crate) fn sort(battle: &mut Battle) {
     let list = battle.queue.as_mut_slice();
     let len = list.len();

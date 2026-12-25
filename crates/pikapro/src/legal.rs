@@ -20,7 +20,7 @@ use crate::state::{MAX_ACTIVE, MAX_MOVES, MAX_TEAM, Position, SideId, SideState,
 /// both Terastallize and Mega Evolve (Power Construct Zygarde holding
 /// Zygardite, as Zygarde-Complete) lists 4 moves x 3 targets (two foes and
 /// the ally) x 3 (plain, Tera, Mega) + 4 switches = 40; singles needs
-/// 4 x 3 + 5.
+/// 4 x 3 + 5. For a caller's own fixed-size buffers.
 pub const MAX_SLOT_ACTIONS: usize = 40;
 
 /// The gimmicks a move can be listed with, in the lists' order.
@@ -55,7 +55,9 @@ impl SlotActions {
     /// The places move actions have in the order: `p < MOVE_PLACES`.
     pub const MOVE_PLACES: usize = MAX_MOVES * PER_MOVE;
 
-    /// None yet, for active slot `slot` (0 or 1).
+    /// An empty set for active slot `slot` (0 or 1). The slot says which of
+    /// `Target::Ally(0)` and `Target::Ally(1)` is the partner and which the
+    /// user, which have different places in the order.
     pub const fn new(slot: usize) -> SlotActions {
         SlotActions { moves: 0, others: 0, slot: (slot != 0) as u8 }
     }
@@ -100,15 +102,20 @@ impl SlotActions {
             SlotAction::Pass => (0, PASS),
             SlotAction::Switch(i) if (i as usize) < MAX_TEAM => (0, 1 << i),
             SlotAction::Move { index, target, gimmick } if (index as usize) < MAX_MOVES => {
-                // (No branch per kind of target: which it is, is hard to
-                // predict.)
+                // The target's number in the order: none 0, the foes 1 and
+                // 2, the partner 3, the user 4 (`move_at` is the inverse).
+                // (No branch per kind: the CPU guesses badly which it is.)
                 let foe = usize::from(matches!(target, Some(Target::Foe(_))));
                 let ally = usize::from(matches!(target, Some(Target::Ally(_))));
-                let ((Some(Target::Foe(n) | Target::Ally(n)), _) | (None, n)) = (target, 0);
+                let n = match target {
+                    None => 0,
+                    Some(Target::Foe(n) | Target::Ally(n)) => n,
+                };
                 if n > 1 {
                     return (0, 0);
                 }
-                let target = foe + 3 * ally + (n as usize ^ ally & usize::from(self.slot ^ 1));
+                // For an ally, `n` is flipped where slot 1 is the partner.
+                let target = foe + 3 * ally + (n as usize ^ (ally & usize::from(self.slot ^ 1)));
                 let gimmick = match gimmick {
                     None => 0,
                     Some(Gimmick::Terastallize) => 1,
@@ -768,12 +775,13 @@ fn move_slot_actions<const FORMAT_ONLY: bool>(
             last_active && r.disabled[slot] & (1 << index) == 0 && resolve::request_shows_usable(battle, pos, index)
         })
     };
-    // A bit per gimmick, as places order them.
+    // The gimmicks it can use: bit `i` for `GIMMICKS[i]`.
     let gimmicks = GIMMICKS
         .iter()
         .enumerate()
         .fold(0, |bits, (i, g)| bits | u64::from(g.is_none_or(|g| gimmicks.contains(g))) << i);
-    // The targets there are, as [`target_rule`] has them.
+    // Where a Pokémon stands, in [`TargetRule`]'s bits: the foes (1 and 2)
+    // and the partner (3).
     let foes = state.side(side.foe());
     let there = u8::from(foes.active(0).is_some()) << 1
         | u8::from(foes.active(1).is_some()) << 2
@@ -809,7 +817,7 @@ fn move_slot_actions<const FORMAT_ONLY: bool>(
         } else {
             1
         };
-        out.moves |= (SPREAD[targets as usize] * gimmicks) << (index * PER_MOVE);
+        out.moves |= (TARGET_PLACES[targets as usize] * gimmicks) << (index * PER_MOVE);
     }
     // Trapped Pokémon can't switch (`pokemon.trapped` from `TrapPokemon`).
     // The last active Pokémon's request shows only a visible trap
@@ -878,9 +886,11 @@ const TARGET_RULES: [TargetRule; MoveTarget::Scripted as usize + 1] = {
     rules
 };
 
-/// A move slot's places for each set of targets (a bit each), plain: times
-/// the bits of the gimmicks, its places with each.
-const SPREAD: [u64; 1 << TARGETS] = {
+/// For each set of targets (bit `t` for target `t`), the places of a move
+/// slot's actions at those targets without a gimmick: bit `3 * t` for each.
+/// Multiplied by the bits of the gimmicks it can use (0 to 2), it gives the
+/// places with each of them.
+const TARGET_PLACES: [u64; 1 << TARGETS] = {
     let mut table = [0; 1 << TARGETS];
     let mut set = 0;
     while set < table.len() {

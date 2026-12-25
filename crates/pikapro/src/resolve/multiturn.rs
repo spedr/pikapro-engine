@@ -32,7 +32,7 @@ use pikapro_data::gen9::moves as ids;
 use pikapro_data::{MoveCategory, MoveData, MoveFlags, MoveId, StatBoosts, StatusId, Type};
 
 use super::events::{EventCtx, Relay, RelayId};
-use super::handlers::{Callback, Handler, Handlers, Holder, sub_order, vol};
+use super::handlers::{Callback, Handler, HandlerFn, Handlers, Holder, sub_order, vol};
 use super::queue::{Action, ActionKind, MonRef};
 use super::targeting::{self, Loc};
 use super::{
@@ -934,9 +934,9 @@ pub(crate) fn end_turn(battle: &mut Battle) {
     for side in &mut battle.state.sides {
         for m in side.team.iter_mut().take(active_per_side) {
             let entries = &mut m.record.damaged_by;
-            // Most often every attacker is still there. (How many there are
-            // is hard to predict: two places are always done, and what a
-            // place past the length holds is never read.)
+            // Most often every attacker is still there. The first two places
+            // are done without a branch on the length, which the CPU guesses
+            // badly; one past the end doesn't count (`there`).
             let mut gone = false;
             for i in 0..2 {
                 let there = i < entries.len();
@@ -1066,31 +1066,31 @@ pub(crate) const RESIDUAL: u128 = Volatiles::TWO_TURN_MOVE
 /// `fieldEvent('Residual')` handlers: the durations of this module's
 /// volatiles, and `lockedmove`'s, Uproar's and Rollout's `onResidual`.
 pub(crate) fn residual_handlers(battle: &Battle, pos: Position, handlers: &mut Handlers) {
-    // Every volatile below: with none of them, nothing to collect.
+    // None of the table's volatiles: nothing to collect.
     let Some(m) = battle.state.at(pos).filter(|m| m.volatiles.has(RESIDUAL)) else { return };
     let base =
         Handler { speed: m.speed, sub_order: sub_order::CONDITION, holder: Holder::Pokemon(pos), ..Handler::default() };
     let (v, c) = (m.volatiles, &m.volatile_counters);
-    let mut push = |flag: u128, run: fn(&mut Battle, &Handler) -> bool| {
-        if v.has(flag) {
-            handlers.push(Handler { volatile_bit: vol(flag), callback: Callback::Plain(run), ..base });
+    // A `static`, read in place, not built for every Pokémon.
+    static ENTRIES: [(u128, HandlerFn); 8] = [
+        (Volatiles::TWO_TURN_MOVE, tick_two_turn_move),
+        (Volatiles::CHARGING, tick_charging),
+        (Volatiles::LOCKED_MOVE, residual_locked_move),
+        (Volatiles::ROLLOUT, residual_rollout),
+        (Volatiles::PRIORITY_CHARGE, end_one_turn),
+        (Volatiles::COUNTER, end_one_turn),
+        (Volatiles::MIRROR_COAT, end_one_turn),
+        (Volatiles::UPROAR, residual_uproar),
+    ];
+    debug_assert_eq!(ENTRIES.iter().fold(0, |a, e| a | e.0), RESIDUAL);
+    for &(flag, run) in &ENTRIES {
+        if !v.has(flag) || flag == Volatiles::CHARGING && c.charging == 0 {
+            continue;
         }
-    };
-    push(Volatiles::TWO_TURN_MOVE, tick_two_turn_move);
-    if c.charging > 0 {
-        push(Volatiles::CHARGING, tick_charging);
-    }
-    push(Volatiles::LOCKED_MOVE, residual_locked_move);
-    push(Volatiles::ROLLOUT, residual_rollout);
-    push(Volatiles::PRIORITY_CHARGE, end_one_turn);
-    push(Volatiles::COUNTER, end_one_turn);
-    push(Volatiles::MIRROR_COAT, end_one_turn);
-    if v.has(Volatiles::UPROAR) {
-        let uproar = Handler { order: Some(28), sub_order: 1, ..base };
-        handlers.push(Handler {
-            volatile_bit: vol(Volatiles::UPROAR),
-            callback: Callback::Plain(residual_uproar),
-            ..uproar
+        let handler = Handler { volatile_bit: vol(flag), callback: Callback::Plain(run), ..base };
+        handlers.push(match flag {
+            Volatiles::UPROAR => Handler { order: Some(28), sub_order: 1, ..handler },
+            _ => handler,
         });
     }
 }

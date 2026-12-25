@@ -159,7 +159,7 @@ impl TypeSet {
     /// Whether `t` is one of them.
     #[inline]
     pub fn contains(self, t: Type) -> bool {
-        // (Both compared: which one it is, is hard to predict.)
+        // (`|`, not `||`: the CPU guesses badly which one matches.)
         (self.primary == t) | (self.secondary == Some(t))
     }
 }

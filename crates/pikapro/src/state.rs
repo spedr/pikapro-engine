@@ -1568,15 +1568,16 @@ impl PokemonState {
     /// struggles (legality and resolution must agree on this).
     #[inline]
     pub fn has_usable_move(&self) -> bool {
-        // (All asked: which are usable is hard to predict.)
+        // (No early exit: the CPU guesses badly which move is usable.)
         self.moves.iter().fold(false, |usable, m| usable | (m.pp > 0) & !m.disabled)
     }
 }
 
-/// A Pokémon and what its volatile conditions keep: its [`PokemonState`]
-/// (whose fields and methods are at hand: it dereferences to it) and its
-/// slot's [`VolatileCounters`]. A benched Pokémon has no volatiles, and is
-/// shown with new counters.
+/// A Pokémon with the data of its volatile conditions: its [`PokemonState`]
+/// and its active slot's [`VolatileCounters`].
+///
+/// It dereferences to the `PokemonState`, so `mon.hp` works directly. A
+/// benched Pokémon has no volatiles: its counters are new ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Mon<'a> {
     /// The Pokémon.
@@ -1625,7 +1626,8 @@ impl core::ops::Deref for MonCopy {
     }
 }
 
-/// [`Mon`], to change.
+/// A [`Mon`] that can be changed ([`SideState::active_mut`],
+/// [`BattleState::at_mut`]).
 #[derive(Debug)]
 pub struct MonMut<'a> {
     /// The Pokémon.
@@ -1677,7 +1679,7 @@ impl MonMut<'_> {
         self.volatile_counters.order.clear(&mut self.state.volatiles, mask);
     }
 
-    /// To read.
+    /// The same Pokémon, read-only.
     #[inline(always)]
     pub fn as_ref(&self) -> Mon<'_> {
         Mon { state: self.state, volatile_counters: self.volatile_counters }
@@ -2009,7 +2011,9 @@ pub struct SideState {
 }
 
 impl PokemonState {
-    /// Reads a field of each of its cache lines ([`crate::util::warm`]).
+    /// Reads fields spread over it, to have most of its cache lines
+    /// ([`crate::util::warm`]). Which fields share a line depends on its
+    /// place in the team.
     #[inline(always)]
     fn warm(&self) {
         use crate::util::warm;
@@ -2022,8 +2026,9 @@ impl PokemonState {
 }
 
 impl VolatileCounters {
-    /// Reads a field of each of its cache lines, but not all of the long
-    /// list of the volatiles' order.
+    /// Reads fields spread over it, but not all of the long list of the
+    /// volatiles' order. (The compiler chooses where they are: check that
+    /// when adding large fields.)
     #[inline(always)]
     fn warm(&self) {
         use crate::util::warm;
@@ -2035,8 +2040,8 @@ impl VolatileCounters {
 }
 
 impl SideState {
-    /// Reads a field of each of its cache lines ([`crate::util::warm`]); not
-    /// of the team places that hold nobody.
+    /// Reads fields spread over it ([`crate::util::warm`]), but not the team
+    /// places that hold nobody.
     #[inline(always)]
     pub(crate) fn warm(&self) {
         use crate::util::warm;
@@ -2093,10 +2098,12 @@ impl SideState {
         Mon { state: &self.team[index], volatile_counters }
     }
 
-    /// The Pokémon in the active slot `slot`, fainted or not.
+    /// The Pokémon in active slot `slot`, also once it has fainted (when
+    /// [`SideState::active`] is `None`). In singles, slot 1 is the first
+    /// benched Pokémon: only ask for slots the format has.
     ///
     /// # Panics
-    /// If `slot` is no active slot, or none ever stood there.
+    /// If `slot` isn't below [`MAX_ACTIVE`], or the team is shorter.
     #[inline(always)]
     pub fn in_slot(&self, slot: usize) -> Mon<'_> {
         let volatile_counters = &self.volatile_counters[slot];
@@ -2106,16 +2113,14 @@ impl SideState {
     /// Like `in_slot`, mutably.
     ///
     /// # Panics
-    /// If `slot` is no active slot, or none ever stood there.
+    /// If `slot` isn't below [`MAX_ACTIVE`], or the team is shorter.
     #[inline(always)]
     pub fn in_slot_mut(&mut self, slot: usize) -> MonMut<'_> {
         let volatile_counters = &mut self.volatile_counters[slot];
         MonMut { state: &mut self.team[slot], volatile_counters }
     }
 
-    /// The Pokémon in the active slot `slot`, fainted or not, to change its
-    /// volatiles; `None` if there is none, or `slot` is a position on the
-    /// bench, where a Pokémon has no volatiles.
+    /// [`SideState::in_slot_mut`], or `None` where that panics.
     #[inline(always)]
     pub(crate) fn in_slot_or_none_mut(&mut self, slot: u8) -> Option<MonMut<'_>> {
         let slot = slot as usize;
@@ -2442,8 +2447,8 @@ mod tests {
         assert_eq!(core::mem::size_of::<VolatileOrder>(), 80);
     }
 
-    /// A benched Pokémon has no volatile data: it reads as new, also where
-    /// its team position is that of an active slot's counters.
+    /// A benched Pokémon has no volatile data: team positions past the slots
+    /// read as new counters. The first ones read as their slot's.
     #[test]
     fn the_bench_reads_as_no_volatiles() {
         let mut s = SideState::default();

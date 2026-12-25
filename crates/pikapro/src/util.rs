@@ -4,14 +4,14 @@ use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::ops::{Deref, DerefMut};
 
-/// Reads `value`, and does nothing with it: for a loop over more data than
-/// the caches hold, which reads what one round needs before it starts. The
-/// CPU fetches lines it is asked for together side by side, but the ones a
-/// computation comes across, one after the other.
+/// Reads `value` and does nothing with it, to have it in the CPU's caches
+/// before it is needed. For a loop over more data than the caches hold:
+/// memory asked for all at once arrives together, while a computation that
+/// comes across it bit by bit waits each time.
 ///
-/// A read of one byte brings in its whole cache line: call it on a small
-/// field of each line of a struct (which it copies to read it), not on the
-/// struct.
+/// Reading one byte brings in its whole cache line (64 bytes on most CPUs).
+/// So call this on a small field of each line of a struct, not on the
+/// struct: it copies what it reads.
 #[inline(always)]
 pub fn warm<T: Copy>(value: &T) {
     core::hint::black_box(*value);
@@ -84,11 +84,13 @@ impl<T: Copy + Default, const N: usize> StackVec<T, N> {
         &self.items[index]
     }
 
-    /// The first element that is `wanted`, as `iter().position(wanted)`,
-    /// with every place of the capacity asked and no branch on the answers
-    /// or the length: for a cheap test whose answer is hard to predict.
+    /// The index of the first element that is `wanted`, like
+    /// `iter().position(wanted)` but without a branch. For that, `wanted` is
+    /// called on every place of the capacity: also on those past the length
+    /// (default elements, or removed ones), whose answers don't count. For
+    /// cheap tests that the CPU guesses badly.
     #[inline(always)]
-    pub fn find_all(&self, wanted: impl Fn(&T) -> bool) -> Option<usize> {
+    pub fn position(&self, wanted: impl Fn(&T) -> bool) -> Option<usize> {
         const { assert!(N < 32) };
         let mut found = 0u32;
         for (i, item) in self.items.iter().enumerate() {

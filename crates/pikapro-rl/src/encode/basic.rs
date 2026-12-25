@@ -11,8 +11,10 @@
 //! | field | `weather_*` (7), `terrain_*` (4), `trick_room`, `gravity`, `magic_room`, `wonder_room`, `turn` (min(turn, 100) / 100), `request_*` (4) |
 //!
 //! Foe rows follow [`ViewCtx`](super::ViewCtx): what isn't known yet is 0, and `hp` is the
-//! shown percentage. It is a starting point: copy this file to make your
-//! own [`Encoder`].
+//! shown percentage.
+//!
+//! It is written for speed, with helpers private to this crate. For an
+//! encoder of your own, start from the example at [`Encoder`] instead.
 
 use pikapro::MAX_MOVES;
 use pikapro::state::{SideCondition, Terrain, Weather};
@@ -146,11 +148,12 @@ impl Basic {
 /// The row of a Pokémon (`o`: zero). Inlined into each of [`each_row`]'s
 /// kinds of row, where the sources a kind doesn't have fold away.
 ///
-/// A status and a second type, which differ between battles, are written
-/// without branching on them.
+/// The CPU guesses badly which Pokémon have a status or a second type, so
+/// there is no branch on either: without one, the one-hot sets a place that is
+/// overwritten afterwards.
 #[inline(always)]
 fn mon_row(m: &MonRef<'_>, tables: &Tables, o: &mut [f32; MON]) {
-    // No status is `hp`'s place, which `hp` then takes.
+    // Status 0 (none) sets `o[HP]`, which the HP written below overwrites.
     const HP: usize = 3;
     one_hot(&mut o[HP..=HP + STATUSES.len()], m.status() as usize);
     o[0] = 1.0;
@@ -166,10 +169,9 @@ fn mon_row(m: &MonRef<'_>, tables: &Tables, o: &mut [f32; MON]) {
     }
     let at = at + BOOSTS.len();
     if let Some(t) = m.types_inline(tables) {
-        // The row is zero: only its types are written (Stellar and `???`
-        // are past the one-hot, and write nothing). A second type it
-        // doesn't have takes the place after the types, which the gimmick
-        // then takes.
+        // Stellar and `???` are past the one-hot, and write nothing. No
+        // second type sets the place after the types, which the gimmick
+        // flag below overwrites.
         one_hot(&mut o[at..at + TYPES], t.set.primary as usize);
         one_hot(&mut o[at..=at + TYPES], t.set.secondary.map_or(TYPES, |t| t as usize).min(TYPES));
         if let Some(a) = t.added {
@@ -256,8 +258,8 @@ fn side_row(s: &PublicSide, o: &mut [f32]) {
 
 fn field_row(view: &PlayerView<'_>, o: &mut [f32]) {
     let f = view.field();
-    // No weather and no terrain take the place after theirs, which is then
-    // written.
+    // No weather, or no terrain, sets the place after its one-hot, which the
+    // next write overwrites.
     let mut at = WEATHERS.len();
     one_hot(&mut o[..=at], f.weather.map_or(WEATHERS.len(), weather_index));
     o[at] = 0.0;

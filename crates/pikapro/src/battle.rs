@@ -182,7 +182,7 @@ impl Battle {
     /// # Errors
     ///
     /// The first [`TeamError`] of player 1's team, then of player 2's.
-    // Inlined, so that the caller doesn't copy the battle (8 KB) once more
+    // Inlined, so that the caller doesn't copy the battle (6 KB) once more
     // out of a returned `Result`.
     #[inline]
     pub fn new(format: Format, teams: [Team; 2], options: BattleOptions) -> Result<Battle, TeamError> {
@@ -201,7 +201,7 @@ impl Battle {
     /// it is what [`Battle::new`] returns for the same teams and options,
     /// but the event log keeps its buffer (emptied). For a loop that plays
     /// one battle after another: nothing is allocated, and the new battle
-    /// (8 KB) isn't built somewhere else and then copied.
+    /// (6 KB) isn't built somewhere else and then copied.
     ///
     /// # Errors
     ///
@@ -363,10 +363,10 @@ impl Battle {
         &self.state
     }
 
-    /// Reads what playing on reads of the battle, to have it in the CPU's
-    /// caches ([`warm`]); changes nothing. Worth it in a loop over many
-    /// battles that don't fit there, before each one's turn; a waste of a
-    /// few dozen nanoseconds for battles that do.
+    /// Reads the parts of the battle that a turn uses, so that they are in the
+    /// CPU's caches when it is played ([`warm`]); changes nothing. Worth it
+    /// in a loop over more battles than the caches hold, before each one's
+    /// turn. For fewer battles it wastes a few dozen nanoseconds.
     #[inline]
     pub fn warm(&self) {
         // (Not the seed and the event masks' cache, which a turn rarely
@@ -555,7 +555,7 @@ impl Battle {
         // Field by field, so each field is written straight into the
         // returned battle. `Battle { rng, seed, ..self.clone() }` builds a
         // whole clone first and moves it, a second copy of the battle
-        // (about 8 KB) whenever the clone isn't inlined here, which thin
+        // (about 6 KB) whenever the clone isn't inlined here, which thin
         // LTO decides per build. No `..`: a new field must be listed.
         let Battle {
             format,
