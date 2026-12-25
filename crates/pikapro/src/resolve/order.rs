@@ -317,26 +317,9 @@ const ASK: u8 = 1 << 5;
 /// [`AT_ALLY`] or [`ASK`].
 static DRAWS: [[[u8; 8]; 2]; 16] = {
     let mut table = [[[ASK; 8]; 2]; 16];
-    let kinds = [
-        MoveTarget::Normal,
-        MoveTarget::AdjacentFoe,
-        MoveTarget::AdjacentAlly,
-        MoveTarget::AdjacentAllyOrSelf,
-        MoveTarget::Any,
-        MoveTarget::AllAdjacentFoes,
-        MoveTarget::AllAdjacent,
-        MoveTarget::User,
-        MoveTarget::Allies,
-        MoveTarget::AllySide,
-        MoveTarget::FoeSide,
-        MoveTarget::All,
-        MoveTarget::AllyTeam,
-        MoveTarget::RandomNormal,
-        MoveTarget::Scripted,
-    ];
     let mut k = 0;
-    while k < kinds.len() {
-        let kind = kinds[k];
+    while k < targeting::TARGETS.len() {
+        let kind = targeting::TARGETS[k];
         // `validTargetLoc`: the kinds that can name a foe, or the partner.
         // Counter's is `scripted`, and can name one too.
         let foe = matches!(kind, MoveTarget::Normal | MoveTarget::Any | MoveTarget::AdjacentFoe | MoveTarget::Scripted);

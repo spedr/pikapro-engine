@@ -102,7 +102,7 @@ pub(crate) fn valid_target_loc(battle: &Battle, loc: Loc, user: Position, target
     // [`valid_target_loc_in`] for each target type, user's slot and number
     // of slots, a bit per location from -2 to 2. (Looked up: a move's target
     // and kind are hard to predict.)
-    const KINDS: usize = MoveTarget::Scripted as usize + 1;
+    const KINDS: usize = TARGETS.len();
     static VALID: [[[u8; KINDS]; 2]; 2] = {
         let mut valid = [[[0; KINDS]; 2]; 2];
         let mut at = 0;
@@ -123,8 +123,9 @@ pub(crate) fn valid_target_loc(battle: &Battle, loc: Loc, user: Position, target
     valid
 }
 
-/// Every [`MoveTarget`], in order.
-const TARGETS: [MoveTarget; 15] = [
+/// Every [`MoveTarget`], in order (checked below), for the tables by kind
+/// of target: [`valid_target_loc`]'s and `order::draw_target`'s.
+pub(super) const TARGETS: [MoveTarget; MoveTarget::Scripted as usize + 1] = [
     MoveTarget::Normal,
     MoveTarget::AdjacentFoe,
     MoveTarget::AdjacentAlly,
